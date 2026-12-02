@@ -1,0 +1,50 @@
+{
+  "note": "Anonymised rows in the shape of ICICI's statement of transactions (October 2026). Names, UPI IDs and references are made up.",
+  "bank": "icici",
+  "cases": [
+    {
+      "row": {"date": "2026-10-01", "lines": ["ANNA IDLI", "UPI/ANNA IDLI/XX123a@pty/UPI/YES BANK", "P/600000000002/ICI00aa00aa00aa00aa00aa0000", "00aa00a"], "debit": "135.00", "credit": null, "balance": "62445.19"},
+      "expect": {"direction": "debit", "amount": 13500, "counterparty": "ANNA IDLI", "vpa": null, "reference": "600000000002", "balance": 6244519, "channel": "upi"}
+    },
+    {
+      "row": {"date": "2026-10-01", "lines": ["ACME FINAN", "UPI/ACME FINAN/XXk.", "up@yespay/Autopay/YesBank_Ye/600000000003/U", "PSAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"], "debit": "9000.00", "credit": null, "balance": "71750.83"},
+      "expect": {"direction": "debit", "amount": 900000, "counterparty": "ACME FINAN", "reference": "600000000003", "channel": "upi"}
+    },
+    {
+      "row": {"date": "2026-10-01", "lines": ["A FRIEND", "UPI/A FRIEND/XXn124@okhdfcb/UPI/HDFC", "BANK/100000000004/HDF00aa00aa00aa00aa00aa00", "00aa00aa00aa"], "debit": null, "credit": "766.50", "balance": "26328.09"},
+      "expect": {"direction": "credit", "amount": 76650, "counterparty": "A FRIEND", "reference": "100000000004", "channel": "upi"}
+    },
+    {
+      "row": {"date": "2026-10-07", "lines": ["WISE PAYME", "MMT/IMPS/600000000005/RDA remittance /WISE", "PAYME/Yes Bank"], "debit": null, "credit": "5210.40", "balance": "32337.46"},
+      "expect": {"direction": "credit", "amount": 521040, "counterparty": "WISE PAYME", "reference": "600000000005", "channel": "imps"}
+    },
+    {
+      "row": {"date": "2026-10-13", "lines": ["Self", "BIL/INFT/ABC1234567/CC BillPay-0000/Self"], "debit": "8420.00", "credit": null, "balance": "27602.64"},
+      "expect": {"direction": "debit", "amount": 842000, "counterparty": "Self", "reference": "ABC1234567", "channel": "other"}
+    },
+    {
+      "row": {"date": "2026-10-15", "lines": ["Credit trxn", "CMS/UPI/CRED CCBP/XXopay@axisb/remarks/AXIS", "BANK/600000000006/ACD00aa00aa00aa00aa00aa00", "00aa00aa00aa0"], "debit": null, "credit": "1.00", "balance": "48140.04"},
+      "expect": {"direction": "credit", "amount": 100, "counterparty": "CRED CCBP", "reference": "600000000006", "channel": "upi"}
+    },
+    {
+      "row": {"date": "2026-10-19", "lines": ["Amazon Pay", "UPI/Amazon Pay/XX88ye@yapl/Request fr/YES", "BANK", "L/600000000007/APY00aa00aa00aa00aa00aa00a", "a00aa00a"], "debit": "219.00", "credit": null, "balance": "31265.55"},
+      "expect": {"direction": "debit", "amount": 21900, "counterparty": "Amazon Pay", "reference": "600000000007", "channel": "upi"}
+    },
+    {
+      "row": {"date": "2026-10-20", "lines": ["RAVI", "UPI/RAVI KUMAR/ravi.kumar@okicici/UPI/HDFC", "BANK/600000000008/ICI00aa"], "debit": "1,250.00", "credit": null, "balance": "74810.08"},
+      "expect": {"direction": "debit", "amount": 125000, "counterparty": "RAVI KUMAR", "vpa": "ravi.kumar@okicici", "reference": "600000000008"}
+    },
+    {
+      "row": {"date": "2026-10-20", "lines": ["Opening balance"], "debit": null, "credit": null, "balance": "51544.11"},
+      "expect": null
+    },
+    {
+      "row": {"date": "2026-10-21", "lines": ["Self", "BIL/INFT/ABC1234567/CC BillPay-5678/Self"], "debit": "2875.30", "credit": null, "balance": "75642.07"},
+      "expect": {"direction": "debit", "amount": 287530, "counterparty": "Self", "channel": "other", "cardBill": {"last4": "5678"}}
+    },
+    {
+      "row": {"date": "2026-10-21", "lines": ["Self", "BIL/INFT/ABC1234568/CC Bill", "Pay-5678/Self"], "debit": "500.00", "credit": null, "balance": "36226.28"},
+      "expect": {"direction": "debit", "amount": 50000, "cardBill": {"last4": "5678"}}
+    }
+  ]
+}
