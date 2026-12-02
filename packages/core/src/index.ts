@@ -13,3 +13,4 @@ export * from './deposit';
 export * from './fund';
 export * from './sip-order';
 export * from './fund-views';
+export * from './demat';
