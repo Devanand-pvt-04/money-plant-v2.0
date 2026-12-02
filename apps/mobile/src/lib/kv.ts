@@ -18,3 +18,10 @@ export async function kvRemove(key: string): Promise<void> {
   const db = await getDb();
   await db.delete(kv).where(eq(kv.key, key));
 }
+
+/** Where supabase-js keeps the session: the encrypted database instead of plain storage. */
+export const authStorage = {
+  getItem: kvGet,
+  setItem: kvSet,
+  removeItem: kvRemove,
+};

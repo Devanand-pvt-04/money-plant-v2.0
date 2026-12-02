@@ -30,7 +30,8 @@ yarn-error.*
 .DS_Store
 *.pem
 
-# local env files
+# local env files (.env.example lists what goes in .env)
+.env
 .env*.local
 
 # typescript
