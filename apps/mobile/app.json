@@ -1,0 +1,58 @@
+{
+  "expo": {
+    "name": "Money Plant",
+    "slug": "money-plant",
+    "scheme": "moneyplant",
+    "version": "2.0.0",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/dd0e39dd-086f-40f0-b590-bc23dfb6644d"
+    },
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "in.moneyplant.app"
+    },
+    "android": {
+      "package": "in.moneyplant.app",
+      "allowBackup": false,
+      "adaptiveIcon": {
+        "backgroundColor": "#1D1F1E",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "permissions": []
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 200,
+          "resizeMode": "contain",
+          "backgroundColor": "#1D1F1E",
+          "dark": {
+            "image": "./assets/splash-icon.png",
+            "backgroundColor": "#1D1F1E"
+          }
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "dd0e39dd-086f-40f0-b590-bc23dfb6644d"
+      }
+    },
+    "owner": "devanand_1508"
+  }
+}
