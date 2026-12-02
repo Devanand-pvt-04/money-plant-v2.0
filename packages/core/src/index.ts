@@ -6,3 +6,4 @@ export * from './split';
 export * from './reconcile';
 export * from './csv';
 export * from './percent';
+export * from './sync';
