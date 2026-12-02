@@ -1,5 +1,6 @@
 import { paise, type Paise } from './money';
 import { addMonths, type MonthKey } from './budget';
+import { currencyInfo, type CurrencyCode } from './currency';
 
 /** One budgetable category in a month review (BUD-4). */
 export interface ReviewLine {
@@ -290,12 +291,14 @@ export function spendingHabits(items: readonly HabitItem[], days: readonly strin
 /**
  * Decision 0012: the facts the phone sends for an AI month review, taken from
  * the review it already shows, so the write-up and the numbers can't disagree.
- * Amounts are whole rupees for the model to read; they are display figures,
+ * Amounts are whole units of `currency` for the model to read; they are display figures,
  * never written back to the ledger. Payee names carry no long digit runs.
  */
 export interface MonthReviewFacts {
   /** "October 2026". */
   month: string;
+  /** The home currency every amount below is in (decision 0017). */
+  currency: CurrencyCode;
   spent: number;
   /** The month's total budget, or null with no budgets. */
   budget: number | null;
@@ -320,7 +323,7 @@ export interface MonthReviewFacts {
   biggest: { category: string; spent: number; usual: number | null }[];
   uncategorised: { count: number; amount: number } | null;
   suggestions: { category: string; kind: SuggestionKind; current: number | null; suggested: number }[];
-  /** Decision 0044: the month's habits, in whole rupees; missing from phones before it. */
+  /** Decision 0044: the month's habits, in whole units of `currency`; missing from phones before it. */
   habits?: {
     entries: number;
     averageEntry: number;
@@ -353,9 +356,15 @@ export interface MonthReviewWriteUp {
   tryNext?: string[];
 }
 
-/** Paise to whole rupees for the facts, rounded half away from zero. */
-export function wholeRupees(amount: Paise): number {
-  return Math.sign(amount) * Math.round(Math.abs(amount) / 100);
+/**
+ * Minor units to whole major units of their currency for the facts (paise to
+ * rupees, cents to dollars), rounded half away from zero. Integer arithmetic.
+ */
+export function wholeUnits(amount: Paise, currency: CurrencyCode): number {
+  const unit = 10 ** currencyInfo(currency).decimals;
+  const abs = Math.abs(amount);
+  const whole = Math.floor(abs / unit) + (2 * (abs % unit) >= unit ? 1 : 0);
+  return amount < 0 ? -whole : whole;
 }
 
 /** BUD-4 (decisions 0043, 0044): how many hours before the month ends its review can open: 0 is "on the 1st". */

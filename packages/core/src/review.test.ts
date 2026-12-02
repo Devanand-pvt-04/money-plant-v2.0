@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { paise } from './money';
-import { findOneOffs, overspends, reviewOpensAt, reviewSuggestions, reviewWindowOpen, spendingHabits, stillIgnored, wholeRupees, type ReviewLine } from './review';
+import { findOneOffs, overspends, reviewOpensAt, reviewSuggestions, reviewWindowOpen, spendingHabits, stillIgnored, wholeUnits, type ReviewLine } from './review';
 
 const r = (rupees: number) => paise(rupees * 100);
 const line = (over: Partial<ReviewLine> & { categoryId: string }): ReviewLine => ({
@@ -140,11 +140,18 @@ describe('spendingHabits', () => {
   });
 });
 
-describe('wholeRupees', () => {
+describe('wholeUnits', () => {
   it('rounds paise to whole rupees for the AI facts, half away from zero', () => {
-    expect(wholeRupees(paise(1_234_550))).toBe(12_346);
-    expect(wholeRupees(paise(-1_234_550))).toBe(-12_346);
-    expect(wholeRupees(paise(49))).toBe(0);
+    expect(wholeUnits(paise(1_234_550), 'INR')).toBe(12_346);
+    expect(wholeUnits(paise(-1_234_550), 'INR')).toBe(-12_346);
+    expect(wholeUnits(paise(49), 'INR')).toBe(0);
+  });
+
+  it('uses each currency\'s own decimals', () => {
+    expect(wholeUnits(paise(1_250), 'USD')).toBe(13);
+    expect(wholeUnits(paise(3_499), 'KWD')).toBe(3);
+    expect(wholeUnits(paise(3_500), 'KWD')).toBe(4);
+    expect(wholeUnits(paise(2_500), 'JPY')).toBe(2_500);
   });
 });
 
