@@ -5,3 +5,5 @@ export * from './pipeline';
 export * from './recurring';
 export * from './payees';
 export * from './contacts';
+export * from './people';
+export * from './identity';
