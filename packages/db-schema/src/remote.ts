@@ -619,3 +619,119 @@ export function fromRemoteRecurring(row: RemoteRecurring): LocalRecurring {
     rev: 0,
   };
 }
+
+/** Decision 0026: a row of public.shared_items, the creator's or a friend's. */
+export interface RemoteSharedItem {
+  id: string;
+  user_id: string;
+  kind: LocalSharedItem['kind'];
+  flow: LocalSharedItem['flow'];
+  amount_paise: number;
+  currency: string;
+  occurred_on: string;
+  reason: string | null;
+  category_name: string | null;
+  group_ref: string | null;
+  settled_outside?: boolean | null;
+  counterparty_email: string | null;
+  counterparty_user_id: string | null;
+  answer: LocalSharedItem['answer'];
+  answered_at: string | null;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+}
+
+/** What the creator sends. The other side and the answer are set by the server (shared_items_guard). */
+export function toRemoteSharedItem(row: LocalSharedItem) {
+  return {
+    id: row.id,
+    kind: row.kind,
+    flow: row.flow,
+    amount_paise: row.amountPaise,
+    currency: row.currency,
+    occurred_on: row.occurredOn,
+    reason: row.reason,
+    category_name: row.categoryName,
+    group_ref: row.groupRef,
+    settled_outside: row.settledOutside,
+    counterparty_email: row.counterpartyEmail,
+    created_at: row.createdAt,
+    deleted_at: row.deletedAt,
+  };
+}
+
+export function fromRemoteSharedItem(row: RemoteSharedItem): LocalSharedItem {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    kind: row.kind,
+    flow: row.flow,
+    amountPaise: Number(row.amount_paise),
+    currency: row.currency ?? 'INR',
+    occurredOn: row.occurred_on,
+    reason: row.reason,
+    categoryName: row.category_name,
+    groupRef: row.group_ref,
+    settledOutside: row.settled_outside === true,
+    counterpartyEmail: row.counterparty_email,
+    counterpartyUserId: row.counterparty_user_id,
+    answer: row.answer,
+    answeredAt: row.answered_at === null ? null : iso(row.answered_at),
+    myAnswer: null,
+    createdAt: iso(row.created_at),
+    updatedAt: row.updated_at,
+    deletedAt: row.deleted_at,
+    dirty: 0,
+    rev: 0,
+  };
+}
+
+/** Decision 0026: a row of public.item_links, always this user's own. */
+export interface RemoteItemLink {
+  id: string;
+  user_id: string;
+  item_id: string;
+  person_account_id: string;
+  transaction_id: string | null;
+  linked_kind: LocalItemLink['linkedKind'];
+  linked_flow: LocalItemLink['linkedFlow'];
+  linked_paise: number | null;
+  linked_currency: string | null;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+}
+
+export function toRemoteItemLink(row: LocalItemLink): Omit<RemoteItemLink, 'user_id' | 'updated_at'> {
+  return {
+    id: row.id,
+    item_id: row.itemId,
+    person_account_id: row.personAccountId,
+    transaction_id: row.transactionId,
+    linked_kind: row.linkedKind,
+    linked_flow: row.linkedFlow,
+    linked_paise: row.linkedPaise,
+    linked_currency: row.linkedCurrency,
+    created_at: row.createdAt,
+    deleted_at: row.deletedAt,
+  };
+}
+
+export function fromRemoteItemLink(row: RemoteItemLink): LocalItemLink {
+  return {
+    id: row.id,
+    itemId: row.item_id,
+    personAccountId: row.person_account_id,
+    transactionId: row.transaction_id,
+    linkedKind: row.linked_kind ?? null,
+    linkedFlow: row.linked_flow ?? null,
+    linkedPaise: row.linked_paise === null || row.linked_paise === undefined ? null : Number(row.linked_paise),
+    linkedCurrency: row.linked_currency ?? null,
+    createdAt: iso(row.created_at),
+    updatedAt: row.updated_at,
+    deletedAt: row.deleted_at,
+    dirty: 0,
+    rev: 0,
+  };
+}
