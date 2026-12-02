@@ -1,1 +1,4 @@
 export * from './categories';
+export * from './dictionary';
+export * from './rules';
+export * from './categorise';
