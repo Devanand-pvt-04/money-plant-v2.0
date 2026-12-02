@@ -735,3 +735,136 @@ export function fromRemoteItemLink(row: RemoteItemLink): LocalItemLink {
     rev: 0,
   };
 }
+
+export interface RemoteDeposit {
+  id: string;
+  user_id: string;
+  account_id: string;
+  kind: LocalDeposit['kind'];
+  amount_paise: number;
+  rate_bp: number;
+  start_date: string;
+  maturity_date: string;
+  payout: LocalDeposit['payout'];
+  paid_from_account_id: string | null;
+  payee: string | null;
+  closed_at: string | null;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+}
+
+export function toRemoteDeposit(row: LocalDeposit): Omit<RemoteDeposit, 'user_id' | 'updated_at'> {
+  return {
+    id: row.id,
+    account_id: row.accountId,
+    kind: row.kind,
+    amount_paise: row.amountPaise,
+    rate_bp: row.rateBp,
+    start_date: row.startDate,
+    maturity_date: row.maturityDate,
+    payout: row.payout,
+    paid_from_account_id: row.paidFromAccountId,
+    payee: row.payee,
+    closed_at: row.closedAt,
+    created_at: row.createdAt,
+    deleted_at: row.deletedAt,
+  };
+}
+
+export function fromRemoteDeposit(row: RemoteDeposit): LocalDeposit {
+  return {
+    id: row.id,
+    accountId: row.account_id,
+    kind: row.kind,
+    amountPaise: Number(row.amount_paise),
+    rateBp: Number(row.rate_bp),
+    startDate: row.start_date,
+    maturityDate: row.maturity_date,
+    payout: row.payout,
+    paidFromAccountId: row.paid_from_account_id,
+    payee: row.payee,
+    closedAt: row.closed_at === null ? null : iso(row.closed_at),
+    createdAt: iso(row.created_at),
+    updatedAt: row.updated_at,
+    deletedAt: row.deleted_at,
+    dirty: 0,
+    rev: 0,
+  };
+}
+
+export interface RemoteHolding {
+  id: string;
+  user_id: string;
+  account_id: string;
+  scheme: string;
+  isin: string | null;
+  amfi_code: string | null;
+  folio: string | null;
+  amc: string | null;
+  units_e4: number;
+  cost_paise: number;
+  nav_e4: number | null;
+  nav_date: string | null;
+  as_of: string;
+  sip_paise: number | null;
+  sip_day: number | null;
+  kind: HoldingKind;
+  symbol: string | null;
+  cost_known: boolean;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+}
+
+export function toRemoteHolding(row: LocalHolding): Omit<RemoteHolding, 'user_id' | 'updated_at'> {
+  return {
+    id: row.id,
+    account_id: row.accountId,
+    scheme: row.scheme,
+    isin: row.isin,
+    amfi_code: row.amfiCode,
+    folio: row.folio,
+    amc: row.amc,
+    units_e4: row.unitsE4,
+    cost_paise: row.costPaise,
+    nav_e4: row.navE4,
+    nav_date: row.navDate,
+    as_of: row.asOf,
+    sip_paise: row.sipPaise,
+    sip_day: row.sipDay,
+    kind: row.kind,
+    symbol: row.symbol,
+    cost_known: row.costKnown === 1,
+    created_at: row.createdAt,
+    deleted_at: row.deletedAt,
+  };
+}
+
+export function fromRemoteHolding(row: RemoteHolding): LocalHolding {
+  const maybe = (value: number | null) => (value === null ? null : Number(value));
+  return {
+    id: row.id,
+    accountId: row.account_id,
+    scheme: row.scheme,
+    isin: row.isin,
+    amfiCode: row.amfi_code,
+    folio: row.folio,
+    amc: row.amc,
+    unitsE4: Number(row.units_e4),
+    costPaise: Number(row.cost_paise),
+    navE4: maybe(row.nav_e4),
+    navDate: row.nav_date,
+    asOf: row.as_of,
+    sipPaise: maybe(row.sip_paise),
+    sipDay: maybe(row.sip_day),
+    kind: row.kind ?? 'fund',
+    symbol: row.symbol ?? null,
+    costKnown: row.cost_known === false ? 0 : 1,
+    createdAt: iso(row.created_at),
+    updatedAt: row.updated_at,
+    deletedAt: row.deleted_at,
+    dirty: 0,
+    rev: 0,
+  };
+}

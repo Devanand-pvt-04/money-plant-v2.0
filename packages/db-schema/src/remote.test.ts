@@ -3,6 +3,10 @@ import {
   fromRemoteBudget,
   fromRemoteBudgetCarry,
   fromRemoteRecurring,
+  fromRemoteDeposit,
+  fromRemoteHolding,
+  toRemoteHolding,
+  toRemoteDeposit,
   toRemoteRecurring,
   fromRemoteRule,
   toRemoteBudget,
@@ -321,5 +325,89 @@ describe('shared items (decision 0026)', () => {
     const remote = toRemoteItemLink(local);
     const back = fromRemoteItemLink({ ...remote, user_id: 'u', linked_paise: '50000' as unknown as number, updated_at: 'x', created_at: '2026-11-13T09:00:00+00:00' });
     expect(back).toEqual({ ...local, updatedAt: 'x', dirty: 0, rev: 0 });
+  });
+});
+
+describe('deposit mapping', () => {
+  it('keeps dates plain and the rate and amount as integers', () => {
+    const local = {
+      id: 'dep-1',
+      accountId: 'rd-account',
+      kind: 'rd' as const,
+      amountPaise: 1_200_000,
+      rateBp: 750,
+      startDate: '2026-04-01',
+      maturityDate: '2027-04-01',
+      payout: 'reinvest' as const,
+      paidFromAccountId: 'icici',
+      payee: 'ACME FINANCE',
+      closedAt: null,
+      createdAt: '2026-10-25T10:00:00.000Z',
+      updatedAt: null,
+      deletedAt: null,
+      dirty: 1,
+      rev: 2,
+    };
+    const remote = toRemoteDeposit(local);
+    expect(remote).toMatchObject({ amount_paise: 1_200_000, rate_bp: 750, start_date: '2026-04-01', payee: 'ACME FINANCE' });
+    const back = fromRemoteDeposit({
+      ...remote,
+      user_id: 'u',
+      updated_at: '2026-10-25T10:00:01+00:00',
+      amount_paise: '1200000' as unknown as number,
+      created_at: '2026-10-25T10:00:00+00:00',
+    });
+    expect(back).toEqual({ ...local, updatedAt: '2026-10-25T10:00:01+00:00', dirty: 0, rev: 0 });
+  });
+});
+
+describe('holding mapping', () => {
+  it('turns bigint strings back into numbers and keeps nulls', () => {
+    const local = {
+      id: 'h-1',
+      accountId: 'fund-account',
+      scheme: 'Parag Parikh Flexi Cap Fund - Direct Plan - Growth',
+      isin: 'INF879O01027',
+      amfiCode: '122639',
+      folio: '12345678',
+      amc: 'PPFAS Mutual Fund',
+      unitsE4: 1_234_560,
+      costPaise: 5_000_000,
+      navE4: 812_345,
+      navDate: '2026-09-30',
+      asOf: '2026-09-30',
+      sipPaise: null,
+      sipDay: null,
+      kind: 'fund' as const,
+      symbol: null,
+      costKnown: 1,
+      createdAt: '2026-10-25T10:00:00.000Z',
+      updatedAt: null,
+      deletedAt: null,
+      dirty: 1,
+      rev: 1,
+    };
+    const remote = toRemoteHolding(local);
+    expect(remote).toMatchObject({ units_e4: 1_234_560, amfi_code: '122639', as_of: '2026-09-30', sip_paise: null });
+    const back = fromRemoteHolding({
+      ...remote,
+      user_id: 'u',
+      updated_at: '2026-10-25T10:00:01+00:00',
+      units_e4: '1234560' as unknown as number,
+      nav_e4: '812345' as unknown as number,
+      created_at: '2026-10-25T10:00:00+00:00',
+    });
+    expect(back).toEqual({ ...local, updatedAt: '2026-10-25T10:00:01+00:00', dirty: 0, rev: 0 });
+  });
+
+  it('keeps a share whose cost the user has not added', () => {
+    const remote = toRemoteHolding({
+      id: 'h-2', accountId: 'demat', scheme: 'EXAMPLE INDUSTRIES LTD', isin: 'INE000A01011', amfiCode: null, folio: null, amc: null,
+      unitsE4: 100_000, costPaise: 1_200_500, navE4: 12_005_000, navDate: '2026-10-31', asOf: '2026-10-31', sipPaise: null, sipDay: null,
+      kind: 'share', symbol: 'EXAMPLE', costKnown: 0, createdAt: '2026-11-03T10:00:00.000Z', updatedAt: null, deletedAt: null, dirty: 1, rev: 1,
+    });
+    expect(remote).toMatchObject({ kind: 'share', symbol: 'EXAMPLE', cost_known: false });
+    const back = fromRemoteHolding({ ...remote, user_id: 'u', updated_at: '2026-11-03T10:00:01+00:00' });
+    expect(back).toMatchObject({ kind: 'share', costKnown: 0 });
   });
 });
