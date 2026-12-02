@@ -12,3 +12,4 @@ export * from './review';
 export * from './deposit';
 export * from './fund';
 export * from './sip-order';
+export * from './fund-views';
