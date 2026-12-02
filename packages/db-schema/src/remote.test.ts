@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  fromRemoteBudget,
+  fromRemoteBudgetCarry,
+  fromRemoteRecurring,
+  toRemoteRecurring,
+  fromRemoteRule,
+  toRemoteBudget,
+  toRemoteBudgetCarry,
+  toRemoteRule,
   fromRemoteAccount,
   fromRemoteTransaction,
   isLater,
@@ -164,5 +172,102 @@ describe('transaction push', () => {
     expect(pulled.transaction.userSetFields).toBe('["counterparty"]');
     // Rows from before group expenses have no split_group_id.
     expect(pulled.transaction.splitGroupId).toBeNull();
+  });
+});
+
+describe('budget mapping', () => {
+  it('stores months as the first day of the month on the server', () => {
+    const local = {
+      id: 'b-1',
+      month: '2026-10',
+      categoryAccountId: null,
+      limitPaise: 5000000,
+      createdAt: '2026-10-22T10:00:00.000Z',
+      updatedAt: null,
+      deletedAt: null,
+      dirty: 1,
+      rev: 0,
+    };
+    const remote = toRemoteBudget(local);
+    expect(remote.month).toBe('2026-10-01');
+    const back = fromRemoteBudget({ ...remote, user_id: 'u', updated_at: '2026-10-22T10:00:01+00:00', limit_paise: '5000000' as unknown as number });
+    expect(back).toMatchObject({ month: '2026-10', limitPaise: 5000000, dirty: 0 });
+  });
+
+  it('keeps a default budget without a month', () => {
+    const remote = toRemoteBudget({ id: 'b-2', month: null, categoryAccountId: 'food', limitPaise: 300000, createdAt: '2026-10-22T10:00:00.000Z', updatedAt: null, deletedAt: null, dirty: 1, rev: 0 });
+    expect(remote.month).toBeNull();
+    expect(fromRemoteBudget({ ...remote, user_id: 'u', updated_at: '2026-10-22T10:00:01+00:00' }).month).toBeNull();
+  });
+});
+
+describe('budget carry mapping (BUD-5)', () => {
+  it('keeps the sign and stores the month as its first day', () => {
+    const remote = toRemoteBudgetCarry({ id: 'c-1', month: '2026-11', categoryAccountId: 'fuel', amountPaise: -120000, spreadMonths: 3, stoppedFrom: '2027-01', continuesId: null, createdAt: '2026-11-01T04:00:00.000Z', updatedAt: null, deletedAt: null, dirty: 1, rev: 2 });
+    expect(remote).toMatchObject({ month: '2026-11-01', amount_paise: -120000, spread_months: 3, stopped_from: '2027-01-01' });
+    const back = fromRemoteBudgetCarry({ ...remote, user_id: 'u', updated_at: '2026-11-01T04:00:01+00:00', amount_paise: '-120000' as unknown as number });
+    expect(back).toMatchObject({ month: '2026-11', amountPaise: -120000, spreadMonths: 3, stoppedFrom: '2027-01', dirty: 0 });
+  });
+});
+
+describe('rule mapping', () => {
+  it('sends match as JSON and booleans as booleans', () => {
+    const remote = toRemoteRule({
+      id: 'r-1',
+      kind: 'pattern',
+      status: 'proposed',
+      match: '{"kind":"pattern","minAmount":1500}',
+      categoryAccountId: 'cat',
+      autoConfirm: 0,
+      hits: 2,
+      misses: 0,
+      note: 'Office lunch',
+      createdAt: '2026-10-22T10:00:00.000Z',
+      updatedAt: null,
+      deletedAt: null,
+      dirty: 1,
+      rev: 0,
+    });
+    expect(remote).toMatchObject({ match: { kind: 'pattern', minAmount: 1500 }, auto_confirm: false, note: 'Office lunch' });
+    expect(fromRemoteRule({ ...remote, user_id: 'u', updated_at: 'x' }).match).toBe('{"kind":"pattern","minAmount":1500}');
+    expect(fromRemoteRule({ ...remote, user_id: 'u', updated_at: 'x' }).note).toBe('Office lunch');
+  });
+});
+
+describe('recurring mapping', () => {
+  it('keeps the due date as a plain date and amounts as integers', () => {
+    const local = {
+      id: 'rec-1',
+      name: 'Netflix',
+      vpa: null,
+      merchant: 'netflix',
+      amountPaise: 64900,
+      currency: 'INR',
+      cadence: 'monthly' as const,
+      anchorDay: 25,
+      nextDue: '2026-10-25',
+      accountId: 'card',
+      categoryAccountId: null,
+      status: 'active' as const,
+      origin: 'pre_debit' as const,
+      mandateRef: 'SI1234567890',
+      lastPaidAt: '2026-09-25T06:30:00.000Z',
+      lastTransactionId: 'tx-1',
+      createdAt: '2026-10-23T10:00:00.000Z',
+      updatedAt: null,
+      deletedAt: null,
+      dirty: 1,
+      rev: 3,
+    };
+    const remote = toRemoteRecurring(local);
+    expect(remote).toMatchObject({ next_due: '2026-10-25', amount_paise: 64900, anchor_day: 25 });
+    const back = fromRemoteRecurring({
+      ...remote,
+      user_id: 'u',
+      updated_at: '2026-10-23T10:00:01+00:00',
+      amount_paise: '64900' as unknown as number,
+      last_paid_at: '2026-09-25T06:30:00+00:00',
+    });
+    expect(back).toEqual({ ...local, updatedAt: '2026-10-23T10:00:01+00:00', dirty: 0, rev: 0 });
   });
 });

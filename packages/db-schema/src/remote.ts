@@ -411,3 +411,211 @@ export function isLater(a: string, b: string): boolean {
 export function newSince(rows: readonly { updated_at: string }[], cursor: string | null): number {
   return cursor === null ? rows.length : rows.filter((row) => isLater(row.updated_at, cursor)).length;
 }
+
+export interface RemoteRule {
+  id: string;
+  user_id: string;
+  kind: LocalRule['kind'];
+  status: LocalRule['status'];
+  match: Record<string, unknown>;
+  category_account_id: string;
+  auto_confirm: boolean;
+  hits: number;
+  misses: number;
+  note: string | null;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+}
+
+export function toRemoteRule(row: LocalRule): Omit<RemoteRule, 'user_id' | 'updated_at'> {
+  return {
+    id: row.id,
+    kind: row.kind,
+    status: row.status,
+    match: JSON.parse(row.match) as Record<string, unknown>,
+    category_account_id: row.categoryAccountId,
+    auto_confirm: row.autoConfirm === 1,
+    hits: row.hits,
+    misses: row.misses,
+    note: row.note,
+    created_at: row.createdAt,
+    deleted_at: row.deletedAt,
+  };
+}
+
+export function fromRemoteRule(row: RemoteRule): LocalRule {
+  return {
+    id: row.id,
+    kind: row.kind,
+    status: row.status,
+    match: JSON.stringify(row.match),
+    categoryAccountId: row.category_account_id,
+    autoConfirm: row.auto_confirm ? 1 : 0,
+    hits: Number(row.hits),
+    misses: Number(row.misses),
+    note: row.note ?? null,
+    createdAt: iso(row.created_at),
+    updatedAt: row.updated_at,
+    deletedAt: row.deleted_at,
+    dirty: 0,
+    rev: 0,
+  };
+}
+
+export interface RemoteBudget {
+  id: string;
+  user_id: string;
+  /** First day of the month, "2026-10-01"; null for the default that applies to every month. */
+  month: string | null;
+  category_account_id: string | null;
+  limit_paise: number | null;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+}
+
+/** Locally a month is "2026-10"; Postgres stores the first day as a date. */
+export function toRemoteBudget(row: LocalBudget): Omit<RemoteBudget, 'user_id' | 'updated_at'> {
+  return {
+    id: row.id,
+    month: row.month === null ? null : `${row.month}-01`,
+    category_account_id: row.categoryAccountId,
+    limit_paise: row.limitPaise,
+    created_at: row.createdAt,
+    deleted_at: row.deletedAt,
+  };
+}
+
+export function fromRemoteBudget(row: RemoteBudget): LocalBudget {
+  return {
+    id: row.id,
+    month: row.month === null ? null : row.month.slice(0, 7),
+    categoryAccountId: row.category_account_id,
+    limitPaise: row.limit_paise === null ? null : Number(row.limit_paise),
+    createdAt: iso(row.created_at),
+    updatedAt: row.updated_at,
+    deletedAt: row.deleted_at,
+    dirty: 0,
+    rev: 0,
+  };
+}
+
+export interface RemoteBudgetCarry {
+  id: string;
+  user_id: string;
+  /** First day of the month the carry lands in, "2026-11-01". */
+  month: string;
+  category_account_id: string;
+  amount_paise: number;
+  spread_months: number | null;
+  /** First day of the month the rest is dropped from. */
+  stopped_from: string | null;
+  continues_id: string | null;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+}
+
+export function toRemoteBudgetCarry(row: LocalBudgetCarry): Omit<RemoteBudgetCarry, 'user_id' | 'updated_at'> {
+  return {
+    id: row.id,
+    month: `${row.month}-01`,
+    category_account_id: row.categoryAccountId,
+    amount_paise: row.amountPaise,
+    spread_months: row.spreadMonths,
+    stopped_from: row.stoppedFrom === null ? null : `${row.stoppedFrom}-01`,
+    continues_id: row.continuesId,
+    created_at: row.createdAt,
+    deleted_at: row.deletedAt,
+  };
+}
+
+export function fromRemoteBudgetCarry(row: RemoteBudgetCarry): LocalBudgetCarry {
+  return {
+    id: row.id,
+    month: row.month.slice(0, 7),
+    categoryAccountId: row.category_account_id,
+    amountPaise: Number(row.amount_paise),
+    spreadMonths: row.spread_months ?? null,
+    stoppedFrom: row.stopped_from ? row.stopped_from.slice(0, 7) : null,
+    continuesId: row.continues_id ?? null,
+    createdAt: iso(row.created_at),
+    updatedAt: row.updated_at,
+    deletedAt: row.deleted_at,
+    dirty: 0,
+    rev: 0,
+  };
+}
+
+export interface RemoteRecurring {
+  id: string;
+  user_id: string;
+  name: string;
+  vpa: string | null;
+  merchant: string | null;
+  amount_paise: number;
+  currency?: string;
+  cadence: Cadence;
+  anchor_day: number | null;
+  next_due: string;
+  account_id: string | null;
+  category_account_id: string | null;
+  status: LocalRecurring['status'];
+  origin: LocalRecurring['origin'];
+  mandate_ref: string | null;
+  last_paid_at: string | null;
+  last_transaction_id: string | null;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+}
+
+export function toRemoteRecurring(row: LocalRecurring): Omit<RemoteRecurring, 'user_id' | 'updated_at'> {
+  return {
+    id: row.id,
+    name: row.name,
+    vpa: row.vpa,
+    merchant: row.merchant,
+    amount_paise: row.amountPaise,
+    currency: row.currency,
+    cadence: row.cadence,
+    anchor_day: row.anchorDay,
+    next_due: row.nextDue,
+    account_id: row.accountId,
+    category_account_id: row.categoryAccountId,
+    status: row.status,
+    origin: row.origin,
+    mandate_ref: row.mandateRef,
+    last_paid_at: row.lastPaidAt,
+    last_transaction_id: row.lastTransactionId,
+    created_at: row.createdAt,
+    deleted_at: row.deletedAt,
+  };
+}
+
+export function fromRemoteRecurring(row: RemoteRecurring): LocalRecurring {
+  return {
+    id: row.id,
+    name: row.name,
+    vpa: row.vpa,
+    merchant: row.merchant,
+    amountPaise: Number(row.amount_paise),
+    currency: row.currency ?? 'INR',
+    cadence: row.cadence,
+    anchorDay: row.anchor_day === null ? null : Number(row.anchor_day),
+    nextDue: row.next_due,
+    accountId: row.account_id,
+    categoryAccountId: row.category_account_id,
+    status: row.status,
+    origin: row.origin,
+    mandateRef: row.mandate_ref,
+    lastPaidAt: row.last_paid_at === null ? null : iso(row.last_paid_at),
+    lastTransactionId: row.last_transaction_id,
+    createdAt: iso(row.created_at),
+    updatedAt: row.updated_at,
+    deletedAt: row.deleted_at,
+    dirty: 0,
+    rev: 0,
+  };
+}
