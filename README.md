@@ -18,4 +18,8 @@ pnpm test
 
 ## Docs
 
+- `docs/PRD.md`: what the app does, with requirement IDs such as CAP-1
+- `docs/architecture.md`: how it is built
+- `docs/security.md`: how data is protected and what is checked before each PR
+- `docs/brand.md`: the app icon and colours
 - `docs/decisions/`: the decisions behind the app, one record each. v2 continues v1's numbering from 0045
