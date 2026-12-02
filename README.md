@@ -18,4 +18,4 @@ pnpm test
 
 ## Docs
 
-- `docs/decisions/`: the decisions behind the app, one record each
+- `docs/decisions/`: the decisions behind the app, one record each. v2 continues v1's numbering from 0045
