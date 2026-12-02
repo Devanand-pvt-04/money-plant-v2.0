@@ -15,3 +15,7 @@ export * from './sip-order';
 export * from './fund-views';
 export * from './demat';
 export * from './autopay';
+export * from './upi';
+export * from './owed';
+export * from './card-bill';
+export * from './health';
