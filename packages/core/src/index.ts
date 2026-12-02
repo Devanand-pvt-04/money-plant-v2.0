@@ -16,3 +16,4 @@ export * from './fund-views';
 export * from './demat';
 export * from './autopay';
 export * from './upi';
+export * from './owed';
