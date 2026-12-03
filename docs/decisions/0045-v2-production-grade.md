@@ -2,6 +2,8 @@
 
 Decided by Deva on 2 December 2026.
 
+The database and app identity rows were replaced by decision 0046 on 3 December 2026: v2 has its own Expo project, signing key and Supabase project.
+
 Money Plant v1 was built for Deva and a few friends. v2 is the same app made
 ready for anyone to use, built up from v1 in small steps in this repo while v1
 keeps serving its current users.

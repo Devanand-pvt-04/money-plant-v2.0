@@ -2,7 +2,7 @@
 
 21 Oct 2026, updated 3 Dec 2026 for v2 · Deva. This file is the source of truth for v2.
 
-**v2 (decision 0045).** v1 defined an MVP for Deva and friends. v2 is the same app made ready for anyone who signs up. The requirements below are v1's, with the rows decision 0045 changes updated: sign-up (ACC-8), what the consent screen says about AI (ACC-5), hosted AI, distribution, backups and end-to-end encryption. Who the users are, the success targets, invites and friend links after open sign-up, and the v2 milestones are still to be decided; see "Open for v2" at the end.
+**v2 (decision 0045).** v1 defined an MVP for Deva and friends. v2 is the same app made ready for anyone who signs up. The requirements below are v1's, with the rows decisions 0045 and 0046 change updated: sign-up (ACC-8), what the consent screen says about AI (ACC-5), hosted AI, distribution, backups and end-to-end encryption. Who the users are, the success targets, invites and friend links after open sign-up, and the v2 milestones are still to be decided; see "Open for v2" at the end.
 
 Money Plant is an Android app (iOS later) for Deva and friends. It keeps one accurate, cloud-synced ledger of all their money and fills it mostly without typing. This PRD defines the MVP. `docs/architecture.md` describes how it is built.
 
@@ -305,7 +305,7 @@ Every MVP service fits in a free tier except phone OTP, so phone sign-in moves t
 | Builds | EAS Build free tier, started by Deva by hand | Limited builds a month |
 | Monitoring | Sentry free developer plan | Event quota |
 | Android distribution | The APK from a shared Google Drive folder; the friend turns Play Protect scanning off while installing, then back on (decision 0016) | Play Protect in India blocks sideloaded apps that read SMS; Play internal testing would avoid this for a one-time $25 |
-| Backup | To be set up for v2 with a tested restore (decision 0045); v1's weekly encrypted backup job runs from the v1 repo meanwhile | Nothing in v2 is automated until Deva asks |
+| Backup | To be set up for v2 with a tested restore (decision 0045); v1's weekly encrypted backup job runs from the v1 repo until everyone moves to v2's own project (decision 0046) | Nothing in v2 is automated until Deva asks |
 | iOS distribution | Deferred along with iOS | The Apple Developer Program costs about $99 a year when needed |
 | Exchange rates | Frankfurter (European Central Bank reference rates), with the fawazahmed0 currency API on jsDelivr for currencies the ECB doesn't publish (decision 0017) | Free, no key; rates are daily, not live |
 | AI | Groq free tier first, Cloudflare Workers AI free tier when Groq's daily limit is used up (decision 0045). Gemini's free tier is ruled out because it may use the data | Groq: about 1,000 requests and 200,000 tokens a day; Cloudflare: 10,000 neurons a day |
@@ -321,7 +321,7 @@ Every MVP service fits in a free tier except phone OTP, so phone sign-in moves t
 
 ## Open for v2
 
-Decision 0045 settles sign-up, AI, the database, app identity and encryption. These still need Deva's call before their rows change:
+Decisions 0045 and 0046 settle sign-up, AI, the database, app identity and encryption. These still need Deva's call before their rows change:
 
 - Who the users are and the success targets, now that anyone can sign up
 - Invites and friend links (ACC-9, ACC-10) once sign-up no longer needs an invite

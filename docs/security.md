@@ -29,6 +29,8 @@ Every PR description also says how its change was checked for security.
 
 ## Deva's one-time setup
 
+v2 has its own Supabase and Expo projects (decision 0046), so steps 3 to 5 are done again on v2's Supabase project, and the EAS signing key is v2's own.
+
 1. **Two-factor sign-in** on GitHub, Supabase, Expo and the Gmail account that sends OTPs. Use an authenticator app, not SMS.
 2. **GitHub → repo Settings → Code security:** turn on Dependabot alerts (alerts only; no automatic PRs).
 3. **Supabase → Authentication → Sign In / Providers → Email:** set the email OTP expiry to 600 seconds. Under **Rate Limits**, set emails sent per hour to what the SMTP sender allows; open sign-up needs more than v1's 30.
