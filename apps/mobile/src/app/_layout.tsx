@@ -2,10 +2,12 @@ import { useEffect, useMemo } from 'react';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
+import { ActivityIndicator, View } from 'react-native';
 import { useColors } from '@/components/ui';
+import { useSession } from '@/lib/session';
 import { followSystemScheme, useScheme } from '@/lib/theme';
 
-/** The root of every screen. Sign-in, the app lock and sync join it as they move over from v1. */
+/** The root of every screen: the sign-in screen until there is a session, then the app. The app lock and sync join it later. */
 export default function RootLayout() {
   const colors = useColors();
   const scheme = useScheme();
@@ -33,10 +35,28 @@ export default function RootLayout() {
     SystemUI.setBackgroundColorAsync(colors.background).catch(() => {});
   }, [colors.background]);
 
+  const { session, loading } = useSession();
+  const signedIn = session !== null;
+
+  if (loading) {
+    return (
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background }}>
+        <ActivityIndicator color={colors.primary} size="large" />
+      </View>
+    );
+  }
+
   return (
     <ThemeProvider value={navigationTheme}>
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }} />
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
+        <Stack.Protected guard={signedIn}>
+          <Stack.Screen name="index" />
+        </Stack.Protected>
+        <Stack.Protected guard={!signedIn}>
+          <Stack.Screen name="sign-in" />
+        </Stack.Protected>
+      </Stack>
     </ThemeProvider>
   );
 }
