@@ -18,6 +18,7 @@ pnpm test
 
 ## Docs
 
+- `docs/setup.md`: from a fresh machine to the app on your phone
 - `docs/PRD.md`: what the app does, with requirement IDs such as CAP-1
 - `docs/architecture.md`: how it is built
 - `docs/security.md`: how data is protected and what is checked before each PR

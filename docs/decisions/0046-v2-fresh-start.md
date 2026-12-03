@@ -12,7 +12,7 @@ them are happy to reinstall once.
 
 | Decision | Choice | Why |
 | --- | --- | --- |
-| Expo project | A new EAS project for v2 under Deva's account, with its own slug, project ID and update address | v1 and v2 builds, updates and settings stay apart |
+| Expo project | A new EAS project for v2 in the Money Plant organisation on Expo, with its own slug (`money-plant-v2`), project ID and update address | v1 and v2 builds, updates and settings stay apart |
 | Signing key | A new key, made by EAS in the new project. The package stays `in.moneyplant.app`, the name a later Play listing would use | Nothing to copy between projects. A new key means v2 can't install over v1: each person uninstalls v1 first |
 | Database | A new Supabase free project for v2. The app doesn't promise a country; the privacy policy states the project's region. v1's data is copied into it once, on the day everyone switches, with user IDs kept | v2 migrations no longer have to keep v1 working, so what only v1 needs (the retired IOU and split tables, the invite-only sign-up) can go without waiting. Open sign-up can be built and tried without risk to v1 |
 | Test project | Until the switch, v2's own project is where migrations are tried, since nobody real uses it yet. After the switch, v1's project is paused and a test project takes its place | The free plan allows two active projects, and v1 and v2 use both until then |
