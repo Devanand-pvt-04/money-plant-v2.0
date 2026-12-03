@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { isAuthRetryableFetchError, type Session } from '@supabase/supabase-js';
 import { authStorage } from './kv';
 import { AUTH_STORAGE_KEY, supabase } from './supabase';
+import { wipeLocal } from './wipe';
 
 /** The session supabase-js keeps on the phone, read as stored, even if its access token has expired. */
 export async function storedSession(): Promise<Session | null> {
@@ -39,4 +40,17 @@ export function useSession() {
   }, []);
 
   return { session, loading };
+}
+
+/**
+ * Signs this phone out and wipes its copy, so the next person to sign in
+ * starts clean (ACC-4). Only this phone is signed out: the local scope drops
+ * the session before calling the server, so it works offline too.
+ */
+export async function signOut(): Promise<void> {
+  try {
+    await supabase.auth.signOut({ scope: 'local' });
+  } finally {
+    await wipeLocal({ keepSession: false });
+  }
 }

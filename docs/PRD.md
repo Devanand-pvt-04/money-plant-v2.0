@@ -48,7 +48,7 @@ The MVP has 73 requirements across 11 areas. "Must" items block the first releas
 | ACC-3 | Data syncs across a user's devices and works offline | Must |
 | ACC-4 | Export all data as CSV, and delete the account along with all its data. Deleting asks for a typed confirmation and offers the export first | Must |
 | ACC-7 | Clear all my data but keep the account: every entry, account, category, rule and IOU is removed on the phone and the server, and the app starts again from first run. Typed confirmation, export offered first | Must |
-| ACC-5 | Onboarding consent screen that explains SMS reading, cloud sync, contacts and AI use. It says AI runs on hosted services (Groq, or Cloudflare Workers AI when Groq's daily limit is used up) that get only a shop name, a rough amount and category names, and that AI can be switched off in Settings (decisions 0012 and 0045). It also says plainly that Deva runs the server and could technically see a user's entries, doesn't look, and keeps backups encrypted (decision 0016) | Must |
+| ACC-5 | Onboarding consent screen that explains SMS reading, cloud sync, contacts and AI use. It says AI runs on hosted services (Groq, or Cloudflare Workers AI when Groq's daily limit is used up) that get only a shop name, a rough amount and category names, and that AI can be switched off in Settings (decisions 0012 and 0045). It also says plainly that the app is run by its developer, not a company, who as the server's admin could technically see a user's entries and doesn't look. No personal name. A protection or control (encrypted backups, the AI switch, export and delete) is named only once it exists, so the AI point comes with the AI runner and its switch | Must |
 | ACC-8 | Anyone can sign up with an email, behind a captcha, with per-user rate limits and enough sign-in email to cope (decision 0045). v1's invite-only sign-up (decision 0016) stays in the database until this ships | Must |
 | ACC-9 | Friend links: accepting an invite links the two people, and a member can send a friend request to an email from a person page. Once both sides accept, each side's person account fills in the other's name, email and UPI ID, and IOUs with that person are shared by default. Either side can unlink (decision 0016) | Must |
 | ACC-10 | First run is a short wizard (welcome, consent, name and UPI ID, SMS permission and import range), then a "Finish setting up" card on Home for the rest (UPI notifications, contacts, CAS import, first budget, invite a friend) that goes away once done or dismissed. Every tab has an empty state that says what fills it (decision 0016) | Must |
@@ -325,6 +325,5 @@ Decisions 0045 and 0046 settle sign-up, AI, the database, app identity and encry
 
 - Who the users are and the success targets, now that anyone can sign up
 - Invites and friend links (ACC-9, ACC-10) once sign-up no longer needs an invite
-- What the consent screen says about who runs the server and can see entries (ACC-5)
 - Android distribution while there is no Play Store listing
 - The milestones for v2
