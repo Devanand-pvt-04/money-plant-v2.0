@@ -4,7 +4,7 @@
 
 **v2 (decision 0045).** The design is v1's. What 0045 changes is updated here: AI runs on hosted free tiers through a runner on the server instead of the worker on Deva's PC, nothing is automated (no CI, deploys or scheduled jobs) until Deva asks, and sign-up opens to anyone. Decision 0046 gives v2 its own Expo project, signing key and Supabase project; v1's data is copied in once, on the day everyone switches.
 
-Money Plant is one React Native app (Expo, TypeScript) for Android, with iOS to follow. It has a Supabase backend in Mumbai and a shared TypeScript core for parsing and ledger rules. These notes describe how to build what `docs/PRD.md` specifies.
+Money Plant is one React Native app (Expo, TypeScript) for Android, with iOS to follow. It has a Supabase backend and a shared TypeScript core for parsing and ledger rules. These notes describe how to build what `docs/PRD.md` specifies.
 
 ## System overview
 
@@ -19,7 +19,7 @@ React Native app (Expo), on Android now and iOS later
      -> Budgets | Net worth | Reminders | IOUs
         ^ sync: parsed rows only, never raw SMS
         v
-Supabase, Mumbai region
+Supabase
   Postgres + RLS (ledger, shared IOUs) | Edge functions (sync, AI, imports)
   | CAS parser (Python) | Scheduled jobs (month reviews)
         ^ keys stay server-side
@@ -42,7 +42,7 @@ Everything is TypeScript except a few small native modules. The parser and ledge
 | Local queries | Drizzle ORM | Typed schema shared with the server's Postgres schema |
 | State | TanStack Query for server data; Zustand for UI state | Simple, well-known patterns |
 | Native modules | Kotlin: SMS receiver and notification listener. Swift (later): App Intent for Shortcuts | The only platform-specific code |
-| Backend | Supabase: Postgres, Auth, Row-Level Security, Storage, Edge Functions (TypeScript on Deno), scheduled jobs | Managed, Mumbai region, free tier |
+| Backend | Supabase: Postgres, Auth, Row-Level Security, Storage, Edge Functions (TypeScript on Deno), scheduled jobs | Managed, free tier |
 | Sign-in | Supabase Auth with email OTP through a free SMTP sender. Phone OTP comes later via a DLT-registered provider such as MSG91 | Email is free; SMS OTPs cost money |
 | CAS and statement PDFs | A small Python service (`services/cas-parser`: casparser for CAS, a table reader for bank statement PDFs) on Render's free tier, called only by edge functions with a shared secret | casparser is Python; files and passwords are never stored |
 | AI | Hosted free tiers: Groq first, Cloudflare Workers AI when Groq's daily limit is used up, fed by a job queue in Postgres (decision 0045; v1 used Ollama on Deva's PC) | No usage fees; far stronger models than a 7B model on a PC; works when no PC is on |

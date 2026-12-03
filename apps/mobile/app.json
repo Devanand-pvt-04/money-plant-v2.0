@@ -1,14 +1,14 @@
 {
   "expo": {
     "name": "Money Plant",
-    "slug": "money-plant",
+    "slug": "money-plant-v2",
     "scheme": "moneyplant",
     "version": "2.0.0",
     "runtimeVersion": {
       "policy": "appVersion"
     },
     "updates": {
-      "url": "https://u.expo.dev/dd0e39dd-086f-40f0-b590-bc23dfb6644d"
+      "url": "https://u.expo.dev/023fa59d-231a-4f38-9f47-3e5aa1985182"
     },
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -57,9 +57,9 @@
     ],
     "extra": {
       "eas": {
-        "projectId": "dd0e39dd-086f-40f0-b590-bc23dfb6644d"
+        "projectId": "023fa59d-231a-4f38-9f47-3e5aa1985182"
       }
     },
-    "owner": "devanand_1508"
+    "owner": "money-plant"
   }
 }

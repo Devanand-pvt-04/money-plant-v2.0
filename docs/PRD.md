@@ -249,7 +249,7 @@ Accuracy and privacy rank above speed of delivery. A fast app with wrong totals 
 | Performance | The home screen opens in under 1 second with 2 years of data. An SMS becomes an entry within 5 seconds |
 | Battery | No constant background service. Work is triggered by incoming SMS and notifications |
 | Platforms | Android 10 and later. iPhone: the web app added to the home screen from Safari, iOS 16.4 and later (decision 0039). Native iOS 17 and later (needed for the Shortcuts message trigger) |
-| Data residency | Backend hosted in India (Supabase, Mumbai region) |
+| Data residency | No promise of a country. The privacy policy states the region of the Supabase project in use (decision 0046) |
 | Compliance | Consent, data export and account deletion in line with India's DPDP Act. No investment advice. The app never moves money |
 
 ## Out of scope and future phases
@@ -296,7 +296,7 @@ Every MVP service fits in a free tier except phone OTP, so phone sign-in moves t
 
 | Service | Free option | Limit to watch |
 | --- | --- | --- |
-| Backend | Supabase Free, Mumbai region | 500 MB database; the project pauses after a week with no activity |
+| Backend | Supabase Free, in the region chosen for the project | 500 MB database; the project pauses after a week with no activity |
 | Email OTP | Supabase Auth with a free SMTP sender (for example Resend or Brevo) | A few hundred emails a day |
 | Phone OTP | None: every Indian OTP SMS costs money and needs DLT registration | Moved out of the MVP |
 | CAS and statement PDFs | Python service on Render's free tier, Singapore region (decision 0010) | Sleeps after 15 minutes idle, so the first import after a break waits about a minute; 750 free hours a month |
