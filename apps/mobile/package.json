@@ -4,6 +4,7 @@
   "main": "index.ts",
   "dependencies": {
     "@expo/metro-runtime": "~58.0.16",
+    "@expo/vector-icons": "^15.1.1",
     "@money-plant/db-schema": "workspace:*",
     "@supabase/supabase-js": "^2.120.0",
     "drizzle-orm": "^0.45.4",
