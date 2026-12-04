@@ -68,6 +68,16 @@ export default function RootLayout() {
           />
           <Stack.Screen name="quick-add" options={{ presentation: 'modal' }} />
           <Stack.Screen
+            name="activity"
+            options={{
+              headerShown: true,
+              title: 'Activity',
+              headerShadowVisible: false,
+              headerStyle: { backgroundColor: colors.background },
+              headerTintColor: colors.text,
+            }}
+          />
+          <Stack.Screen
             name="categories"
             options={{
               headerShown: true,
