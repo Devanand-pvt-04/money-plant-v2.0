@@ -1,0 +1,106 @@
+import { and, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
+import { ANY_CURRENCY_TYPES, DEFAULT_CURRENCY, paise } from '@money-plant/core';
+import { accounts, balanceRefs, postings, sources, transactions } from '@money-plant/db-schema';
+import { checkTransaction, type LedgerTransaction } from '@money-plant/matcher';
+import type { Database } from './db';
+
+const now = () => new Date().toISOString();
+
+/**
+ * Postings made without a currency take the currency of the user's own
+ * account in the entry, so an entry on a dollar account is in dollars
+ * throughout (decision 0017). Postings that name a currency keep it.
+ */
+function withCurrencies(db: Database, tx: LedgerTransaction): LedgerTransaction {
+  if (tx.postings.every((p) => p.currency)) return tx;
+  const rows = db
+    .select({ id: accounts.id, type: accounts.type, currency: accounts.currency })
+    .from(accounts)
+    .where(inArray(accounts.id, [...new Set(tx.postings.map((p) => p.accountId))]))
+    .all();
+  const ownCurrency = new Map(rows.filter((a) => !ANY_CURRENCY_TYPES.has(a.type)).map((a) => [a.id, a.currency]));
+  const own = tx.postings.find((p) => ownCurrency.has(p.accountId));
+  const fallback = own ? (own.currency ?? ownCurrency.get(own.accountId)!) : DEFAULT_CURRENCY;
+  return { ...tx, postings: tx.postings.map((p) => (p.currency ? p : { ...p, currency: ownCurrency.get(p.accountId) ?? fallback })) };
+}
+
+/**
+ * Writes a transaction with exactly these postings and sources, and marks it
+ * for sync. It refuses one whose postings don't sum to zero in each currency
+ * or that has no source (LED-1).
+ */
+export function writeTransaction(db: Database, written: LedgerTransaction): void {
+  const tx = withCurrencies(db, written);
+  const problem = checkTransaction(tx);
+  if (problem) throw new Error(`Refusing to save transaction ${tx.id}: ${problem}`);
+  const createdAt = now();
+  const fields = {
+    occurredAt: tx.occurredAt,
+    counterparty: tx.counterparty,
+    kind: tx.kind,
+    status: tx.status,
+    confidence: tx.confidence,
+    reviewReason: tx.reviewReason,
+    categoryReason: tx.categoryReason,
+    categoryRuleId: tx.categoryRuleId,
+    userSetFields: JSON.stringify(tx.userSetFields),
+    note: tx.note,
+  };
+  db.transaction((t) => {
+    t.insert(transactions)
+      .values({ id: tx.id, ...fields, splitGroupId: tx.splitGroupId ?? null, createdAt, dirty: 1 })
+      .onConflictDoUpdate({
+        target: transactions.id,
+        set: {
+          ...fields,
+          ...(tx.splitGroupId !== undefined ? { splitGroupId: tx.splitGroupId } : {}),
+          dirty: 1,
+          rev: sql`${transactions.rev} + 1`,
+        },
+      })
+      .run();
+    // Postings are always replaced as a set.
+    t.delete(postings).where(eq(postings.transactionId, tx.id)).run();
+    t.insert(postings)
+      .values(tx.postings.map((p) => ({ id: p.id, transactionId: tx.id, accountId: p.accountId, amountPaise: p.amount, currency: p.currency ?? DEFAULT_CURRENCY, createdAt })))
+      .run();
+    for (const s of tx.sources) {
+      const values = {
+        transactionId: tx.id,
+        kind: s.kind,
+        sender: s.sender,
+        externalRef: s.externalRef,
+        fingerprint: s.fingerprint,
+        parsedFields: JSON.stringify(s.parsedFields),
+        receivedAt: s.receivedAt,
+        confidence: s.confidence,
+      };
+      t.insert(sources)
+        .values({ id: s.id, ...values, rawText: s.rawText, createdAt })
+        .onConflictDoUpdate({ target: sources.id, set: values })
+        .run();
+    }
+  });
+}
+
+/**
+ * Keeps the balance the user typed for an account true at the moment they
+ * typed it: an entry dated before that moment moves the opening balance the
+ * other way, so today's balance is still the opening balance plus every
+ * posting, and the typed balance still holds (NW-1).
+ */
+export function rebaseOpening(db: Database, accountId: string): void {
+  const ref = db.select().from(balanceRefs).where(eq(balanceRefs.accountId, accountId)).get();
+  if (!ref) return;
+  const row = db
+    .select({ total: sql<number>`coalesce(sum(${postings.amountPaise}), 0)` })
+    .from(postings)
+    .innerJoin(transactions, eq(transactions.id, postings.transactionId))
+    .where(and(eq(postings.accountId, accountId), isNull(transactions.deletedAt), lte(transactions.occurredAt, ref.at)))
+    .get();
+  const opening = paise(ref.balancePaise - Number(row?.total ?? 0));
+  db.update(accounts)
+    .set({ openingBalancePaise: opening, dirty: 1, rev: sql`${accounts.rev} + 1` })
+    .where(and(eq(accounts.id, accountId), sql`${accounts.openingBalancePaise} <> ${opening}`))
+    .run();
+}
