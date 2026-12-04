@@ -55,6 +55,17 @@ export default function RootLayout() {
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
         <Stack.Protected guard={ready}>
           <Stack.Screen name="index" />
+          <Stack.Screen
+            name="add-account"
+            options={{
+              headerShown: true,
+              title: 'Add account',
+              presentation: 'modal',
+              headerShadowVisible: false,
+              headerStyle: { backgroundColor: colors.background },
+              headerTintColor: colors.text,
+            }}
+          />
         </Stack.Protected>
         <Stack.Protected guard={signedIn && !ready}>
           <Stack.Screen name="consent" />
