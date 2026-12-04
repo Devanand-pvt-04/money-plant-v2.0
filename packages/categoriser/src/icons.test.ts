@@ -9,6 +9,12 @@ describe('category icons', () => {
     expect(iconForName('Misc')).toBeNull();
   });
 
+  it('gives Family, Gifts and Bonus icons of their own', () => {
+    expect(resolveLook({ key: 'family', name: 'Family', icon: null }).icon).toBe('account-group');
+    expect(resolveLook({ key: 'family.gifts', name: 'Gifts', icon: null }).icon).toBe('gift');
+    expect(resolveLook({ key: 'income.bonus', name: 'Bonus', icon: null }).icon).toBe('star-circle');
+  });
+
   it('prefers the icon the user picked', () => {
     expect(resolveLook({ key: 'custom', name: 'Car', icon: 'motorbike' }).icon).toBe('motorbike');
   });

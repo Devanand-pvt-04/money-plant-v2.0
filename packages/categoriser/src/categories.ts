@@ -1,5 +1,9 @@
-/** Whether a category collects money going out or money coming in. */
-export type CategoryFlow = 'expense' | 'income';
+/**
+ * Whether a category collects money spent, money coming in, or money that
+ * leaves an account without being spent (investments and cash withdrawals,
+ * which budgets and spending totals leave out, BUD-1).
+ */
+export type CategoryFlow = 'expense' | 'moved' | 'income';
 
 /**
  * A standard category. Each user's category accounts map to one of these keys
@@ -13,6 +17,7 @@ export interface StandardCategory {
 }
 
 const expense = (key: string, name: string): StandardCategory => ({ key, name, flow: 'expense' });
+const moved = (key: string, name: string): StandardCategory => ({ key, name, flow: 'moved' });
 const income = (key: string, name: string): StandardCategory => ({ key, name, flow: 'income' });
 
 /** CAT-1: the default category set for India, two levels deep. Users can rename, move or delete any of them. */
@@ -57,23 +62,24 @@ export const STANDARD_CATEGORIES: readonly StandardCategory[] = [
   expense('travel.hotels', 'Hotels'),
   expense('education', 'Education'),
   expense('personal_care', 'Personal care'),
-  expense('family', 'Family and gifts'),
+  expense('family', 'Family'),
   expense('family.gifts', 'Gifts'),
   expense('family.support', 'Family support'),
   expense('family.donations', 'Donations'),
   expense('loans', 'Loans and EMI'),
   expense('loans.emi', 'EMI'),
   expense('loans.card_charges', 'Card interest and fees'),
-  expense('investments', 'Investments'),
-  expense('investments.sip', 'SIP'),
-  expense('investments.stocks', 'Stocks'),
   expense('insurance', 'Insurance'),
   expense('fees', 'Bank charges and fees'),
   expense('taxes', 'Taxes'),
-  expense('cash', 'Cash withdrawal'),
   expense('other', 'Other spending'),
+  moved('investments', 'Investments'),
+  moved('investments.sip', 'SIP'),
+  moved('investments.stocks', 'Stocks'),
+  moved('cash', 'Cash withdrawal'),
   income('income', 'Income'),
   income('income.salary', 'Salary'),
+  income('income.bonus', 'Bonus'),
   income('income.interest', 'Interest'),
   income('income.refunds', 'Refunds and cashback'),
   income('income.gifts', 'Gifts received'),
@@ -82,12 +88,14 @@ export const STANDARD_CATEGORIES: readonly StandardCategory[] = [
 ];
 
 /**
- * CAT-1: the categories a new user starts with, all top level. Each maps to a
+ * CAT-1: the categories a new user starts with, all top level, in three
+ * groups: spending, money moved but not spent, and income. Each maps to a
  * standard key, so dictionary matches for the keys under it land there (Rent
- * takes the whole of housing, Other income takes interest and refunds).
- * Investments and Cash withdrawal aren't spending (BUD-1) but need a home for
- * SIP and ATM entries. Keys with no match here, such as EMIs or insurance,
- * stay Uncategorised until the user picks or makes a category.
+ * takes the whole of housing, Family takes support and donations, Other income
+ * takes interest and refunds). Investments and Cash withdrawal give SIP and
+ * ATM entries a home without counting as spending (BUD-1). Keys with no match
+ * here, such as EMIs or insurance, stay Uncategorised until the user picks or
+ * makes a category.
  */
 export const DEFAULT_CATEGORIES: readonly StandardCategory[] = [
   expense('food', 'Food'),
@@ -99,11 +107,13 @@ export const DEFAULT_CATEGORIES: readonly StandardCategory[] = [
   expense('health', 'Health'),
   expense('entertainment', 'Entertainment'),
   expense('travel', 'Travel'),
-  expense('family', 'Family and gifts'),
+  expense('family', 'Family'),
+  expense('family.gifts', 'Gifts'),
   expense('other', 'Other'),
-  expense('investments', 'Investments'),
-  expense('cash', 'Cash withdrawal'),
+  moved('investments', 'Investments'),
+  moved('cash', 'Cash withdrawal'),
   income('income.salary', 'Salary'),
+  income('income.bonus', 'Bonus'),
   income('income', 'Other income'),
 ];
 
@@ -119,7 +129,7 @@ export function parentKey(key: string): string | null {
   return dot === -1 ? null : key.slice(0, dot);
 }
 
-/** Flow of a key, falling back to its parent's; unknown keys count as spending. */
+/** Flow of a key, falling back to its parent's; unknown keys count as spending. Only 'expense' is spending. */
 export function flowOfKey(key: string | null): CategoryFlow {
   if (!key) return 'expense';
   return (BY_KEY.get(key) ?? BY_KEY.get(parentKey(key) ?? ''))?.flow ?? 'expense';
