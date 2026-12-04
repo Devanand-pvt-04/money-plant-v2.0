@@ -183,6 +183,9 @@ importers:
       '@money-plant/db-schema':
         specifier: workspace:*
         version: link:../../packages/db-schema
+      '@money-plant/matcher':
+        specifier: workspace:*
+        version: link:../../packages/matcher
       '@supabase/supabase-js':
         specifier: ^2.120.0
         version: 2.120.0

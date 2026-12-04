@@ -8,6 +8,7 @@
     "@money-plant/categoriser": "workspace:*",
     "@money-plant/core": "workspace:*",
     "@money-plant/db-schema": "workspace:*",
+    "@money-plant/matcher": "workspace:*",
     "@supabase/supabase-js": "^2.120.0",
     "drizzle-orm": "^0.45.4",
     "expo": "~58.0.22",
