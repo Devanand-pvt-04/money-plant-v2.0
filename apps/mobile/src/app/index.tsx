@@ -2,44 +2,28 @@ import { useCallback, useEffect, useState } from 'react';
 import { FlatList, RefreshControl, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
-import { and, asc, inArray, isNull } from 'drizzle-orm';
 import { ACCOUNT_TYPE_LABELS, formatMoney, type AccountType } from '@money-plant/core';
-import { accounts, type LocalAccount } from '@money-plant/db-schema';
 import { OfflineNote } from '@/components/offline-note';
 import { Button, Card, SectionTitle, figures, makeStyles, useColors } from '@/components/ui';
-import { getDb } from '@/lib/db';
 import { isOffline } from '@/lib/errors';
 import { onLedgerChange } from '@/lib/events';
+import { listAccountBalances, type AccountBalance } from '@/lib/ledger';
 import { signOut } from '@/lib/session';
 import { syncNow } from '@/lib/sync';
 
-/** Accounts the user owns, as opposed to categories and people, which are accounts too. */
-const OWN_TYPES: AccountType[] = ['bank', 'cash', 'wallet', 'credit_card', 'loan', 'fd', 'rd', 'mutual_fund', 'stock', 'nps', 'savings_scheme', 'custom'];
-
-async function listAccounts(): Promise<LocalAccount[]> {
-  const db = await getDb();
-  return db
-    .select()
-    .from(accounts)
-    .where(and(isNull(accounts.deletedAt), inArray(accounts.type, OWN_TYPES)))
-    .orderBy(asc(accounts.name))
-    .all();
-}
-
 /**
  * A holding home screen until the tabs move over from v1: the user's
- * accounts, synced with their other phones (ACC-3). Entries don't exist in
- * v2 yet, so each account's balance is the one it was added with.
+ * accounts with their balances, synced with their other phones (ACC-3).
  */
 export default function Home() {
   const colors = useColors();
   const styles = useStyles();
-  const [rows, setRows] = useState<LocalAccount[]>([]);
+  const [rows, setRows] = useState<AccountBalance[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
 
   const load = useCallback(() => {
-    listAccounts().then(setRows, () => {});
+    listAccountBalances().then(setRows, () => {});
   }, []);
 
   const sync = useCallback(async () => {
@@ -69,7 +53,7 @@ export default function Home() {
     <SafeAreaView style={styles.safe}>
       <FlatList
         data={rows}
-        keyExtractor={(a) => a.id}
+        keyExtractor={(b) => b.account.id}
         contentContainerStyle={styles.list}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} colors={[colors.primary]} />}
         ListHeaderComponent={
@@ -81,7 +65,7 @@ export default function Home() {
           </View>
         }
         ListEmptyComponent={<Text style={styles.note}>No accounts yet. Add your bank account, cash or a card to start.</Text>}
-        renderItem={({ item }) => (
+        renderItem={({ item: { account: item, balance } }) => (
           <Card style={styles.card}>
             <View style={styles.row}>
               <View style={styles.grow}>
@@ -92,7 +76,7 @@ export default function Home() {
                     .join(' · ')}
                 </Text>
               </View>
-              <Text style={[styles.amount, figures]}>{formatMoney(item.openingBalancePaise, item.currency)}</Text>
+              <Text style={[styles.amount, figures]}>{formatMoney(balance, item.currency)}</Text>
             </View>
           </Card>
         )}
