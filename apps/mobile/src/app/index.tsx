@@ -5,8 +5,10 @@ import { router } from 'expo-router';
 import { and, asc, inArray, isNull } from 'drizzle-orm';
 import { ACCOUNT_TYPE_LABELS, formatMoney, type AccountType } from '@money-plant/core';
 import { accounts, type LocalAccount } from '@money-plant/db-schema';
+import { OfflineNote } from '@/components/offline-note';
 import { Button, Card, SectionTitle, figures, makeStyles, useColors } from '@/components/ui';
 import { getDb } from '@/lib/db';
+import { isOffline } from '@/lib/errors';
 import { onLedgerChange } from '@/lib/events';
 import { signOut } from '@/lib/session';
 import { syncNow } from '@/lib/sync';
@@ -44,8 +46,9 @@ export default function Home() {
     try {
       await syncNow();
       setSyncError(null);
-    } catch {
-      setSyncError("Couldn't sync. Changes stay on this phone and go up next time.");
+    } catch (e) {
+      // Offline is shown by the offline note and retried by itself; only other failures need a word here.
+      setSyncError(isOffline(e) ? null : "Couldn't sync. Changes stay on this phone and go up next time.");
     }
     load();
   }, [load]);
@@ -73,6 +76,7 @@ export default function Home() {
           <View>
             <Text style={styles.title}>Money Plant</Text>
             <SectionTitle>Accounts</SectionTitle>
+            <OfflineNote />
             {syncError && <Text style={styles.note}>{syncError}</Text>}
           </View>
         }
