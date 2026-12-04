@@ -39,3 +39,8 @@ export function formatDay(iso: string, now = new Date()): string {
 export function formatWhen(iso: string): string {
   return `${formatDay(iso)}, ${formatTime(iso)}`;
 }
+
+/** Money out as "−₹480", money in as "+₹480". */
+export function formatSigned(amount: number, currency: CurrencyCode): string {
+  return `${amount < 0 ? '−' : '+'}${formatAmount(Math.abs(amount), currency)}`;
+}

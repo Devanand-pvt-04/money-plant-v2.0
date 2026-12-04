@@ -9,6 +9,7 @@
     "@money-plant/core": "workspace:*",
     "@money-plant/db-schema": "workspace:*",
     "@money-plant/matcher": "workspace:*",
+    "@money-plant/parser": "workspace:*",
     "@react-native-community/datetimepicker": "9.2.1",
     "@supabase/supabase-js": "^2.120.0",
     "drizzle-orm": "^0.45.4",

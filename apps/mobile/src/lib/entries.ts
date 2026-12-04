@@ -1,13 +1,13 @@
 import * as Crypto from 'expo-crypto';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { DEFAULT_CURRENCY, currencyInfo, paise, type AccountType, type CurrencyCode, type Paise } from '@money-plant/core';
-import { accounts } from '@money-plant/db-schema';
-import type { LedgerTransaction } from '@money-plant/matcher';
+import { accounts, transactions } from '@money-plant/db-schema';
+import type { LedgerTransaction, UserSetField } from '@money-plant/matcher';
 import { getDb, type Database } from './db';
 import { notifyLedgerChange } from './events';
 import { derivedId } from './ids';
 import { OWN_TYPES } from './ledger';
-import { rebaseOpening, writeTransaction } from './ledger-store';
+import { loadTransactions, rebaseOpening, writeTransaction } from './ledger-store';
 
 export interface ManualEntry {
   direction: 'debit' | 'credit';
@@ -180,4 +180,102 @@ export async function addManualTransfer(entry: ManualTransfer): Promise<string> 
   rebaseOpening(db, entry.toId);
   notifyLedgerChange();
   return id;
+}
+
+async function load(db: Database, id: string): Promise<LedgerTransaction> {
+  const [tx] = loadTransactions(db, db.select().from(transactions).where(and(eq(transactions.id, id), isNull(transactions.deletedAt))).all());
+  if (!tx) throw new Error('This entry was removed');
+  return tx;
+}
+
+function ownedAccountIds(db: Database): Set<string> {
+  return new Set(
+    db
+      .select({ id: accounts.id })
+      .from(accounts)
+      .where(and(isNull(accounts.deletedAt), inArray(accounts.type, OWN_TYPES)))
+      .all()
+      .map((a) => a.id),
+  );
+}
+
+const withFields = (fields: readonly UserSetField[], add: readonly UserSetField[]) => [...new Set([...fields, ...add])];
+
+export interface EntryEdit {
+  counterparty?: string | null;
+  note?: string | null;
+  /** Positive; the direction stays as it was. */
+  amount?: Paise;
+  occurredAt?: string;
+  accountId?: string;
+  categoryId?: string;
+}
+
+/**
+ * LED-8: the user edits an entry. Each changed field is marked user-set, so
+ * capture, matching and AI leave it alone afterwards. The parsed values stay
+ * in the entry's sources. An entry with more than two postings (a transfer
+ * between currencies) can have its words and date changed, not its money.
+ */
+export async function editEntry(id: string, edit: EntryEdit): Promise<void> {
+  const db = await getDb();
+  const tx = await load(db, id);
+  const owned = ownedAccountIds(db);
+  const fields: UserSetField[] = [];
+  const next: LedgerTransaction = { ...tx, postings: tx.postings.map((p) => ({ ...p })) };
+  const touched = new Set<string>(tx.postings.filter((p) => owned.has(p.accountId)).map((p) => p.accountId));
+
+  if (edit.counterparty !== undefined && (edit.counterparty?.trim() || null) !== tx.counterparty) {
+    next.counterparty = edit.counterparty?.trim() || null;
+    fields.push('counterparty');
+  }
+  if (edit.note !== undefined && (edit.note?.trim() || null) !== tx.note) {
+    next.note = edit.note?.trim() || null;
+    fields.push('note');
+  }
+  if (edit.occurredAt !== undefined && edit.occurredAt !== tx.occurredAt) {
+    next.occurredAt = edit.occurredAt;
+    fields.push('occurredAt');
+  }
+  if (edit.amount !== undefined || edit.accountId !== undefined || edit.categoryId !== undefined) {
+    if (next.postings.length !== 2) throw new Error("This entry's amounts and accounts can't be changed here yet");
+    if (edit.amount !== undefined) {
+      if (!Number.isSafeInteger(edit.amount) || edit.amount <= 0) throw new Error('Enter an amount above zero');
+      if (edit.amount !== Math.abs(next.postings[0]!.amount)) {
+        for (const p of next.postings) p.amount = paise(Math.sign(p.amount) * edit.amount);
+        fields.push('amount');
+      }
+    }
+    if (edit.accountId !== undefined) {
+      if (!owned.has(edit.accountId)) throw new Error('Pick one of your accounts');
+      const own = next.postings.find((p) => owned.has(p.accountId) && (tx.kind !== 'transfer' || p.amount < 0));
+      // An account holds only its own currency (ACC-12), so a dollar entry can't move to a rupee account.
+      const postingCurrency = own?.currency ?? DEFAULT_CURRENCY;
+      const target = liveAccount(db, edit.accountId, OWN_TYPES)?.currency ?? DEFAULT_CURRENCY;
+      if (own && own.accountId !== edit.accountId) {
+        if (target !== postingCurrency) {
+          throw new Error(`This entry is in ${postingCurrency}. Pick an account in ${postingCurrency}, or remove it and add it again in ${target}.`);
+        }
+        own.accountId = edit.accountId;
+        touched.add(edit.accountId);
+        fields.push('account');
+      }
+    }
+    if (edit.categoryId !== undefined) {
+      if (tx.kind === 'transfer') throw new Error("A transfer doesn't have a category");
+      if (!liveAccount(db, edit.categoryId, ['category'])) throw new Error('Pick a category');
+      const leg = next.postings.find((p) => !owned.has(p.accountId));
+      if (leg && leg.accountId !== edit.categoryId) {
+        leg.accountId = edit.categoryId;
+        next.categoryReason = 'user';
+        next.categoryRuleId = null;
+        fields.push('category');
+      }
+    }
+  }
+  if (fields.length === 0) return;
+  next.userSetFields = withFields(tx.userSetFields, fields);
+  writeTransaction(db, next);
+  for (const accountId of touched) rebaseOpening(db, accountId);
+  notifyLedgerChange();
 }
