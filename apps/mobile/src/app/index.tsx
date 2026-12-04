@@ -82,7 +82,8 @@ export default function Home() {
         )}
         ListFooterComponent={
           <View style={styles.actions}>
-            <Button title="Add account" onPress={() => router.push('/add-account')} />
+            <Button title="Add entry" onPress={() => router.push('/quick-add')} />
+            <Button title="Add account" variant="secondary" onPress={() => router.push('/add-account')} />
             <Button title="Categories" variant="secondary" onPress={() => router.push('/categories')} />
             <Button title="Sign out" variant="secondary" onPress={() => void signOut()} />
           </View>
