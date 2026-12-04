@@ -1,13 +1,20 @@
 import { useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
-import { and, count, eq } from 'drizzle-orm';
+import { and, count, eq, inArray, notInArray } from 'drizzle-orm';
+import { isRejection, pushWithFallback } from '@money-plant/core';
 import {
   accounts,
   fromRemoteAccount,
+  fromRemoteTransaction,
   newSince,
   nextCursor,
+  postings,
+  sources,
   toRemoteAccount,
+  toTransactionPush,
+  transactions,
   type RemoteAccount,
+  type RemoteTransaction,
 } from '@money-plant/db-schema';
 import { ensureDefaultCategories } from './categories';
 import { getDb } from './db';
@@ -17,6 +24,10 @@ import { kvGet, kvSet } from './kv';
 import { supabase } from './supabase';
 
 const ACCOUNTS_CURSOR = 'sync.accounts.cursor';
+const TRANSACTIONS_CURSOR = 'sync.transactions.cursor';
+/** Entries the server refused, by id, with the version refused. They wait until edited, so they don't hold back the rest. */
+const SET_ASIDE_KEY = 'sync.transactions.set_aside';
+const PUSH_BATCH = 200;
 const PULL_PAGE = 500;
 
 /** Sends accounts changed on this phone. The server stamps updated_at; last writer wins (ACC-3). */
@@ -43,9 +54,68 @@ async function pushAccounts(): Promise<number> {
   return dirty.length;
 }
 
+async function readSetAside(): Promise<Record<string, number>> {
+  try {
+    const parsed: unknown = JSON.parse((await kvGet(SET_ASIDE_KEY)) ?? '{}');
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, number>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Sends entries changed on this phone, each with its postings and sources as
+ * one set, through push_transactions, which checks they balance (LED-1). An
+ * entry the server refuses is set aside until it is edited, so one bad entry
+ * can't hold back the rest. Raw SMS text is never part of the payload.
+ */
+async function pushTransactions(): Promise<number> {
+  const db = await getDb();
+  // Entries edited or deleted on the phone since they were refused get another try.
+  const stored = await readSetAside();
+  const setAside: Record<string, number> = {};
+  const storedIds = Object.keys(stored);
+  if (storedIds.length > 0) {
+    for (const row of db.select({ id: transactions.id, rev: transactions.rev, dirty: transactions.dirty }).from(transactions).where(inArray(transactions.id, storedIds)).all()) {
+      if (row.dirty === 1 && row.rev === stored[row.id]) setAside[row.id] = row.rev;
+    }
+  }
+  let pushed = 0;
+  try {
+    for (;;) {
+      const waiting = Object.keys(setAside);
+      const dirtyWhere = waiting.length > 0 ? and(eq(transactions.dirty, 1), notInArray(transactions.id, waiting)) : eq(transactions.dirty, 1);
+      const dirty = db.select().from(transactions).where(dirtyWhere).limit(PUSH_BATCH).all();
+      if (dirty.length === 0) return pushed;
+      const ids = dirty.map((row) => row.id);
+      const postingRows = db.select().from(postings).where(inArray(postings.transactionId, ids)).all();
+      const sourceRows = db.select().from(sources).where(inArray(sources.transactionId, ids)).all();
+      const payloadOf = (tx: (typeof dirty)[number]) =>
+        toTransactionPush(
+          tx,
+          postingRows.filter((p) => p.transactionId === tx.id),
+          sourceRows.filter((s) => s.transactionId === tx.id),
+        );
+      const outcome = await pushWithFallback(dirty, async (batch) => await supabase.rpc('push_transactions', { payload: batch.map(payloadOf) }), isRejection);
+      for (const row of outcome.sent) {
+        db.update(transactions)
+          .set({ dirty: 0 })
+          .where(and(eq(transactions.id, row.id), eq(transactions.rev, row.rev)))
+          .run();
+      }
+      for (const { item } of outcome.rejected) setAside[item.id] = item.rev;
+      pushed += outcome.sent.length;
+      if (dirty.length < PUSH_BATCH) return pushed;
+    }
+  } finally {
+    await kvSet(SET_ASIDE_KEY, JSON.stringify(setAside));
+  }
+}
+
 /** Reads one table's rows changed since this phone's cursor, a page at a time, and moves the cursor on. */
 async function pullTable<Row extends { updated_at: string }>(
   table: string,
+  select: string,
   cursorKey: string,
   apply: (rows: Row[]) => void,
 ): Promise<number> {
@@ -53,7 +123,7 @@ async function pullTable<Row extends { updated_at: string }>(
   let total = 0;
   let next = cursor;
   for (let offset = 0; ; offset += PULL_PAGE) {
-    let query = supabase.from(table).select('*').order('updated_at', { ascending: true }).order('id');
+    let query = supabase.from(table).select(select).order('updated_at', { ascending: true }).order('id');
     // gte, not gt: rows written in one statement share a timestamp. Applying a row twice is harmless.
     if (cursor) query = query.gte('updated_at', cursor);
     const { data, error } = await query.range(offset, offset + PULL_PAGE - 1);
@@ -70,13 +140,36 @@ async function pullTable<Row extends { updated_at: string }>(
 
 async function pullAccounts(): Promise<number> {
   const db = await getDb();
-  return pullTable<RemoteAccount>('accounts', ACCOUNTS_CURSOR, (rows) => {
+  return pullTable<RemoteAccount>('accounts', '*', ACCOUNTS_CURSOR, (rows) => {
     for (const row of rows) {
       const local = db.select({ dirty: accounts.dirty }).from(accounts).where(eq(accounts.id, row.id)).get();
       // A local edit not yet pushed wins; it reaches the server on the next push.
       if (local?.dirty === 1) continue;
       const incoming = fromRemoteAccount(row);
       db.insert(accounts).values(incoming).onConflictDoUpdate({ target: accounts.id, set: incoming }).run();
+    }
+  });
+}
+
+async function pullTransactions(): Promise<number> {
+  const db = await getDb();
+  return pullTable<RemoteTransaction>('transactions', '*, postings(*), sources(*)', TRANSACTIONS_CURSOR, (rows) => {
+    for (const row of rows) {
+      const local = db.select({ dirty: transactions.dirty }).from(transactions).where(eq(transactions.id, row.id)).get();
+      if (local?.dirty === 1) continue;
+      const incoming = fromRemoteTransaction(row);
+      db.transaction((t) => {
+        t.insert(transactions).values(incoming.transaction).onConflictDoUpdate({ target: transactions.id, set: incoming.transaction }).run();
+        // Postings are always replaced as a set together with their transaction.
+        t.delete(postings).where(eq(postings.transactionId, row.id)).run();
+        if (incoming.postings.length > 0) t.insert(postings).values(incoming.postings).run();
+        for (const source of incoming.sources) {
+          const exists = t.select({ id: sources.id }).from(sources).where(eq(sources.id, source.id)).get();
+          // Keep the local raw text: the server never has it.
+          if (exists) t.update(sources).set(source).where(eq(sources.id, source.id)).run();
+          else t.insert(sources).values({ ...source, rawText: null }).onConflictDoNothing().run();
+        }
+      });
     }
   });
 }
@@ -137,7 +230,8 @@ export function useSyncOffline(): boolean {
 /** Changes on this phone not yet sent: dirty rows in every synced table. */
 export async function countWaiting(): Promise<number> {
   const db = await getDb();
-  return db.select({ n: count() }).from(accounts).where(eq(accounts.dirty, 1)).get()?.n ?? 0;
+  const dirtyIn = (table: typeof accounts | typeof transactions) => db.select({ n: count() }).from(table).where(eq(table.dirty, 1)).get()?.n ?? 0;
+  return dirtyIn(accounts) + dirtyIn(transactions);
 }
 
 export interface SyncResult {
@@ -149,7 +243,7 @@ let running: Promise<SyncResult> | null = null;
 
 /**
  * Pushes this phone's changes, then pulls everyone else's (ACC-3). Accounts
- * only for now; the other tables join in reference order as they move over
+ * and entries for now; the other tables join in reference order as they move over
  * from v1. Concurrent calls share one run. A failure still reaches the
  * caller; offline, a retry is also scheduled.
  */
@@ -161,8 +255,9 @@ export function syncNow(): Promise<SyncResult> {
       if (!data.session && sessionError && isOffline(sessionError)) throw sessionError;
       if (!data.session) return { pushed: 0, pulled: 0 };
       await ensureDefaultCategories();
-      const pushed = await pushAccounts();
-      const pulled = await pullAccounts();
+      // Reference order: entries point at accounts, so accounts go first both ways.
+      const pushed = (await pushAccounts()) + (await pushTransactions());
+      const pulled = (await pullAccounts()) + (await pullTransactions());
       // Screens out of view reload on their next focus only after a change, so say when one came in.
       if (pulled > 0) notifyLedgerChange();
       clearRetry();
