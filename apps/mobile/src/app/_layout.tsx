@@ -66,6 +66,16 @@ export default function RootLayout() {
               headerTintColor: colors.text,
             }}
           />
+          <Stack.Screen
+            name="categories"
+            options={{
+              headerShown: true,
+              title: 'Categories',
+              headerShadowVisible: false,
+              headerStyle: { backgroundColor: colors.background },
+              headerTintColor: colors.text,
+            }}
+          />
         </Stack.Protected>
         <Stack.Protected guard={signedIn && !ready}>
           <Stack.Screen name="consent" />
