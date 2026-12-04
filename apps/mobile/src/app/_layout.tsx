@@ -78,6 +78,16 @@ export default function RootLayout() {
             }}
           />
           <Stack.Screen
+            name="transaction/[id]"
+            options={{
+              headerShown: true,
+              title: 'Entry',
+              headerShadowVisible: false,
+              headerStyle: { backgroundColor: colors.background },
+              headerTintColor: colors.text,
+            }}
+          />
+          <Stack.Screen
             name="categories"
             options={{
               headerShown: true,
