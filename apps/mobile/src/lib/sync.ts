@@ -9,6 +9,7 @@ import {
   toRemoteAccount,
   type RemoteAccount,
 } from '@money-plant/db-schema';
+import { ensureDefaultCategories } from './categories';
 import { getDb } from './db';
 import { isOffline } from './errors';
 import { notifyLedgerChange } from './events';
@@ -23,8 +24,18 @@ async function pushAccounts(): Promise<number> {
   const db = await getDb();
   const dirty = db.select().from(accounts).where(eq(accounts.dirty, 1)).all();
   if (dirty.length === 0) return 0;
-  const { error } = await supabase.from('accounts').upsert(dirty.map(toRemoteAccount));
-  if (error) throw error;
+  // Default categories this phone seeded but never synced may already exist on the server,
+  // renamed or moved on another phone. Insert those only if missing, so the other phone's edits win.
+  const seeded = dirty.filter((row) => row.type === 'category' && row.updatedAt === null && row.categoryKey !== null);
+  const edited = dirty.filter((row) => !seeded.includes(row));
+  if (seeded.length > 0) {
+    const { error } = await supabase.from('accounts').upsert(seeded.map(toRemoteAccount), { ignoreDuplicates: true });
+    if (error) throw error;
+  }
+  if (edited.length > 0) {
+    const { error } = await supabase.from('accounts').upsert(edited.map(toRemoteAccount));
+    if (error) throw error;
+  }
   // Only clear rows unchanged since they were read; an edit may have come in meanwhile.
   for (const row of dirty) {
     db.update(accounts).set({ dirty: 0 }).where(and(eq(accounts.id, row.id), eq(accounts.rev, row.rev))).run();
@@ -149,6 +160,7 @@ export function syncNow(): Promise<SyncResult> {
       // Offline with an expired token: the session can't be refreshed yet, which is being offline, not signed out.
       if (!data.session && sessionError && isOffline(sessionError)) throw sessionError;
       if (!data.session) return { pushed: 0, pulled: 0 };
+      await ensureDefaultCategories();
       const pushed = await pushAccounts();
       const pulled = await pullAccounts();
       // Screens out of view reload on their next focus only after a change, so say when one came in.
