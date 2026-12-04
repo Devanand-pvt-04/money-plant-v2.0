@@ -1,61 +1,105 @@
 import { useEffect, useState } from 'react';
-import { Text, View } from 'react-native';
+import { Pressable, Text, TextInput, View } from 'react-native';
 import { router } from 'expo-router';
-import { currencyInfo, paise, parseMoney } from '@money-plant/core';
-import { FormScroll } from '@/components/keyboard';
-import { Button, Chip, Chips, ErrorText, Field, makeStyles } from '@/components/ui';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Feather from '@expo/vector-icons/Feather';
+import { DEFAULT_CURRENCY, formatMoney, paise, parseMoney } from '@money-plant/core';
+import { AccountPicker, accountIcon, accountLabel } from '@/components/account-picker';
+import { CategoryIcon } from '@/components/category-icon';
+import { CategoryPicker } from '@/components/category-picker';
+import { pickDateTime } from '@/components/date-fields';
+import { formatWhen } from '@/components/format';
+import { KeyboardGap, useKeyboard } from '@/components/keyboard';
+import { Keypad, keypadDisplay as display, toMinor } from '@/components/keypad';
+import { Button, ErrorText, radius, useColors, makeStyles } from '@/components/ui';
 import { listCategories, type CategoryNode } from '@/lib/categories';
-import { addManualEntry } from '@/lib/entries';
-import { listAccountBalances, type AccountBalance } from '@/lib/ledger';
+import { addManualEntry, addManualTransfer } from '@/lib/entries';
+import type { AccountBalance } from '@/lib/ledger';
+import { quickAddDefaults, rememberAccount, type QuickAddDefaults } from '@/lib/quick-add';
 import { syncNow } from '@/lib/sync';
 
-type Direction = 'debit' | 'credit';
+type Mode = 'debit' | 'credit' | 'transfer';
+const MODE_LABELS: Record<Mode, string> = { debit: 'Spent', credit: 'Received', transfer: 'Transfer' };
 
 /**
- * CAP-7: a spend or money in, typed by hand. A first, plain version: the
- * keypad, date picker, transfers and smart defaults come over from v1 next.
- * Spending offers the spending and not-spending categories; money in offers
- * income.
+ * CAP-7: a spend, money in or a transfer in three taps: the amount, then
+ * Save. The category, accounts and time start from smart defaults and each
+ * opens its own picker (NAV-2). Spending offers the spending and not-spending
+ * categories; money in offers income.
  */
 export default function QuickAdd() {
+  const colors = useColors();
   const styles = useStyles();
-  const [direction, setDirection] = useState<Direction>('debit');
-  const [amount, setAmount] = useState('');
-  const [accounts, setAccounts] = useState<AccountBalance[]>([]);
-  const [accountId, setAccountId] = useState<string | null>(null);
-  const [categories, setCategories] = useState<CategoryNode[]>([]);
-  const [categoryId, setCategoryId] = useState<string | null>(null);
-  const [payee, setPayee] = useState('');
-  const [note, setNote] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const insets = useSafeAreaInsets();
+  // While the note is typed, the phone's keyboard takes the keypad's place.
+  const typing = useKeyboard().height > 0;
+  const [defaults, setDefaults] = useState<QuickAddDefaults | null>(null);
+  const [tree, setTree] = useState<CategoryNode[]>([]);
+  const [mode, setMode] = useState<Mode>('debit');
+  const [text, setText] = useState('');
+  const [category, setCategory] = useState<CategoryNode | null>(null);
+  const [from, setFrom] = useState<AccountBalance | null>(null);
+  const [to, setTo] = useState<AccountBalance | null>(null);
+  const [when, setWhen] = useState(() => new Date().toISOString());
+  const [note, setNote] = useState<string | null>(null);
+  const [picking, setPicking] = useState<'category' | 'from' | 'to' | null>(null);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // LED-11: between accounts in different currencies, what arrived, typed in the to account's currency.
+  const [receivedText, setReceivedText] = useState('');
 
   useEffect(() => {
-    Promise.all([listAccountBalances(), listCategories()]).then(([a, c]) => {
-      setAccounts(a);
-      setAccountId(a[0]?.account.id ?? null);
-      setCategories(c.flatMap((root) => [root, ...root.children]));
+    Promise.all([quickAddDefaults(), listCategories()]).then(([d, t]) => {
+      setDefaults(d);
+      setTree(t);
+      const account = d.accounts.find((b) => b.account.id === d.accountId) ?? null;
+      setFrom(account);
+      setTo(d.accounts.find((b) => b.account.id !== account?.account.id && b.account.type === 'cash') ?? d.accounts.find((b) => b.account.id !== account?.account.id) ?? null);
+      setCategory(d.suggestions.debit[0] ?? null);
     }, () => {});
   }, []);
 
-  const account = accounts.find((b) => b.account.id === accountId)?.account ?? null;
-  const shown = categories.filter((c) => (direction === 'credit' ? c.flow === 'income' : c.flow !== 'income'));
-  const symbol = account ? currencyInfo(account.currency).symbol.trim() : '';
+  if (!defaults) return <View style={styles.screen} />;
 
-  function pickDirection(next: Direction) {
-    setDirection(next);
-    setCategoryId(null);
+  // Amounts are in the from account's currency (ACC-12).
+  const currency = from?.account.currency ?? DEFAULT_CURRENCY;
+  const amount = toMinor(text, currency);
+  const transfer = mode === 'transfer';
+  const crossCurrency = transfer && to !== null && from !== null && to.account.currency !== from.account.currency;
+  const toCurrency = to?.account.currency ?? currency;
+  const received = crossCurrency ? parseMoney(receivedText.trim() || '0', toCurrency) : null;
+  const ready =
+    amount > 0 &&
+    from !== null &&
+    (transfer ? to !== null && to.account.id !== from.account.id && (!crossCurrency || (received ?? 0) > 0) : category !== null);
+  const suggestions = transfer ? [] : defaults.suggestions[mode];
+  const hint = !transfer && category?.id === suggestions[0]?.id ? defaults.hint[mode] : null;
+  const categoryName = category ? (category.parent ? `${category.parent.name} › ${category.name}` : category.name) : null;
+
+  function switchMode(next: Mode) {
+    setMode(next);
+    setError(null);
+    if (next !== 'transfer') setCategory(defaults!.suggestions[next][0] ?? null);
   }
 
   async function save() {
-    if (!account) return setError('Add an account first');
-    if (!categoryId) return setError('Pick a category');
-    const parsed = parseMoney(amount, account.currency);
-    if (parsed === null || parsed <= 0) return setError('Enter the amount as a number above zero, for example 250 or 1,299.50');
+    if (!ready) return;
     setSaving(true);
     setError(null);
     try {
-      await addManualEntry({ direction, amount: paise(parsed), accountId: account.id, categoryId, counterparty: payee, note });
+      if (transfer) {
+        await addManualTransfer({
+          fromId: from!.account.id,
+          toId: to!.account.id,
+          amount: paise(amount),
+          ...(crossCurrency ? { received: paise(received ?? 0) } : {}),
+          note,
+          occurredAt: when,
+        });
+      } else {
+        await addManualEntry({ direction: mode, amount: paise(amount), accountId: from!.account.id, categoryId: category!.id, note, occurredAt: when });
+        await rememberAccount(from!.account.id);
+      }
     } catch (e) {
       setSaving(false);
       return setError(e instanceof Error ? e.message : "Couldn't save the entry on this phone. Try again.");
@@ -65,50 +109,240 @@ export default function QuickAdd() {
     router.back();
   }
 
-  if (accounts.length === 0) {
+  if (defaults.accounts.length === 0) {
     return (
-      <FormScroll contentContainerStyle={styles.container}>
-        <Text style={styles.note}>Add an account first, then entries go into it.</Text>
-      </FormScroll>
+      <View style={[styles.screen, styles.empty, { paddingTop: insets.top + 16 }]}>
+        <Text style={styles.emptyTitle}>Add an account first</Text>
+        <Text style={styles.hint}>Quick add needs somewhere to take the money from, like Cash or a bank account.</Text>
+        <Button title="Add account" onPress={() => router.replace('/add-account')} />
+      </View>
     );
   }
 
-  return (
-    <FormScroll contentContainerStyle={styles.container}>
-      <Chips>
-        <Chip label="Spent" selected={direction === 'debit'} onPress={() => pickDirection('debit')} />
-        <Chip label="Received" selected={direction === 'credit'} onPress={() => pickDirection('credit')} />
-      </Chips>
-      <Field label={`Amount (${symbol})`} value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0" autoFocus />
-
-      <Text style={styles.label}>{direction === 'debit' ? 'Paid from' : 'Into'}</Text>
-      <Chips>
-        {accounts.map((b) => (
-          <Chip key={b.account.id} label={b.account.name} selected={b.account.id === accountId} onPress={() => setAccountId(b.account.id)} />
-        ))}
-      </Chips>
-
-      <Text style={styles.label}>Category</Text>
-      <Chips>
-        {shown.map((c) => (
-          <Chip key={c.id} label={c.name} selected={c.id === categoryId} onPress={() => setCategoryId(c.id)} />
-        ))}
-      </Chips>
-
-      <Field label={direction === 'debit' ? 'Paid to (optional)' : 'From (optional)'} value={payee} onChangeText={setPayee} maxLength={80} />
-      <Field label="Note (optional)" value={note} onChangeText={setNote} maxLength={200} />
-
-      {error && <ErrorText>{error}</ErrorText>}
-      <View style={styles.actions}>
-        <Button title="Save" onPress={() => void save()} loading={saving} disabled={amount.trim() === ''} />
+  const accountTile = (label: string, account: AccountBalance | null, which: 'from' | 'to') => (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${label}: ${account ? accountLabel(account.account) : 'pick an account'}`}
+      onPress={() => setPicking(which)}
+      style={({ pressed }) => [styles.tile, pressed && styles.pressed]}
+    >
+      <Feather name={account ? accountIcon(account.account.type) : 'plus'} size={18} color={colors.muted} />
+      <View style={styles.tileText}>
+        <Text style={styles.tileLabel}>{label}</Text>
+        <Text style={styles.tileValue} numberOfLines={1}>
+          {account ? accountLabel(account.account) : 'Pick'}
+        </Text>
       </View>
-    </FormScroll>
+    </Pressable>
+  );
+
+  const whenTile = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`When: ${formatWhen(when)}`}
+      onPress={() => pickDateTime(when, setWhen)}
+      style={({ pressed }) => [styles.tile, pressed && styles.pressed]}
+    >
+      <Feather name="calendar" size={18} color={colors.muted} />
+      <View style={styles.tileText}>
+        <Text style={styles.tileLabel}>When</Text>
+        <Text style={styles.tileValue} numberOfLines={1}>
+          {formatWhen(when)}
+        </Text>
+      </View>
+    </Pressable>
+  );
+
+  return (
+    <View style={[styles.screen, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 16 }]}>
+      <View style={styles.top}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Close" hitSlop={8} onPress={() => router.back()} style={styles.close}>
+          <Feather name="x" size={22} color={colors.text} />
+        </Pressable>
+        <View style={styles.segment}>
+          {(['debit', 'credit', 'transfer'] as const).map((m) => (
+            <Pressable
+              key={m}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: mode === m }}
+              onPress={() => switchMode(m)}
+              style={[styles.segmentItem, mode === m && styles.segmentOn]}
+            >
+              <Text style={[styles.segmentText, mode === m && styles.segmentTextOn]}>{MODE_LABELS[m]}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <View style={styles.close} />
+      </View>
+
+      <View style={styles.amountBox}>
+        <Text
+          accessibilityLiveRegion="polite"
+          style={[styles.amount, amount === 0 && styles.amountEmpty, mode === 'credit' && amount > 0 && styles.amountIn]}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+        >
+          {display(text, currency)}
+        </Text>
+        {note === null ? (
+          <Pressable accessibilityRole="button" onPress={() => setNote('')} style={styles.notePill}>
+            <Text style={styles.notePillText}>Add a note</Text>
+          </Pressable>
+        ) : (
+          <TextInput
+            value={note}
+            onChangeText={setNote}
+            placeholder="What was it for?"
+            placeholderTextColor={colors.placeholder}
+            style={styles.noteInput}
+            maxLength={200}
+            autoFocus
+            returnKeyType="done"
+            onBlur={() => !note.trim() && setNote(null)}
+          />
+        )}
+        {crossCurrency && (
+          <View style={styles.received}>
+            <Text style={styles.tileLabel}>Arrived in {to!.account.name}</Text>
+            <TextInput
+              value={receivedText}
+              onChangeText={setReceivedText}
+              placeholder={`Amount in ${toCurrency}`}
+              placeholderTextColor={colors.placeholder}
+              keyboardType="decimal-pad"
+              style={styles.noteInput}
+              accessibilityLabel={`Amount that arrived, in ${toCurrency}`}
+            />
+            {received !== null && received > 0 && amount > 0 && (
+              <Text style={styles.hint}>
+                {formatMoney(amount, currency)} for {formatMoney(received, toCurrency)}
+              </Text>
+            )}
+          </View>
+        )}
+        {transfer && <Text style={styles.hint}>A transfer between your own accounts isn't spending.</Text>}
+        {error && <ErrorText>{error}</ErrorText>}
+      </View>
+
+      <View style={styles.pickers}>
+        {!transfer && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Category: ${categoryName ?? 'pick one'}`}
+            onPress={() => setPicking('category')}
+            style={({ pressed }) => [styles.categoryRow, pressed && styles.pressed]}
+          >
+            <CategoryIcon category={category} size={32} />
+            <View style={styles.tileText}>
+              <Text style={styles.categoryName} numberOfLines={1}>
+                {categoryName ?? 'Pick a category'}
+              </Text>
+              {hint && (
+                <Text style={styles.tileLabel} numberOfLines={1}>
+                  {hint}
+                </Text>
+              )}
+            </View>
+            <Feather name="chevron-down" size={18} color={colors.muted} />
+          </Pressable>
+        )}
+        <View style={styles.tiles}>
+          {accountTile(mode === 'credit' ? 'Into' : 'From', from, 'from')}
+          {transfer ? accountTile('To', to, 'to') : whenTile}
+        </View>
+        {transfer && whenTile}
+      </View>
+
+      {!typing && <Keypad currency={currency} onChange={setText} />}
+
+      <View style={styles.save}>
+        <Button title={amount > 0 ? `Save ${display(text, currency)}` : 'Save'} onPress={() => void save()} disabled={!ready} loading={saving} />
+      </View>
+      <KeyboardGap />
+
+      <CategoryPicker
+        visible={picking === 'category'}
+        categories={tree.filter((c) => (mode === 'credit' ? c.flow === 'income' : c.flow !== 'income'))}
+        onPick={(c) => {
+          setPicking(null);
+          setCategory(c);
+        }}
+        onClose={() => setPicking(null)}
+      />
+      <AccountPicker
+        visible={picking === 'from' || picking === 'to'}
+        title={picking === 'to' ? 'To' : mode === 'credit' ? 'Into' : 'From'}
+        accounts={defaults.accounts}
+        exclude={transfer ? [(picking === 'to' ? from : to)?.account.id ?? ''] : []}
+        onPick={(account) => {
+          if (picking === 'to') setTo(account);
+          else setFrom(account);
+          setPicking(null);
+        }}
+        onClose={() => setPicking(null)}
+      />
+    </View>
   );
 }
 
 const useStyles = makeStyles((colors) => ({
-  container: { padding: 16, paddingBottom: 48 },
-  label: { fontSize: 13, color: colors.muted, marginBottom: 6, marginTop: 16 },
-  note: { fontSize: 14, color: colors.muted, lineHeight: 20 },
-  actions: { marginTop: 24 },
+  screen: { flex: 1, backgroundColor: colors.background },
+  empty: { paddingHorizontal: 24, gap: 12, justifyContent: 'center' },
+  emptyTitle: { fontSize: 20, fontWeight: '700', color: colors.text },
+  top: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12 },
+  close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  segment: { flex: 1, flexDirection: 'row', backgroundColor: colors.subtle, borderRadius: radius.pill, padding: 3 },
+  segmentItem: { flex: 1, minHeight: 38, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
+  segmentOn: { backgroundColor: colors.ink },
+  segmentText: { fontSize: 14, fontWeight: '600', color: colors.muted },
+  segmentTextOn: { color: colors.onInk },
+  amountBox: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, gap: 10 },
+  amount: { fontSize: 56, fontWeight: '700', letterSpacing: -1.5, color: colors.text, fontVariant: ['tabular-nums'] },
+  amountEmpty: { color: colors.placeholder },
+  amountIn: { color: colors.primary },
+  notePill: { minHeight: 34, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: colors.subtle, justifyContent: 'center' },
+  notePillText: { fontSize: 13, color: colors.secondary },
+  noteInput: {
+    minWidth: 200,
+    minHeight: 40,
+    paddingHorizontal: 14,
+    borderRadius: radius.pill,
+    backgroundColor: colors.subtle,
+    fontSize: 14,
+    color: colors.text,
+    textAlign: 'center',
+  },
+  received: { alignItems: 'center', gap: 6 },
+  hint: { fontSize: 13, color: colors.muted, textAlign: 'center', lineHeight: 19 },
+  pickers: { gap: 8, paddingHorizontal: 16, paddingBottom: 4 },
+  pressed: { backgroundColor: colors.pressed },
+  categoryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    minHeight: 56,
+    paddingHorizontal: 14,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  categoryName: { fontSize: 15, fontWeight: '600', color: colors.text },
+  tiles: { flexDirection: 'row', gap: 8 },
+  tile: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    minHeight: 52,
+    paddingHorizontal: 12,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  tileText: { flex: 1, gap: 1 },
+  tileLabel: { fontSize: 11, color: colors.muted },
+  tileValue: { fontSize: 14, fontWeight: '600', color: colors.text },
+  save: { paddingHorizontal: 16, paddingTop: 8 },
 }));
