@@ -1,0 +1,41 @@
+import { currencyInfo, formatMoney, type CurrencyCode } from '@money-plant/core';
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** Whole units, "₹1,250" or "$1,250", in the amount's own currency. */
+export function formatWhole(amount: number, currency: CurrencyCode): string {
+  const { decimals } = currencyInfo(currency);
+  const unit = 10 ** decimals;
+  const rounded = Math.round(amount / unit) * unit;
+  const text = formatMoney(rounded, currency);
+  return decimals ? text.slice(0, -(decimals + 1)) : text;
+}
+
+/** "₹480" or "₹480.50": exact, without ".00" noise. */
+export function formatAmount(amount: number, currency: CurrencyCode): string {
+  const unit = 10 ** currencyInfo(currency).decimals;
+  return amount % unit === 0 ? formatWhole(amount, currency) : formatMoney(amount, currency);
+}
+
+/** "1:42 pm". */
+export function formatTime(iso: string): string {
+  const d = new Date(iso);
+  const h = d.getHours();
+  return `${h % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`;
+}
+
+/** "Today", "Yesterday" or "Mon, 20 Oct", for grouping a list by day. */
+export function formatDay(iso: string, now = new Date()): string {
+  const d = new Date(iso);
+  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(now) - day(d)) / 86_400_000);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Yesterday';
+  const name = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()];
+  return `${name}, ${d.getDate()} ${MONTHS[d.getMonth()]}${d.getFullYear() === now.getFullYear() ? '' : ` ${d.getFullYear()}`}`;
+}
+
+/** "Today, 9:05 am". */
+export function formatWhen(iso: string): string {
+  return `${formatDay(iso)}, ${formatTime(iso)}`;
+}
