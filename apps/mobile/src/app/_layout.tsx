@@ -54,7 +54,7 @@ export default function RootLayout() {
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
         <Stack.Protected guard={ready}>
-          <Stack.Screen name="index" />
+          <Stack.Screen name="(tabs)" />
           <Stack.Screen
             name="add-account"
             options={{
@@ -67,16 +67,6 @@ export default function RootLayout() {
             }}
           />
           <Stack.Screen name="quick-add" options={{ presentation: 'modal' }} />
-          <Stack.Screen
-            name="activity"
-            options={{
-              headerShown: true,
-              title: 'Activity',
-              headerShadowVisible: false,
-              headerStyle: { backgroundColor: colors.background },
-              headerTintColor: colors.text,
-            }}
-          />
           <Stack.Screen
             name="transaction/[id]"
             options={{
