@@ -240,6 +240,22 @@ export interface SyncResult {
 }
 
 let running: Promise<SyncResult> | null = null;
+let held = false;
+
+/**
+ * Runs `work` with sync stopped: a sync already running finishes first, and
+ * none starts until `work` is done. Deleting the account uses it, so nothing
+ * on the phone is pushed back while the server copy is being deleted.
+ */
+export async function holdSync<T>(work: () => Promise<T>): Promise<T> {
+  held = true;
+  try {
+    await running?.catch(() => {});
+    return await work();
+  } finally {
+    held = false;
+  }
+}
 
 /**
  * Pushes this phone's changes, then pulls everyone else's (ACC-3). Accounts
@@ -253,7 +269,7 @@ export function syncNow(): Promise<SyncResult> {
       const { data, error: sessionError } = await supabase.auth.getSession();
       // Offline with an expired token: the session can't be refreshed yet, which is being offline, not signed out.
       if (!data.session && sessionError && isOffline(sessionError)) throw sessionError;
-      if (!data.session) return { pushed: 0, pulled: 0 };
+      if (!data.session || held) return { pushed: 0, pulled: 0 };
       await ensureDefaultCategories();
       // Reference order: entries point at accounts, so accounts go first both ways.
       const pushed = (await pushAccounts()) + (await pushTransactions());
