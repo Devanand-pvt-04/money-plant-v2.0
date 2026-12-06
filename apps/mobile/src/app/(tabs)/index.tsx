@@ -8,7 +8,6 @@ import { TransactionItem } from '@/components/transaction-item';
 import { Button, SectionTitle, makeStyles, useColors } from '@/components/ui';
 import { onLedgerChange } from '@/lib/events';
 import { listTransactions, type TransactionRow } from '@/lib/ledger';
-import { signOut } from '@/lib/session';
 import { useSync } from '@/lib/use-sync';
 
 /** How far back Home looks for the latest entries. */
@@ -23,8 +22,7 @@ function greeting(now: Date): string {
 /**
  * HOME-1, a first version: a quick way to add an entry and the latest ones.
  * The month's budget, what needs a look and the week ahead join as budgets,
- * capture and recurring payments move over from v1. Sign out sits here until
- * Settings does.
+ * capture and recurring payments move over from v1. The avatar opens Settings.
  */
 export default function Home() {
   const colors = useColors();
@@ -53,7 +51,12 @@ export default function Home() {
         contentContainerStyle={styles.container}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} colors={[colors.primary]} />}
       >
-        <Text style={styles.title}>{greeting(new Date())}</Text>
+        <View style={styles.header}>
+          <Text style={styles.title}>{greeting(new Date())}</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Settings" hitSlop={8} onPress={() => router.push('/settings')} style={styles.avatar}>
+            <Feather name="user" size={20} color={colors.primary} />
+          </Pressable>
+        </View>
         <OfflineNote />
         {syncError && <Text style={styles.note}>{syncError}</Text>}
 
@@ -73,10 +76,6 @@ export default function Home() {
           recent.map((row) => <TransactionItem key={row.tx.id} row={row} />)
         )}
 
-        <Pressable accessibilityRole="button" onPress={() => void signOut()} style={({ pressed }) => [styles.signOut, pressed && styles.pressed]}>
-          <Feather name="log-out" size={16} color={colors.muted} />
-          <Text style={styles.signOutText}>Sign out</Text>
-        </Pressable>
       </ScrollView>
     </SafeAreaView>
   );
@@ -85,11 +84,10 @@ export default function Home() {
 const useStyles = makeStyles((colors) => ({
   safe: { flex: 1, backgroundColor: colors.background },
   container: { padding: 16, paddingBottom: 48, gap: 12 },
-  title: { fontSize: 28, fontWeight: '700', color: colors.text, marginTop: 8 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 },
+  title: { fontSize: 28, fontWeight: '700', color: colors.text },
+  avatar: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.primarySurface, alignItems: 'center', justifyContent: 'center' },
   note: { fontSize: 14, color: colors.muted, lineHeight: 20 },
   sectionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12 },
   link: { fontSize: 14, fontWeight: '600', color: colors.primary },
-  signOut: { flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'center', marginTop: 32, padding: 12, borderRadius: 12 },
-  pressed: { backgroundColor: colors.pressed },
-  signOutText: { fontSize: 14, color: colors.muted },
 }));
