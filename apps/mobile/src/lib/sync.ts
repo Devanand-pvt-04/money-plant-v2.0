@@ -13,11 +13,13 @@ import {
   fromRemoteAnchor,
   fromRemoteBudget,
   fromRemoteBudgetCarry,
+  fromRemoteRecurring,
   fromRemoteRule,
   fromRemoteTransaction,
   newSince,
   nextCursor,
   postings,
+  recurring,
   rules,
   sources,
   toRemoteAccount,
@@ -25,6 +27,7 @@ import {
   toRemoteAnchor,
   toRemoteBudget,
   toRemoteBudgetCarry,
+  toRemoteRecurring,
   toRemoteRule,
   toTransactionPush,
   transactions,
@@ -33,6 +36,7 @@ import {
   type RemoteBalanceAnchor,
   type RemoteBudget,
   type RemoteBudgetCarry,
+  type RemoteRecurring,
   type RemoteRule,
   type RemoteTransaction,
 } from '@money-plant/db-schema';
@@ -50,6 +54,7 @@ const ACCOUNT_TYPES_CURSOR = 'sync.account_types.cursor';
 const ANCHORS_CURSOR = 'sync.balance_anchors.cursor';
 const BUDGETS_CURSOR = 'sync.budgets.cursor';
 const BUDGET_CARRIES_CURSOR = 'sync.budget_carries.cursor';
+const RECURRING_CURSOR = 'sync.recurring.cursor';
 const RULES_CURSOR = 'sync.rules.cursor';
 /** When this phone's copy was last emptied by Clear my data, here or on another phone. */
 const CLEARED_KEY = 'account.cleared_at';
@@ -322,6 +327,13 @@ async function pullAnchors(): Promise<number> {
   });
 }
 
+async function pushRecurring(): Promise<number> {
+  const db = await getDb();
+  return pushSimple('recurring', db.select().from(recurring).where(eq(recurring.dirty, 1)).all(), toRemoteRecurring, (row) =>
+    db.update(recurring).set({ dirty: 0 }).where(and(eq(recurring.id, row.id), eq(recurring.rev, row.rev))).run(),
+  );
+}
+
 async function pushRules(): Promise<number> {
   const db = await getDb();
   return pushSimple('rules', db.select().from(rules).where(eq(rules.dirty, 1)).all(), toRemoteRule, (row) =>
@@ -365,13 +377,42 @@ async function pullBudgetCarries(): Promise<number> {
   });
 }
 
+async function pullRecurring(): Promise<number> {
+  const db = await getDb();
+  return pullTable<RemoteRecurring>('recurring', '*', RECURRING_CURSOR, (rows) => {
+    for (const row of rows) {
+      const local = db.select({ dirty: recurring.dirty }).from(recurring).where(eq(recurring.id, row.id)).get();
+      if (local?.dirty === 1) continue;
+      const incoming = fromRemoteRecurring(row);
+      db.insert(recurring).values(incoming).onConflictDoUpdate({ target: recurring.id, set: incoming }).run();
+    }
+  });
+}
+
 /** Changes on this phone not yet sent: dirty rows in every synced table. */
 export async function countWaiting(): Promise<number> {
   const db = await getDb();
   const dirtyIn = (
-    table: typeof accountTypes | typeof accounts | typeof transactions | typeof balanceAnchors | typeof budgets | typeof budgetCarries | typeof rules,
+    table:
+      | typeof accountTypes
+      | typeof accounts
+      | typeof transactions
+      | typeof balanceAnchors
+      | typeof budgets
+      | typeof budgetCarries
+      | typeof rules
+      | typeof recurring,
   ) => db.select({ n: count() }).from(table).where(eq(table.dirty, 1)).get()?.n ?? 0;
-  return dirtyIn(accountTypes) + dirtyIn(accounts) + dirtyIn(rules) + dirtyIn(transactions) + dirtyIn(balanceAnchors) + dirtyIn(budgets) + dirtyIn(budgetCarries);
+  return (
+    dirtyIn(accountTypes) +
+    dirtyIn(accounts) +
+    dirtyIn(rules) +
+    dirtyIn(transactions) +
+    dirtyIn(balanceAnchors) +
+    dirtyIn(budgets) +
+    dirtyIn(budgetCarries) +
+    dirtyIn(recurring)
+  );
 }
 
 export interface SyncResult {
@@ -420,8 +461,8 @@ async function wipeIfClearedElsewhere(clearedAt: unknown): Promise<void> {
 
 /**
  * Pushes this phone's changes, then pulls everyone else's (ACC-3). Account
- * types, accounts, category rules, entries, balance checks and budgets for
- * now; the other tables join in reference order as they move over from v1.
+ * types, accounts, category rules, entries, balance checks, budgets and
+ * recurring payments for now; the other tables join in reference order as they move over from v1.
  * Concurrent calls share one run. A failure still reaches the caller;
  * offline, a retry is also scheduled.
  */
@@ -434,7 +475,7 @@ export function syncNow(): Promise<SyncResult> {
       if (!data.session || held) return { pushed: 0, pulled: 0 };
       await wipeIfClearedElsewhere(data.session.user.user_metadata?.data_cleared_at);
       await ensureDefaultCategories();
-      // Reference order: accounts point at account types; rules, entries and budgets at accounts; balance checks at entries' sources.
+      // Reference order: accounts point at account types; rules, entries, budgets and recurring payments at accounts; balance checks at entries' sources.
       const pushed =
         (await pushAccountTypes()) +
         (await pushAccounts()) +
@@ -442,7 +483,8 @@ export function syncNow(): Promise<SyncResult> {
         (await pushTransactions()) +
         (await pushAnchors()) +
         (await pushBudgets()) +
-        (await pushBudgetCarries());
+        (await pushBudgetCarries()) +
+        (await pushRecurring());
       const pulled =
         (await pullAccountTypes()) +
         (await pullAccounts()) +
@@ -450,7 +492,8 @@ export function syncNow(): Promise<SyncResult> {
         (await pullTransactions()) +
         (await pullAnchors()) +
         (await pullBudgets()) +
-        (await pullBudgetCarries());
+        (await pullBudgetCarries()) +
+        (await pullRecurring());
       // Screens out of view reload on their next focus only after a change, so say when one came in.
       if (pulled > 0) notifyLedgerChange();
       clearRetry();

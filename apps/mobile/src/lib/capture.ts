@@ -20,6 +20,7 @@ import {
   parseAnySms,
   parseBankText,
   parseCardStatement,
+  parsePreDebit,
   UPI_APP_PACKAGES,
   type ParsedTransaction,
 } from '@money-plant/parser';
@@ -28,6 +29,7 @@ import { readInbox, type CaptureTaskData } from '../../modules/sms-reader';
 import { categoriseWithAi } from './ai-categorise';
 import { checkPaceAlerts } from './budgets';
 import { pipelineCategoriser } from './categories';
+import { applyPreDebitNotice, refreshRecurring } from './recurring';
 import { getDb, type Database } from './db';
 import { notifyLedgerChange } from './events';
 import { ensureBalanceRefs } from './ledger';
@@ -242,7 +244,16 @@ async function captureSmsNow(message: SmsMessage): Promise<IngestResult | null> 
       .run();
     return null;
   }
-  // Autopay notices (REC-1) come with recurring payments.
+  // REC-1: an autopay notice is not a payment, but it says one is coming.
+  const notice = parsePreDebit({ sender: message.sender, body: message.body }, new Date());
+  if (notice) {
+    await applyPreDebitNotice(notice);
+    db.insert(captureLog)
+      .values({ fingerprint, channel: 'sms', sender, receivedAt, status: 'ignored', reason: 'pre_debit', rawText: null })
+      .onConflictDoNothing()
+      .run();
+    return null;
+  }
   return readMessage({ key: sender, channel: 'sms', address: message.sender, body: message.body, receivedAt, fingerprint });
 }
 
@@ -272,8 +283,10 @@ async function replaySender(sender: string): Promise<number> {
     );
     if (outcome) read++;
   }
-  // Recurring payments, when they come over, refresh here too.
-  if (read > 0) notifyLedgerChange();
+  if (read > 0) {
+    await refreshRecurring().catch(quietly);
+    notifyLedgerChange();
+  }
   return read;
 }
 setSenderReplay(replaySender);
@@ -405,8 +418,11 @@ function runImport(
     }
     // After the first import, catch-up starts where the picked range ends, even when it found nothing.
     if (stored === null) await kvSet(INBOX_CURSOR_KEY, String(Math.max(newest, Math.min(until ?? Date.now(), Date.now()))));
-    // Recurring payments and shared items, when they come over, refresh here too.
-    if (progress.read > 0) notifyLedgerChange();
+    // Shared items, when they come over, refresh here too.
+    if (progress.read > 0) {
+      await refreshRecurring().catch(quietly);
+      notifyLedgerChange();
+    }
     return progress;
   });
   importing = run;
@@ -507,7 +523,8 @@ export async function runCaptureTask(data: CaptureTaskData): Promise<void> {
     }
     notifyLedgerChange();
     await checkPaceAlerts().catch(quietly);
-    // Recurring payments (REC-1) and shared items (IOU-4) refresh here once their pieces come over.
+    await refreshRecurring().catch(quietly);
+    // Shared items (IOU-4) refresh here once their piece comes over.
     await syncNow();
     await categoriseWithAi();
   } catch (e) {
