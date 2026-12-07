@@ -71,7 +71,7 @@ function serial<T>(work: () => Promise<T>): Promise<T> {
  * between their own accounts, not a payment to a person. Only the UPI ID on
  * the profile counts for now; the user's other identifiers come with People.
  */
-async function selfCheck(): Promise<(payee: { vpa: string | null; name: string | null }) => boolean> {
+export async function selfCheck(): Promise<(payee: { vpa: string | null; name: string | null }) => boolean> {
   const vpa = (await getMe().catch(() => null))?.vpa;
   const mine = vpa ? [normaliseIdentifier('upi', vpa)].filter((id) => id !== null) : [];
   return (payee) => mine.length > 0 && isSelfPayee(mine, payee);
