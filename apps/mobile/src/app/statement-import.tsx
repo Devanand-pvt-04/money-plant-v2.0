@@ -18,6 +18,7 @@ const ERRORS: Record<PdfErrorCode, string> = {
   no_text: "This PDF has no text to read, only a picture of the page. A scan or a copy saved through Print to PDF looks like this. Use the statement as downloaded from your bank.",
   not_a_cas: "Couldn't find a transaction table in this PDF.",
   too_large: 'The PDF is over 10 MB. Download a shorter period.',
+  too_many: "You've sent a lot of PDFs this hour. Try again in an hour.",
   not_configured: "The statement reader isn't set up on the server yet.",
   offline: "Reading a statement needs the internet. Try again once you're online.",
   service_unavailable: "Couldn't reach the statement reader. Check your connection and try again; it can take a minute to wake up.",
