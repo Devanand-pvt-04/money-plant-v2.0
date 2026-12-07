@@ -5,6 +5,7 @@ import { checkPaceAlerts, settleReviewChoices } from './budgets';
 import { hasImportedInbox, importInbox } from './capture';
 import { refreshDeposits } from './deposits';
 import { isOffline } from './errors';
+import { refreshFunds } from './funds';
 import { refreshRecurring } from './recurring';
 import { scheduleMonthReview } from './review';
 import { syncNow } from './sync';
@@ -41,6 +42,8 @@ export function useSync() {
     void refreshRecurring().catch(() => {});
     // NW-2: RD instalments and FD payments become transfers into their deposits; maturity reminders.
     void refreshDeposits().catch(() => {});
+    // NW-3: SIP debits become transfers into their funds; NAVs every 6 hours, SIP orders' NAVs as they come out.
+    void refreshFunds().catch(() => {});
     // BUD-5, BUD-6 (decision 0043): answered carries and review covers follow the month's synced numbers.
     if (synced) await settleReviewChoices().catch(() => {});
     // CAT-2: only shops that rules, patterns and the dictionary couldn't place.
