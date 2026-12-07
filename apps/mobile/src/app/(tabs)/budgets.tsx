@@ -124,8 +124,8 @@ export default function Budgets() {
     return subs.some((c) => c.limit !== null) ? combineBudgets(l.category!.name, budgetedSpend(subs), subs.map(sortable)) : sortable(l);
   };
   const active = (l: BudgetLine) => l.limit !== null || l.spent !== 0;
-  const shown = sortBudgets(roots, sort, rootNumbers).filter((l) => active(l) || children(l.category!.id).some(active) || showAll);
-  const hidden = roots.length - shown.length;
+  const shown = sortBudgets(roots, sort, rootNumbers).filter((l) => active(l) || children(l.category!.id).some(active) || (showAll && !l.category!.system));
+  const hidden = roots.filter((l) => !l.category!.system).length - shown.filter((l) => !l.category!.system).length;
 
   async function suggest() {
     const suggestions = await suggestBudgets(month);
@@ -485,7 +485,7 @@ function CategoryCard(props: {
           {rupees(line.spent)}
           {line.limit !== null && <Text style={styles.of}> of {rupees(line.limit)}</Text>}
         </Text>
-        {line.limit === null && !props.childBudgets && (
+        {line.limit === null && !category.system && !props.childBudgets && (
           <Pressable accessibilityRole="button" accessibilityLabel={`Set a budget for ${category.name}`} hitSlop={8} onPress={props.onSet}>
             <Text style={styles.link}>Set budget</Text>
           </Pressable>

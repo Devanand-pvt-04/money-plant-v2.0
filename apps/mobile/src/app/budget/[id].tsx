@@ -152,7 +152,7 @@ export default function CategoryMonth() {
   const categoryName = (id: string) => names.get(id) ?? 'Category';
   const lastMonth = addMonths(month, -1);
   const childBudgets = data.subs.some((c) => c.limit !== null);
-  const budgetable = !income && !overall && category !== null;
+  const budgetable = !income && !overall && category !== null && !category.system;
 
   async function edit(target: 'default' | 'month') {
     setSettings(false);
@@ -187,7 +187,7 @@ export default function CategoryMonth() {
         options={{
           title: '',
           headerRight:
-            category
+            category && !category.system
               ? () => (
                   <Pressable accessibilityRole="button" hitSlop={8} onPress={() => router.push('/categories')}>
                     <Text style={styles.link}>Edit categories</Text>

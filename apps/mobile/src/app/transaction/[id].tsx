@@ -4,13 +4,13 @@ import { router, useLocalSearchParams } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { AccountPicker } from '@/components/account-picker';
 import { CategoryIcon } from '@/components/category-icon';
-import { CategoryPicker } from '@/components/category-picker';
 import { pickDateTime } from '@/components/date-fields';
 import { EditFieldSheet, ownLeg, type EditField } from '@/components/edit-field-sheet';
 import { formatWhen } from '@/components/format';
 import { displayAmount, transactionTitle } from '@/components/transaction-item';
 import { Button, ErrorText, figures, makeStyles, useColors } from '@/components/ui';
-import { listCategories, type CategoryNode } from '@/lib/categories';
+import { useCategoryChange } from '@/components/use-category-change';
+import { whyLabel } from '@/components/why';
 import { editEntry } from '@/lib/entries';
 import { onLedgerChange } from '@/lib/events';
 import { deleteTransaction, getTransaction, listAccountBalances, type AccountBalance, type TransactionRow } from '@/lib/ledger';
@@ -24,8 +24,8 @@ const SOURCE_LABELS: Record<string, string> = {
 
 /**
  * LED-2, LED-8: one entry, with a line per field that opens just that field
- * to change it, where it came from, and Delete. The history of changes and
- * the rule behind a category come over from v1 with rules.
+ * to change it, where it came from, why it has its category (CAT-6), and
+ * Delete. The history of changes comes over from v1 later.
  */
 export default function Entry() {
   const colors = useColors();
@@ -33,9 +33,10 @@ export default function Entry() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const [row, setRow] = useState<TransactionRow | null | undefined>(undefined);
   const [editing, setEditing] = useState<EditField | null>(null);
-  const [picking, setPicking] = useState<'account' | 'category' | null>(null);
+  const [picking, setPicking] = useState<'account' | null>(null);
   const [accounts, setAccounts] = useState<AccountBalance[]>([]);
-  const [tree, setTree] = useState<CategoryNode[]>([]);
+  // CAT-3: a picked category counts against the rule that guessed, and offers a rule of its own.
+  const { picker, change: changeCategory } = useCategoryChange();
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(() => {
@@ -77,12 +78,7 @@ export default function Entry() {
     setPicking('account');
   }
 
-  async function openCategories() {
-    const all = await listCategories();
-    const income = tx.kind === 'income';
-    setTree(all.filter((c) => (income ? c.flow === 'income' : c.flow !== 'income')));
-    setPicking('category');
-  }
+  const openCategories = () => changeCategory(tx.id, tx.kind === 'income' ? 'income' : 'expense', tx.counterparty);
 
   function confirmDelete() {
     Alert.alert('Delete this entry?', 'Its account balance goes back to what it was without it.', [
@@ -112,11 +108,12 @@ export default function Entry() {
         {simple && <Line icon="hash" label="Amount" value={amount.text} onPress={() => setEditing('amount')} />}
         {!transfer && <Line icon="user" label="Payee" value={tx.counterparty ?? 'Add a payee'} onPress={() => setEditing('payee')} />}
         {!transfer && simple && (
-          <Pressable accessibilityRole="button" accessibilityLabel={`Category: ${row.category?.name ?? 'none'}`} onPress={() => void openCategories()} style={({ pressed }) => [styles.line, pressed && styles.pressed]}>
+          <Pressable accessibilityRole="button" accessibilityLabel={`Category: ${row.category?.name ?? 'none'}`} onPress={openCategories} style={({ pressed }) => [styles.line, pressed && styles.pressed]}>
             <CategoryIcon category={row.category?.look ?? null} size={28} />
             <View style={styles.lineText}>
               <Text style={styles.label}>Category</Text>
               <Text style={styles.value}>{row.category?.name ?? 'Pick a category'}</Text>
+              {whyLabel(tx) && <Text style={styles.label}>{whyLabel(tx)}</Text>}
             </View>
             <Feather name="chevron-right" size={18} color={colors.muted} />
           </Pressable>
@@ -151,15 +148,7 @@ export default function Entry() {
         }}
         onClose={() => setPicking(null)}
       />
-      <CategoryPicker
-        visible={picking === 'category'}
-        categories={tree}
-        onPick={(c) => {
-          setPicking(null);
-          void change({ categoryId: c.id });
-        }}
-        onClose={() => setPicking(null)}
-      />
+      {picker}
     </>
   );
 }
