@@ -28,8 +28,9 @@ function readSnapshot(saved: string | null, home: CurrencyCode): Paise | null {
 
 /**
  * NW-4: net worth at the end of each of the last `months` months, this month
- * as it stands now. Each month's last value seen on this phone is kept;
- * months before that are rebuilt from the ledger. NW-7: a rebuilt month adds
+ * as it stands now. Each month's last value seen on this phone is kept, so
+ * funds and deposits count at what they were worth then; months before that
+ * are rebuilt from the ledger, with funds and deposits at what was paid in. NW-7: a rebuilt month adds
  * up each currency at that month's last rate, and a month whose rates never
  * loaded is left out rather than shown wrong. Months before the first entry
  * are left out too.
