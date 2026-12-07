@@ -3,7 +3,9 @@
 // Checks the signed-in user and the request, then forwards the PDF and its
 // password to the Python parser service (services/cas-parser) with
 // CAS_SERVICE_TOKEN, which lives only in edge function secrets. Nothing is
-// stored or logged: the PDF and password pass straight through. Errors come
+// stored or logged: the PDF and password pass straight through. Each person
+// may send PDF_LIMIT_PER_HOUR PDFs an hour across both functions (decision
+// 0045); only the hour and the count are kept, in pdf_usage. Errors come
 // back as `{ error: code }` with a short code the app knows, never the
 // service's own error text.
 
@@ -17,6 +19,8 @@ const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE
 const MAX_BYTES = 10 * 1024 * 1024;
 /** Longer than any PDF password a bank or registrar sets. */
 const MAX_PASSWORD = 128;
+/** PDFs a person may send each hour, statements and CAS together: plenty for a month's imports, too few to tie up the free parser. */
+const PDF_LIMIT_PER_HOUR = 20;
 /** Codes the service gives for a PDF it couldn't read; anything else becomes service_unavailable. */
 const READ_ERRORS = new Set(['wrong_password', 'not_a_cas', 'not_a_statement', 'no_text', 'too_large']);
 
@@ -54,6 +58,14 @@ export async function forwardPdf(
   } catch {
     return json({ error: 'bad_request' }, 400);
   }
+
+  // Counted only once the request is valid, so a malformed one doesn't use up the hour.
+  const { data: allowed, error: limitError } = await admin.rpc('take_pdf_call', { p_user_id: auth.user.id, p_limit: PDF_LIMIT_PER_HOUR });
+  if (limitError) {
+    console.error('pdf limit check failed', limitError.code);
+    return json({ error: 'service_unavailable' }, 502);
+  }
+  if (allowed !== true) return json({ error: 'too_many' }, 429);
 
   const upstream = new FormData();
   upstream.append('file', new Blob([bytes], { type: 'application/pdf' }), options.fileName);
