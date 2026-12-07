@@ -5,7 +5,7 @@ import { balanceAnchors } from '@money-plant/db-schema';
 import { digitsMatch, ingestStatementRow, institutionBank, rebaseOpening, type IngestResult } from '@money-plant/matcher';
 import { BANKS, parseStatementRow, type BankId, type ParsedStatementRow, type StatementRowInput } from '@money-plant/parser';
 import { categoriseWithAi } from './ai-categorise';
-import { selfCheck } from './capture';
+import { selfCheck } from './identity';
 import { pipelineCategoriser } from './categories';
 import { getDb } from './db';
 import { notifyLedgerChange } from './events';

@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
-import { and, count, eq, inArray, notInArray } from 'drizzle-orm';
+import { and, count, eq, inArray, isNotNull, isNull, ne, notInArray, or, type SQL } from 'drizzle-orm';
+import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { isRejection, pushWithFallback } from '@money-plant/core';
 import {
   accountTypes,
@@ -13,22 +14,31 @@ import {
   fromRemoteAnchor,
   fromRemoteBudget,
   fromRemoteBudgetCarry,
+  fromRemoteItemLink,
+  fromRemotePersonIdentifier,
   fromRemoteRecurring,
   fromRemoteRule,
+  fromRemoteSharedItem,
   fromRemoteTransaction,
+  itemLinks,
   newSince,
   nextCursor,
+  personIdentifiers,
   postings,
   recurring,
   rules,
+  sharedItems,
   sources,
   toRemoteAccount,
   toRemoteAccountType,
   toRemoteAnchor,
   toRemoteBudget,
   toRemoteBudgetCarry,
+  toRemoteItemLink,
+  toRemotePersonIdentifier,
   toRemoteRecurring,
   toRemoteRule,
+  toRemoteSharedItem,
   toTransactionPush,
   transactions,
   type RemoteAccount,
@@ -36,15 +46,21 @@ import {
   type RemoteBalanceAnchor,
   type RemoteBudget,
   type RemoteBudgetCarry,
+  type RemoteItemLink,
+  type RemotePersonIdentifier,
   type RemoteRecurring,
   type RemoteRule,
+  type RemoteSharedItem,
   type RemoteTransaction,
 } from '@money-plant/db-schema';
 import { ensureDefaultCategories } from './categories';
 import { getDb } from './db';
 import { isOffline } from './errors';
 import { notifyLedgerChange } from './events';
+import { syncFriendLinks } from './friends';
+import { loadMyIdentifiers } from './identity';
 import { kvGet, kvSet } from './kv';
+import { reconcileItems } from './shared';
 import { supabase } from './supabase';
 import { wipeLocal } from './wipe';
 
@@ -56,6 +72,9 @@ const BUDGETS_CURSOR = 'sync.budgets.cursor';
 const BUDGET_CARRIES_CURSOR = 'sync.budget_carries.cursor';
 const RECURRING_CURSOR = 'sync.recurring.cursor';
 const RULES_CURSOR = 'sync.rules.cursor';
+const PERSON_IDENTIFIERS_CURSOR = 'sync.person_identifiers.cursor';
+const SHARED_ITEMS_CURSOR = 'sync.shared_items.cursor';
+const ITEM_LINKS_CURSOR = 'sync.item_links.cursor';
 /** When this phone's copy was last emptied by Clear my data, here or on another phone. */
 const CLEARED_KEY = 'account.cleared_at';
 /** Entries the server refused, by id, with the version refused. They wait until edited, so they don't hold back the rest. */
@@ -389,29 +408,134 @@ async function pullRecurring(): Promise<number> {
   });
 }
 
-/** Changes on this phone not yet sent: dirty rows in every synced table. */
+async function pushPersonIdentifiers(): Promise<number> {
+  const db = await getDb();
+  return pushSimple('person_identifiers', db.select().from(personIdentifiers).where(eq(personIdentifiers.dirty, 1)).all(), toRemotePersonIdentifier, (row) =>
+    db.update(personIdentifiers).set({ dirty: 0 }).where(and(eq(personIdentifiers.id, row.id), eq(personIdentifiers.rev, row.rev))).run(),
+  );
+}
+
+/**
+ * Decision 0026: items this user created go up as rows. An answer to a
+ * friend's share goes through answer_shared_item, which writes only the answer.
+ */
+async function pushSharedItems(me: string): Promise<number> {
+  const db = await getDb();
+  const owned = db.select().from(sharedItems).where(and(eq(sharedItems.dirty, 1), eq(sharedItems.userId, me))).all();
+  let pushed = await pushSimple('shared_items', owned, toRemoteSharedItem, (row) =>
+    db.update(sharedItems).set({ dirty: 0 }).where(and(eq(sharedItems.id, row.id), eq(sharedItems.rev, row.rev))).run(),
+  );
+  const answers = db.select().from(sharedItems).where(and(isNotNull(sharedItems.myAnswer), ne(sharedItems.userId, me))).all();
+  for (const row of answers) {
+    const { error } = await supabase.rpc('answer_shared_item', { p_id: row.id, p_accept: row.myAnswer === 'accepted' });
+    // The friend removed it or moved it to someone else meanwhile: reconcileItems undoes this side.
+    if (error?.code === '42501') {
+      db.update(sharedItems).set({ myAnswer: null, deletedAt: new Date().toISOString() }).where(eq(sharedItems.id, row.id)).run();
+      continue;
+    }
+    if (error) throw error;
+    db.update(sharedItems)
+      .set({ myAnswer: null, answer: row.myAnswer })
+      .where(and(eq(sharedItems.id, row.id), eq(sharedItems.myAnswer, row.myAnswer!)))
+      .run();
+    pushed++;
+  }
+  return pushed;
+}
+
+async function pushItemLinks(): Promise<number> {
+  const db = await getDb();
+  return pushSimple('item_links', db.select().from(itemLinks).where(eq(itemLinks.dirty, 1)).all(), toRemoteItemLink, (row) =>
+    db.update(itemLinks).set({ dirty: 0 }).where(and(eq(itemLinks.id, row.id), eq(itemLinks.rev, row.rev))).run(),
+  );
+}
+
+async function pullPersonIdentifiers(): Promise<number> {
+  const db = await getDb();
+  return pullTable<RemotePersonIdentifier>('person_identifiers', '*', PERSON_IDENTIFIERS_CURSOR, (rows) => {
+    for (const row of rows) {
+      const local = db.select({ dirty: personIdentifiers.dirty }).from(personIdentifiers).where(eq(personIdentifiers.id, row.id)).get();
+      if (local?.dirty === 1) continue;
+      const incoming = fromRemotePersonIdentifier(row);
+      db.insert(personIdentifiers).values(incoming).onConflictDoUpdate({ target: personIdentifiers.id, set: incoming }).run();
+    }
+  });
+}
+
+/** Both this user's items and friends' items with them (row-level security decides which). */
+async function pullSharedItems(): Promise<number> {
+  const db = await getDb();
+  return pullTable<RemoteSharedItem>('shared_items', '*', SHARED_ITEMS_CURSOR, (rows) => {
+    for (const row of rows) {
+      const local = db.select({ dirty: sharedItems.dirty, myAnswer: sharedItems.myAnswer }).from(sharedItems).where(eq(sharedItems.id, row.id)).get();
+      // An edit or an answer not yet sent wins.
+      if (local?.dirty === 1 || local?.myAnswer) continue;
+      const incoming = fromRemoteSharedItem(row);
+      db.insert(sharedItems).values(incoming).onConflictDoUpdate({ target: sharedItems.id, set: incoming }).run();
+    }
+  });
+}
+
+async function pullItemLinks(): Promise<number> {
+  const db = await getDb();
+  return pullTable<RemoteItemLink>('item_links', '*', ITEM_LINKS_CURSOR, (rows) => {
+    for (const row of rows) {
+      const local = db.select({ dirty: itemLinks.dirty }).from(itemLinks).where(eq(itemLinks.id, row.id)).get();
+      if (local?.dirty === 1) continue;
+      const incoming = fromRemoteItemLink(row);
+      db.insert(itemLinks).values(incoming).onConflictDoUpdate({ target: itemLinks.id, set: incoming }).run();
+    }
+  });
+}
+
+/**
+ * A friend's item moved to someone else (a new email) is hidden from this
+ * user by the server, so its change never comes down in the pull. Any of
+ * their items on the phone the server no longer shows is marked gone here;
+ * reconcileItems then undoes what this user's ledger has for it.
+ */
+async function dropHiddenItems(me: string): Promise<number> {
+  const db = await getDb();
+  const local = db
+    .select({ id: sharedItems.id })
+    .from(sharedItems)
+    .where(and(ne(sharedItems.userId, me), isNull(sharedItems.deletedAt), isNull(sharedItems.myAnswer)))
+    .all();
+  if (local.length === 0) return 0;
+  const visible = new Set<string>();
+  for (let offset = 0; ; offset += PULL_PAGE) {
+    const { data, error } = await supabase
+      .from('shared_items')
+      .select('id')
+      .neq('user_id', me)
+      .is('deleted_at', null)
+      .order('id')
+      .range(offset, offset + PULL_PAGE - 1);
+    if (error) throw error;
+    for (const row of (data ?? []) as { id: string }[]) visible.add(row.id);
+    if ((data ?? []).length < PULL_PAGE) break;
+  }
+  const hidden = local.filter((r) => !visible.has(r.id)).map((r) => r.id);
+  if (hidden.length > 0) db.update(sharedItems).set({ deletedAt: new Date().toISOString() }).where(inArray(sharedItems.id, hidden)).run();
+  return hidden.length;
+}
+
+/** Changes on this phone not yet sent: dirty rows in every synced table, and answers to friends' items. */
 export async function countWaiting(): Promise<number> {
   const db = await getDb();
-  const dirtyIn = (
-    table:
-      | typeof accountTypes
-      | typeof accounts
-      | typeof transactions
-      | typeof balanceAnchors
-      | typeof budgets
-      | typeof budgetCarries
-      | typeof rules
-      | typeof recurring,
-  ) => db.select({ n: count() }).from(table).where(eq(table.dirty, 1)).get()?.n ?? 0;
+  const dirtyIn = (table: SQLiteTable, where: SQL | undefined) => db.select({ n: count() }).from(table).where(where).get()?.n ?? 0;
   return (
-    dirtyIn(accountTypes) +
-    dirtyIn(accounts) +
-    dirtyIn(rules) +
-    dirtyIn(transactions) +
-    dirtyIn(balanceAnchors) +
-    dirtyIn(budgets) +
-    dirtyIn(budgetCarries) +
-    dirtyIn(recurring)
+    dirtyIn(accountTypes, eq(accountTypes.dirty, 1)) +
+    dirtyIn(accounts, eq(accounts.dirty, 1)) +
+    dirtyIn(rules, eq(rules.dirty, 1)) +
+    dirtyIn(transactions, eq(transactions.dirty, 1)) +
+    dirtyIn(balanceAnchors, eq(balanceAnchors.dirty, 1)) +
+    dirtyIn(budgets, eq(budgets.dirty, 1)) +
+    dirtyIn(budgetCarries, eq(budgetCarries.dirty, 1)) +
+    dirtyIn(recurring, eq(recurring.dirty, 1)) +
+    dirtyIn(personIdentifiers, eq(personIdentifiers.dirty, 1)) +
+    dirtyIn(sharedItems, or(eq(sharedItems.dirty, 1), isNotNull(sharedItems.myAnswer))) +
+    dirtyIn(itemLinks, eq(itemLinks.dirty, 1))
   );
 }
 
@@ -461,8 +585,9 @@ async function wipeIfClearedElsewhere(clearedAt: unknown): Promise<void> {
 
 /**
  * Pushes this phone's changes, then pulls everyone else's (ACC-3). Account
- * types, accounts, category rules, entries, balance checks, budgets and
- * recurring payments for now; the other tables join in reference order as they move over from v1.
+ * types, accounts, category rules, entries, balance checks, budgets,
+ * recurring payments, people's identifiers, shared items and item links for
+ * now; the other tables join in reference order as they move over from v1.
  * Concurrent calls share one run. A failure still reaches the caller;
  * offline, a retry is also scheduled.
  */
@@ -473,9 +598,11 @@ export function syncNow(): Promise<SyncResult> {
       // Offline with an expired token: the session can't be refreshed yet, which is being offline, not signed out.
       if (!data.session && sessionError && isOffline(sessionError)) throw sessionError;
       if (!data.session || held) return { pushed: 0, pulled: 0 };
+      const me = data.session.user.id;
       await wipeIfClearedElsewhere(data.session.user.user_metadata?.data_cleared_at);
       await ensureDefaultCategories();
-      // Reference order: accounts point at account types; rules, entries, budgets and recurring payments at accounts; balance checks at entries' sources.
+      // Reference order: accounts point at account types; rules, entries, budgets, recurring payments and
+      // identifiers at accounts; balance checks at entries' sources; item links at items, people and entries.
       const pushed =
         (await pushAccountTypes()) +
         (await pushAccounts()) +
@@ -484,7 +611,10 @@ export function syncNow(): Promise<SyncResult> {
         (await pushAnchors()) +
         (await pushBudgets()) +
         (await pushBudgetCarries()) +
-        (await pushRecurring());
+        (await pushRecurring()) +
+        (await pushPersonIdentifiers()) +
+        (await pushSharedItems(me)) +
+        (await pushItemLinks());
       const pulled =
         (await pullAccountTypes()) +
         (await pullAccounts()) +
@@ -493,7 +623,19 @@ export function syncNow(): Promise<SyncResult> {
         (await pullAnchors()) +
         (await pullBudgets()) +
         (await pullBudgetCarries()) +
-        (await pullRecurring());
+        (await pullRecurring()) +
+        (await pullPersonIdentifiers()) +
+        (await pullSharedItems()) +
+        (await dropHiddenItems(me)) +
+        (await pullItemLinks());
+      // ACC-9: friends' links become people. Best effort: a failure here never stops the ledger sync.
+      await syncFriendLinks().catch(() => {});
+      // Decision 0025: the user's own identifiers, cached for capture to tell self-transfers apart.
+      await loadMyIdentifiers(me).catch(() => {});
+      // Decision 0026: entries follow what changed on items (a new amount, a removal, an answer).
+      const reconciled = await reconcileItems().catch(() => 0);
+      // What reconciling changed goes up in a run of its own, once this one has finished.
+      if (reconciled > 0) setTimeout(() => void syncNow().catch(() => {}), 0);
       // Screens out of view reload on their next focus only after a change, so say when one came in.
       if (pulled > 0) notifyLedgerChange();
       clearRetry();

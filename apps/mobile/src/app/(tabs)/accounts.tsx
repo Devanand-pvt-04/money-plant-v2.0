@@ -8,20 +8,28 @@ import { Button, MoneyCard, figures, makeStyles, radius, useColors } from '@/com
 import { GROUPS, type AccountGroup } from '@/lib/account-groups';
 import { onLedgerChange } from '@/lib/events';
 import { homeCurrency } from '@/lib/home-currency';
-import { homeValueOf, listAccountBalances, missingRates, netWorth, type AccountBalance } from '@/lib/ledger';
-import { netWorthHistory, type NetWorthPoint } from '@/lib/networth';
+import { homeValueOf, listAccountBalances, missingRates, type AccountBalance } from '@/lib/ledger';
+import { netWorthHistory, NO_OWED, owedWorth, totalNetWorth, type NetWorthPoint, type Owed } from '@/lib/networth';
 import { useSync } from '@/lib/use-sync';
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 interface Loaded {
   balances: AccountBalance[];
+  owed: Owed;
   history: NetWorthPoint[];
 }
 
 async function load(): Promise<Loaded> {
-  const balances = await listAccountBalances();
-  return { balances, history: await netWorthHistory(balances) };
+  const [balances, owed] = await Promise.all([listAccountBalances(), owedWorth()]);
+  return { balances, owed, history: await netWorthHistory(balances, owed) };
+}
+
+/** "Lent ₹5,000 · Borrowed ₹2,000 · ₹1,000 left out". */
+function owedLine(owed: Owed): string {
+  const parts = [`Lent ${formatSummary(owed.lent)}`, `Borrowed ${formatSummary(owed.borrowed)}`];
+  if (owed.leftOut > 0) parts.push(`${formatSummary(owed.leftOut)} left out`);
+  return parts.join(' · ');
 }
 
 /** "−₹1,200" for a negative total, so debts read as owed. */
@@ -31,13 +39,14 @@ const signedSummary = (amount: number) => (amount < 0 ? `−${formatSummary(-amo
  * NAV-1, NW-1, NW-4 (decision 0015): net worth in the home currency (NW-7)
  * with what the user owns and owes and how it moved by month, then each
  * group of accounts with its total. Every account opens its own page.
- * Investments, money lent and borrowed, and recurring payments join as they
- * move over from v1.
+ * Money lent counts as owned and money borrowed as owed, except what the user
+ * doubts will come back (NW-1). Investments and recurring payments join as
+ * they move over from v1.
  */
 export default function Accounts() {
   const colors = useColors();
   const styles = useStyles();
-  const [data, setData] = useState<Loaded>({ balances: [], history: [] });
+  const [data, setData] = useState<Loaded>({ balances: [], owed: NO_OWED, history: [] });
   const { refresh, refreshing, syncError } = useSync();
 
   const reload = useCallback(() => {
@@ -50,9 +59,11 @@ export default function Accounts() {
   }, [reload]);
 
   const counted = data.balances.filter((b) => b.inNetWorth);
-  const own = counted.filter((b) => homeValueOf(b) > 0).reduce((s, b) => s + homeValueOf(b), 0);
-  const owe = counted.filter((b) => homeValueOf(b) < 0).reduce((s, b) => s - homeValueOf(b), 0);
-  const worth = netWorth(data.balances);
+  const { owed } = data;
+  const own = counted.filter((b) => homeValueOf(b) > 0).reduce((s, b) => s + homeValueOf(b), 0) + owed.lent;
+  const owe = counted.filter((b) => homeValueOf(b) < 0).reduce((s, b) => s - homeValueOf(b), 0) + owed.borrowed;
+  const worth = totalNetWorth(data.balances, owed);
+  const showOwed = owed.lent > 0 || owed.borrowed > 0 || owed.leftOut > 0;
   const unrated = missingRates(data.balances);
   const previous = data.history.length >= 2 ? data.history[data.history.length - 2]!.value : null;
   const change = previous === null ? null : worth - previous;
@@ -73,7 +84,7 @@ export default function Accounts() {
         <View style={styles.header}>
           <OfflineNote />
           {syncError && <Text style={styles.note}>{syncError}</Text>}
-          {data.balances.length > 0 && (
+          {(data.balances.length > 0 || showOwed) && (
             <>
               <MoneyCard>
                 <View style={styles.between}>
@@ -102,6 +113,17 @@ export default function Accounts() {
                   </View>
                 </View>
               </MoneyCard>
+              {showOwed && (
+                <Pressable accessibilityRole="button" onPress={() => router.push('/people')} style={({ pressed }) => [styles.owed, pressed && styles.pressed]}>
+                  <View style={styles.grow}>
+                    <Text style={styles.name}>Lent and borrowed</Text>
+                    <Text style={styles.detail} numberOfLines={1}>
+                      {owedLine(owed)}
+                    </Text>
+                  </View>
+                  <Text style={[styles.amount, owed.net < 0 && { color: colors.danger }]}>{signedSummary(owed.net)}</Text>
+                </Pressable>
+              )}
               {data.history.length >= 2 && (
                 <View style={styles.panel}>
                   <Text style={styles.panelTitle}>Net worth by month</Text>
@@ -241,6 +263,18 @@ const useStyles = makeStyles((colors) => ({
   detail: { fontSize: 13, color: colors.muted, marginTop: 2, ...figures },
   warn: { fontSize: 12, color: colors.warning, fontWeight: '500', marginTop: 2, ...figures },
   values: { alignItems: 'flex-end' },
+  owed: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    minHeight: 60,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
   amount: { fontSize: 15, fontWeight: '600', color: colors.text, ...figures },
   actions: { marginTop: 20, gap: 12 },
 }));

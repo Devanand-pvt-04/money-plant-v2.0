@@ -20,6 +20,7 @@ import { homeConverter } from '@/lib/home-money';
 import { deleteTransaction, listAccountBalances, listPending, type TransactionRow } from '@/lib/ledger';
 import { listRules } from '@/lib/rules-store';
 import { captureQuestions, type CaptureQuestions } from '@/lib/senders';
+import { itemGuesses, linkEntry, type ItemGuess } from '@/lib/shared';
 import { useLedger } from '@/lib/use-ledger';
 
 async function load() {
@@ -53,8 +54,17 @@ async function load() {
   // Payee totals are in the home currency (decision 0017); an entry whose rate isn't known yet adds nothing.
   const converter = await homeConverter(pending.map((r) => ({ currency: r.legs[0]?.currency, occurredAt: r.tx.occurredAt })));
   const homeAmounts = new Map(pending.map((r) => [r.tx.id, Math.abs(converter.toHome(r.legs[0]?.amount ?? 0, r.legs[0]?.currency, r.tx.occurredAt) ?? 0)]));
-  // Balance gaps and cards in credit (accounts and cards), recurring suggestions and shared item guesses join with their pieces.
-  return { pending, homeAmounts, proposals, pauses, trusts, questions };
+  // IOU-4: entries that are probably the user's side of a shared item.
+  const guesses = await itemGuesses(pending.map((r) => r.tx)).catch(() => new Map<string, ItemGuess>());
+  // Balance gaps and cards in credit (accounts and cards) and recurring suggestions join with their pieces.
+  return { pending, homeAmounts, proposals, pauses, trusts, questions, guesses };
+}
+
+/** The question for an entry that is probably the user's side of an item (decision 0026). */
+function guessText(guess: ItemGuess): string {
+  if (guess.kind === 'share') return `Is this what you paid for ${guess.name}'s share?`;
+  if (guess.kind === 'loan') return guess.flow === 'to_them' ? `Is this the money you lent ${guess.name}?` : `Is this the money ${guess.name} lent you?`;
+  return guess.flow === 'to_me' ? `Is this ${guess.name} paying you back?` : `Is this you paying ${guess.name} back?`;
 }
 
 /** Review reasons a whole group can settle at once. The rest need a look at each entry. */
@@ -97,8 +107,8 @@ function payeeGroups(pending: readonly TransactionRow[], homeAmounts: ReadonlyMa
 }
 
 /** An entry that can be confirmed with the others: it has a category and nothing else to ask. */
-function readyToConfirm(row: TransactionRow): boolean {
-  return row.tx.kind !== 'transfer' && row.category !== null && row.tx.reviewReason !== 'person';
+function readyToConfirm(row: TransactionRow, guesses: ReadonlyMap<string, ItemGuess>): boolean {
+  return row.tx.kind !== 'transfer' && row.category !== null && row.tx.reviewReason !== 'person' && !guesses.has(row.tx.id);
 }
 
 type ListItem = { kind: 'day'; key: string; label: string } | { kind: 'row'; key: string; row: TransactionRow; first: boolean; last: boolean };
@@ -133,6 +143,7 @@ export default function Review() {
     pauses: [] as PauseOffer[],
     trusts: [] as PauseOffer[],
     questions: { senders: [] } as CaptureQuestions,
+    guesses: new Map<string, ItemGuess>(),
   });
   const { picker, change } = useCategoryChange();
   const [filter, setFilter] = useState<Filter>('all');
@@ -144,7 +155,7 @@ export default function Review() {
   const old = data.pending.filter(
     (r) => r.tx.occurredAt < cutoff && r.tx.kind !== 'transfer' && r.tx.reviewReason !== null && BULK_REASONS.has(r.tx.reviewReason),
   );
-  const ready = data.pending.filter(readyToConfirm);
+  const ready = data.pending.filter((r) => readyToConfirm(r, data.guesses));
   const withCategory = data.pending.filter((r) => r.category !== null).length;
 
   const filters: { key: Filter; label: string; count: number }[] = [
@@ -264,7 +275,14 @@ export default function Review() {
           item.kind === 'day' ? (
             <Text style={styles.day}>{item.label}</Text>
           ) : (
-            <ReviewRow row={item.row} first={item.first} last={item.last} onChangeCategory={change} onError={setError} />
+            <ReviewRow
+              row={item.row}
+              first={item.first}
+              last={item.last}
+              guess={data.guesses.get(item.row.tx.id) ?? null}
+              onChangeCategory={change}
+              onError={setError}
+            />
           )
         }
       />
@@ -282,12 +300,15 @@ function ReviewRow({
   row,
   first,
   last,
+  guess,
   onChangeCategory,
   onError,
 }: {
   row: TransactionRow;
   first: boolean;
   last: boolean;
+  /** IOU-4: someone with an open item of exactly this amount. */
+  guess: ItemGuess | null;
   onChangeCategory: (id: string, flow: 'expense' | 'income', merchant: string | null) => void;
   onError: (message: string) => void;
 }) {
@@ -306,6 +327,8 @@ function ReviewRow({
       { text: 'Cancel', style: 'cancel' },
       { text: 'Remove', style: 'destructive', onPress: () => void deleteTransaction(tx.id).catch((e) => onError(errorText(e))) },
     ]);
+  // A payment to or from a person: what it was with them (IOU-1, SPL-1).
+  const person = tx.reviewReason === 'person' && legs[0] && !guess;
   const meta = [!isTransfer && legs[0] ? legs[0].accountName : null, formatTime(tx.occurredAt), why ?? reason].filter(Boolean).join(' · ');
   return (
     <View style={[styles.rowWrap, first && styles.rowFirst, last && styles.rowLast]}>
@@ -343,6 +366,13 @@ function ReviewRow({
             ) : (
               <Chip label="Pick category" caret tone="warning" onPress={change} />
             )}
+            {person && (
+              <>
+                <Chip label={legs[0]!.amount < 0 ? 'I lent this' : 'I borrowed this'} tone="primary" onPress={() => router.push(`/item/new?from=${tx.id}&kind=loan`)} />
+                <Chip label={legs[0]!.amount > 0 ? 'Paid me back' : 'I paid back'} tone="primary" onPress={() => router.push(`/item/new?from=${tx.id}&kind=repayment`)} />
+                {tx.kind === 'expense' && <Chip label="Split" tone="primary" onPress={() => router.push(`/split?from=${tx.id}`)} />}
+              </>
+            )}
             <View style={styles.grow} />
             <Pressable
               accessibilityRole="button"
@@ -354,6 +384,16 @@ function ReviewRow({
               <Feather name="check" size={18} color={row.category || isTransfer ? colors.primary : colors.muted} />
             </Pressable>
           </View>
+          {guess && legs[0] && (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => void linkEntry(guess.itemId, tx.id).catch((e) => onError(errorText(e)))}
+              style={({ pressed }) => [styles.guess, pressed && styles.guessPressed]}
+            >
+              <Feather name="corner-down-left" size={16} color={colors.primary} />
+              <Text style={styles.guessText}>{guessText(guess)}</Text>
+            </Pressable>
+          )}
         </View>
       </SwipeRow>
     </View>
@@ -473,6 +513,9 @@ const useStyles = makeStyles((colors) => ({
   check: { width: 40, height: 40, borderRadius: 20, borderWidth: 1.5, borderColor: colors.border, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface },
   checkReady: { borderColor: colors.primary },
   checkPressed: { backgroundColor: colors.primarySurface },
+  guess: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingHorizontal: 12, borderRadius: radius.md, backgroundColor: colors.subtle, marginLeft: 52 },
+  guessPressed: { backgroundColor: colors.pressed },
+  guessText: { flex: 1, fontSize: 13, fontWeight: '600', color: colors.primary },
   groupCard: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, backgroundColor: colors.surface, overflow: 'hidden' },
   oldCard: { padding: 16, borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, gap: 8 },
   oldTitle: { fontSize: 15, fontWeight: '600', color: colors.text },
