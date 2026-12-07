@@ -4,8 +4,8 @@
 // service and returns the trimmed holdings: funds from a CAMS or KFintech CAS,
 // or demat holdings and NPS from an NSDL or CDSL one. Nothing is stored. The
 // app's CAS import screen comes with the investments piece.
-//
-// Not rate-limited per user yet: no v2 function is (docs/security.md).
+// At most 20 PDFs an hour per person, shared with the other PDF function
+// (_shared/parser-service.ts).
 
 import { serveWithCors } from '../_shared/cors.ts';
 import { forwardPdf } from '../_shared/parser-service.ts';

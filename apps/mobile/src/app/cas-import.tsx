@@ -20,6 +20,7 @@ const ERRORS: Record<PdfErrorCode, string> = {
   not_a_statement: "This doesn't look like a CAS from CAMS or KFintech.",
   no_text: "This PDF has no text to read. Use the CAS as it came from CAMS, KFintech, NSDL or CDSL.",
   too_large: 'The PDF is over 10 MB.',
+  too_many: "You've sent a lot of PDFs this hour. Try again in an hour.",
   not_configured: "The statement reader isn't set up on the server yet.",
   offline: "Reading a statement needs the internet. Try again once you're online.",
   service_unavailable: "Couldn't reach the statement reader. Check your connection and try again; it can take a minute to wake up.",

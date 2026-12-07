@@ -5,7 +5,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(66);
+select plan(68);
 
 -- ---- Structure ----
 
@@ -53,6 +53,8 @@ set local session_replication_role = origin;
 
 -- AI usage is written only by the service role; Asha has a row for this month.
 insert into ai_usage (user_id, month, calls) values ('aaaaaaaa-0000-4000-8000-000000000001', date_trunc('month', current_date)::date, 3);
+-- PDF usage too (decision 0045): Asha sent two PDFs this hour.
+insert into pdf_usage (user_id, hour, calls) values ('aaaaaaaa-0000-4000-8000-000000000001', date_trunc('hour', now()), 2);
 
 create function pg_temp.act_as(p_id uuid, p_email text) returns void language sql as $$
   select set_config('role', 'authenticated', true),
@@ -114,8 +116,8 @@ select is(
   (select count(*)::int from account_types) + (select count(*)::int from balance_anchors) + (select count(*)::int from rules)
   + (select count(*)::int from budgets) + (select count(*)::int from recurring) + (select count(*)::int from split_groups)
   + (select count(*)::int from deposits) + (select count(*)::int from holdings) + (select count(*)::int from ai_jobs)
-  + (select count(*)::int from ai_usage),
-  10, 'Asha reads her own row in each of the other tables');
+  + (select count(*)::int from ai_usage) + (select count(*)::int from pdf_usage),
+  11, 'Asha reads her own row in each of the other tables');
 
 -- ---- Bala: can't see or touch Asha's ledger ----
 
@@ -159,6 +161,7 @@ select is((select count(*)::int from deposits), 0, 'Bala reads none of Asha''s d
 select is((select count(*)::int from holdings), 0, 'Bala reads none of Asha''s holdings');
 select is((select count(*)::int from ai_jobs), 0, 'Bala reads none of Asha''s AI jobs');
 select is((select count(*)::int from ai_usage), 0, 'Bala reads none of Asha''s AI usage');
+select is((select count(*)::int from pdf_usage), 0, 'Bala reads none of Asha''s PDF usage');
 select is((select count(*)::int from person_identifiers), 0, 'Bala reads none of what Asha knows about her people');
 select is((select count(*)::int from my_identifiers), 0, 'Bala, not her friend, reads none of Asha''s profile');
 select is((select count(*)::int from shared_items), 0, 'Bala reads none of Asha''s items not shared with him');
@@ -230,6 +233,9 @@ select throws_ok(
 select throws_ok(
   $$insert into ai_usage (user_id, month) values ('bbbbbbbb-0000-4000-8000-000000000002', date_trunc('month', current_date)::date)$$,
   '42501', null, 'nobody signed in writes AI usage');
+select throws_ok(
+  $$insert into pdf_usage (user_id, hour) values ('bbbbbbbb-0000-4000-8000-000000000002', date_trunc('hour', now()))$$,
+  '42501', null, 'nobody signed in writes PDF usage');
 
 -- The IOU Asha shared with Bala is visible to Bala, and only its answer is his to write.
 select is((select count(*)::int from ious), 1, 'Bala sees the IOU shared with his email');
