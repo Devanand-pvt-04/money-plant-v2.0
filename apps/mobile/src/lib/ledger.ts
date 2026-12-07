@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, isNull, lt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNull, lt, notInArray, sql } from 'drizzle-orm';
 import type { CategoryLook } from '@money-plant/categoriser';
 import {
   ACCOUNT_TYPE_LABELS,
@@ -13,12 +13,12 @@ import {
   type Paise,
   type Reconciliation,
 } from '@money-plant/core';
-import { accountTypes, accounts, balanceAnchors, postings, sources, transactions, type LocalAccount } from '@money-plant/db-schema';
+import { accountTypes, accounts, balanceAnchors, balanceRefs, captureLog, postings, sources, transactions, type LocalAccount } from '@money-plant/db-schema';
 import type { LedgerTransaction } from '@money-plant/matcher';
 import { getDb } from './db';
 import { notifyLedgerChange } from './events';
 import { homeConverter } from './home-money';
-import { loadTransactions, rebaseOpening, setBalanceRef } from './ledger-store';
+import { loadTransactions, rebaseOpening, setBalanceRef, SqliteLedgerStore } from './ledger-store';
 
 /** Accounts the user owns, as opposed to categories and people, which are accounts too. */
 export const OWN_TYPES: AccountType[] = ['bank', 'cash', 'wallet', 'credit_card', 'loan', 'fd', 'rd', 'mutual_fund', 'stock', 'nps', 'savings_scheme', 'custom'];
@@ -291,4 +291,71 @@ export async function adoptBankBalance(accountId: string, anchor: { balance: Pai
   setBalanceRef(db, accountId, { kind: 'user', balance: anchor.balance, at: anchor.observedAt });
   rebaseOpening(db, accountId);
   notifyLedgerChange();
+}
+
+/**
+ * Accounts made before balance references existed, or synced from another
+ * phone, get one from their opening balance, so SMS read later for earlier
+ * dates keep today's balance right (NW-1). Accounts with postings already
+ * have their history and are left alone.
+ */
+export async function ensureBalanceRefs(): Promise<void> {
+  const db = await getDb();
+  const missing = db
+    .select()
+    .from(accounts)
+    .where(
+      and(
+        isNull(accounts.deletedAt),
+        inArray(accounts.type, OWN_TYPES),
+        notInArray(accounts.id, db.select({ id: balanceRefs.accountId }).from(balanceRefs)),
+        notInArray(accounts.id, db.select({ id: postings.accountId }).from(postings)),
+      ),
+    )
+    .all();
+  const store = new SqliteLedgerStore(db);
+  for (const account of missing) {
+    await store.setBalanceRef(account.id, { kind: 'user', balance: paise(account.openingBalancePaise), at: account.createdAt });
+  }
+}
+
+/** CAP-8: what the app made of the messages it looked at, and the ones it couldn't read. */
+export async function captureStats(): Promise<{
+  failures: { fingerprint: string; sender: string; receivedAt: string; rawText: string | null; reason: string | null }[];
+  /** When the newest message the app looked at arrived, or null when none has. */
+  lastReceivedAt: string | null;
+}> {
+  const db = await getDb();
+  const failures = db
+    .select({ fingerprint: captureLog.fingerprint, sender: captureLog.sender, receivedAt: captureLog.receivedAt, rawText: captureLog.rawText, reason: captureLog.reason })
+    .from(captureLog)
+    .where(eq(captureLog.status, 'failed'))
+    .orderBy(desc(captureLog.receivedAt))
+    .limit(50)
+    .all();
+  const last = db.select({ at: sql<string | null>`max(${captureLog.receivedAt})` }).from(captureLog).get();
+  return { failures, lastReceivedAt: last?.at ?? null };
+}
+
+/** LED-6: entries waiting for a look in Review. */
+export async function countPending(): Promise<number> {
+  const db = await getDb();
+  const row = db
+    .select({ n: sql<number>`count(*)` })
+    .from(transactions)
+    .where(and(isNull(transactions.deletedAt), eq(transactions.status, 'pending')))
+    .get();
+  return Number(row?.n ?? 0);
+}
+
+/** LED-6: every entry waiting in Review, newest first. Only pending ones load, never the whole ledger. */
+export async function listPending(): Promise<TransactionRow[]> {
+  const db = await getDb();
+  const rows = db
+    .select()
+    .from(transactions)
+    .where(and(isNull(transactions.deletedAt), eq(transactions.status, 'pending')))
+    .orderBy(desc(transactions.occurredAt))
+    .all();
+  return withLegs(loadTransactions(db, rows));
 }

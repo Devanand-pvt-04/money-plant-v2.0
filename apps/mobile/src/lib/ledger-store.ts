@@ -1,11 +1,31 @@
-import { and, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { ANY_CURRENCY_TYPES, DEFAULT_CURRENCY, paise, type Paise } from '@money-plant/core';
-import { accounts, balanceRefs, postings, sources, transactions } from '@money-plant/db-schema';
-import { checkTransaction, type LedgerSource, type LedgerTransaction, type ReviewReason, type SourceKind, type UserSetField } from '@money-plant/matcher';
+import { accounts, balanceAnchors, balanceRefs, pendingNotifications, postings, sources, transactions } from '@money-plant/db-schema';
+import {
+  SYSTEM_ACCOUNT_NAMES,
+  checkTransaction,
+  type BalanceAnchor,
+  type BalanceRef,
+  type LedgerAccount,
+  type LedgerSource,
+  type LedgerStore,
+  type LedgerTransaction,
+  type PendingNotification,
+  type ReviewReason,
+  type SourceKind,
+  type SystemAccountKey,
+  type UserSetField,
+} from '@money-plant/matcher';
 import type { CategoryReason } from '@money-plant/categoriser';
-import type { Database } from './db';
+import { getDb, type Database } from './db';
+import { derivedId } from './ids';
 
 const now = () => new Date().toISOString();
+
+/** The Uncategorised accounts the pipeline falls back to have ids derived from the user id, like the default categories. */
+export function systemAccountId(key: SystemAccountKey): Promise<string> {
+  return derivedId(`system:${key}`);
+}
 
 function groupBy<T>(items: readonly T[], key: (item: T) => string): Map<string, T[]> {
   const out = new Map<string, T[]>();
@@ -171,4 +191,143 @@ export function rebaseOpening(db: Database, accountId: string): void {
     .set({ openingBalancePaise: opening, dirty: 1, rev: sql`${accounts.rev} + 1` })
     .where(and(eq(accounts.id, accountId), sql`${accounts.openingBalancePaise} <> ${opening}`))
     .run();
+}
+
+function toLedgerAccount(row: typeof accounts.$inferSelect): LedgerAccount {
+  return {
+    id: row.id,
+    type: row.type,
+    name: row.name,
+    institution: row.institution,
+    last4: row.last4,
+    creditLimit: row.creditLimitPaise === null ? null : paise(row.creditLimitPaise),
+  };
+}
+
+/** The capture pipeline's storage, on the phone's encrypted SQLite database. */
+export class SqliteLedgerStore implements LedgerStore {
+  constructor(private readonly db: Database) {}
+
+  static async open(): Promise<SqliteLedgerStore> {
+    return new SqliteLedgerStore(await getDb());
+  }
+
+  async listAccounts() {
+    return this.db.select().from(accounts).where(isNull(accounts.deletedAt)).all().map(toLedgerAccount);
+  }
+
+  async createAccount(account: LedgerAccount) {
+    this.db
+      .insert(accounts)
+      .values({ id: account.id, type: account.type, name: account.name, institution: account.institution, last4: account.last4, openingBalancePaise: 0, createdAt: now(), dirty: 1 })
+      .run();
+  }
+
+  async setAccountLast4(accountId: string, last4: string) {
+    this.db
+      .update(accounts)
+      .set({ last4, dirty: 1, rev: sql`${accounts.rev} + 1` })
+      .where(eq(accounts.id, accountId))
+      .run();
+  }
+
+  async systemAccount(key: SystemAccountKey) {
+    const id = await systemAccountId(key);
+    const existing = this.db.select().from(accounts).where(eq(accounts.id, id)).get();
+    if (existing) return toLedgerAccount(existing);
+    const account: LedgerAccount = { id, type: 'category', name: SYSTEM_ACCOUNT_NAMES[key], institution: null, last4: null };
+    await this.createAccount(account);
+    return account;
+  }
+
+  async hasFingerprint(fingerprint: string) {
+    const source = this.db.select({ id: sources.id }).from(sources).where(eq(sources.fingerprint, fingerprint)).get();
+    if (source) return true;
+    const held = this.db
+      .select({ id: pendingNotifications.id })
+      .from(pendingNotifications)
+      .where(sql`json_extract(${pendingNotifications.payload}, '$.source.fingerprint') = ${fingerprint}`)
+      .get();
+    return held !== undefined;
+  }
+
+  async transactionsBetween(fromIso: string, toIso: string) {
+    const rows = this.db
+      .select()
+      .from(transactions)
+      .where(and(isNull(transactions.deletedAt), gte(transactions.occurredAt, fromIso), lte(transactions.occurredAt, toIso)))
+      .all();
+    return loadTransactions(this.db, rows);
+  }
+
+  async saveTransaction(transaction: LedgerTransaction) {
+    writeTransaction(this.db, transaction);
+  }
+
+  async addAnchor(anchor: BalanceAnchor) {
+    this.db
+      .insert(balanceAnchors)
+      .values({
+        id: anchor.id,
+        accountId: anchor.accountId,
+        balancePaise: anchor.balance,
+        observedAt: anchor.observedAt,
+        sourceId: anchor.sourceId,
+        createdAt: now(),
+        dirty: 1,
+      })
+      .run();
+  }
+
+  async getBalanceRef(accountId: string): Promise<BalanceRef | null> {
+    const row = this.db.select().from(balanceRefs).where(eq(balanceRefs.accountId, accountId)).get();
+    return row ? { kind: row.kind, balance: paise(row.balancePaise), at: row.at } : null;
+  }
+
+  async setBalanceRef(accountId: string, ref: BalanceRef) {
+    const values = { kind: ref.kind, balancePaise: ref.balance, at: ref.at };
+    this.db
+      .insert(balanceRefs)
+      .values({ accountId, ...values })
+      .onConflictDoUpdate({ target: balanceRefs.accountId, set: values })
+      .run();
+  }
+
+  async sumPostings(accountId: string, upToIso: string): Promise<Paise> {
+    const row = this.db
+      .select({ total: sql<number>`coalesce(sum(${postings.amountPaise}), 0)` })
+      .from(postings)
+      .innerJoin(transactions, eq(transactions.id, postings.transactionId))
+      .where(and(eq(postings.accountId, accountId), isNull(transactions.deletedAt), lte(transactions.occurredAt, upToIso)))
+      .get();
+    return paise(Number(row?.total ?? 0));
+  }
+
+  async setOpeningBalance(accountId: string, opening: Paise) {
+    this.db
+      .update(accounts)
+      .set({ openingBalancePaise: opening, dirty: 1, rev: sql`${accounts.rev} + 1` })
+      .where(and(eq(accounts.id, accountId), sql`${accounts.openingBalancePaise} <> ${opening}`))
+      .run();
+  }
+
+  async pendingNotifications(fromIso: string, toIso: string) {
+    return this.db
+      .select()
+      .from(pendingNotifications)
+      .where(and(gte(pendingNotifications.receivedAt, fromIso), lte(pendingNotifications.receivedAt, toIso)))
+      .all()
+      .map((row) => JSON.parse(row.payload) as PendingNotification);
+  }
+
+  async addPendingNotification(notification: PendingNotification) {
+    this.db
+      .insert(pendingNotifications)
+      .values({ id: notification.id, receivedAt: notification.source.receivedAt, payload: JSON.stringify(notification) })
+      .run();
+  }
+
+  async removePendingNotification(id: string) {
+    this.db.delete(pendingNotifications).where(eq(pendingNotifications.id, id)).run();
+  }
 }
