@@ -66,6 +66,7 @@ export default function Settings() {
           </View>
         </View>
         <Link icon="tag" title="Categories" href="/categories" />
+        <Link icon="zap" title="Rules and patterns" href="/rules" />
       </Card>
 
       {Platform.OS === 'android' && (
