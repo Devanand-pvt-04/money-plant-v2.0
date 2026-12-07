@@ -44,3 +44,16 @@ export function formatWhen(iso: string): string {
 export function formatSigned(amount: number, currency: CurrencyCode): string {
   return `${amount < 0 ? '−' : '+'}${formatAmount(Math.abs(amount), currency)}`;
 }
+
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/** "October 2026" for "2026-10". */
+export function formatMonth(month: string): string {
+  return `${MONTH_NAMES[Number(month.slice(5)) - 1]} ${month.slice(0, 4)}`;
+}
+
+/** "21 Oct 2026". */
+export function formatDate(iso: string): string {
+  const d = new Date(iso);
+  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}

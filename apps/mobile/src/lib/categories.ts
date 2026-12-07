@@ -83,3 +83,15 @@ export async function listCategories(): Promise<CategoryNode[]> {
   for (const node of roots) node.children.sort(order);
   return roots.sort(order);
 }
+
+/** Every category, parents before their children. */
+export function flatten(tree: readonly CategoryNode[]): CategoryNode[] {
+  return tree.flatMap((node) => [node, ...node.children]);
+}
+
+/** "Food › Lunch" for every category id, for labels. */
+export async function categoryNames(): Promise<Map<string, string>> {
+  const all = flatten(await listCategories());
+  const byId = new Map(all.map((c) => [c.id, c]));
+  return new Map(all.map((c) => [c.id, c.parentId && byId.get(c.parentId) ? `${byId.get(c.parentId)!.name} › ${c.name}` : c.name]));
+}
