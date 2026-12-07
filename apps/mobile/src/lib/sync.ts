@@ -3,10 +3,14 @@ import { AppState } from 'react-native';
 import { and, count, eq, inArray, notInArray } from 'drizzle-orm';
 import { isRejection, pushWithFallback } from '@money-plant/core';
 import {
+  accountTypes,
   accounts,
+  balanceAnchors,
   budgetCarries,
   budgets,
   fromRemoteAccount,
+  fromRemoteAccountType,
+  fromRemoteAnchor,
   fromRemoteBudget,
   fromRemoteBudgetCarry,
   fromRemoteTransaction,
@@ -15,11 +19,15 @@ import {
   postings,
   sources,
   toRemoteAccount,
+  toRemoteAccountType,
+  toRemoteAnchor,
   toRemoteBudget,
   toRemoteBudgetCarry,
   toTransactionPush,
   transactions,
   type RemoteAccount,
+  type RemoteAccountType,
+  type RemoteBalanceAnchor,
   type RemoteBudget,
   type RemoteBudgetCarry,
   type RemoteTransaction,
@@ -34,6 +42,8 @@ import { wipeLocal } from './wipe';
 
 const ACCOUNTS_CURSOR = 'sync.accounts.cursor';
 const TRANSACTIONS_CURSOR = 'sync.transactions.cursor';
+const ACCOUNT_TYPES_CURSOR = 'sync.account_types.cursor';
+const ANCHORS_CURSOR = 'sync.balance_anchors.cursor';
 const BUDGETS_CURSOR = 'sync.budgets.cursor';
 const BUDGET_CARRIES_CURSOR = 'sync.budget_carries.cursor';
 /** When this phone's copy was last emptied by Clear my data, here or on another phone. */
@@ -254,6 +264,21 @@ async function pushSimple<Row extends { id: string; rev: number }>(
   return rows.length;
 }
 
+async function pushAccountTypes(): Promise<number> {
+  const db = await getDb();
+  return pushSimple('account_types', db.select().from(accountTypes).where(eq(accountTypes.dirty, 1)).all(), toRemoteAccountType, (row) =>
+    db.update(accountTypes).set({ dirty: 0 }).where(and(eq(accountTypes.id, row.id), eq(accountTypes.rev, row.rev))).run(),
+  );
+}
+
+/** Balances the bank or card reported (LED-7). Each points at its source, so they go after entries. */
+async function pushAnchors(): Promise<number> {
+  const db = await getDb();
+  return pushSimple('balance_anchors', db.select().from(balanceAnchors).where(eq(balanceAnchors.dirty, 1)).all(), toRemoteAnchor, (row) =>
+    db.update(balanceAnchors).set({ dirty: 0 }).where(and(eq(balanceAnchors.id, row.id), eq(balanceAnchors.rev, row.rev))).run(),
+  );
+}
+
 async function pushBudgets(): Promise<number> {
   const db = await getDb();
   return pushSimple('budgets', db.select().from(budgets).where(eq(budgets.dirty, 1)).all(), toRemoteBudget, (row) =>
@@ -266,6 +291,30 @@ async function pushBudgetCarries(): Promise<number> {
   return pushSimple('budget_carries', db.select().from(budgetCarries).where(eq(budgetCarries.dirty, 1)).all(), toRemoteBudgetCarry, (row) =>
     db.update(budgetCarries).set({ dirty: 0 }).where(and(eq(budgetCarries.id, row.id), eq(budgetCarries.rev, row.rev))).run(),
   );
+}
+
+async function pullAccountTypes(): Promise<number> {
+  const db = await getDb();
+  return pullTable<RemoteAccountType>('account_types', '*', ACCOUNT_TYPES_CURSOR, (rows) => {
+    for (const row of rows) {
+      const local = db.select({ dirty: accountTypes.dirty }).from(accountTypes).where(eq(accountTypes.id, row.id)).get();
+      if (local?.dirty === 1) continue;
+      const incoming = fromRemoteAccountType(row);
+      db.insert(accountTypes).values(incoming).onConflictDoUpdate({ target: accountTypes.id, set: incoming }).run();
+    }
+  });
+}
+
+async function pullAnchors(): Promise<number> {
+  const db = await getDb();
+  return pullTable<RemoteBalanceAnchor>('balance_anchors', '*', ANCHORS_CURSOR, (rows) => {
+    for (const row of rows) {
+      const local = db.select({ dirty: balanceAnchors.dirty }).from(balanceAnchors).where(eq(balanceAnchors.id, row.id)).get();
+      if (local?.dirty === 1) continue;
+      const incoming = fromRemoteAnchor(row);
+      db.insert(balanceAnchors).values(incoming).onConflictDoUpdate({ target: balanceAnchors.id, set: incoming }).run();
+    }
+  });
 }
 
 async function pullBudgets(): Promise<number> {
@@ -295,9 +344,9 @@ async function pullBudgetCarries(): Promise<number> {
 /** Changes on this phone not yet sent: dirty rows in every synced table. */
 export async function countWaiting(): Promise<number> {
   const db = await getDb();
-  const dirtyIn = (table: typeof accounts | typeof transactions | typeof budgets | typeof budgetCarries) =>
+  const dirtyIn = (table: typeof accountTypes | typeof accounts | typeof transactions | typeof balanceAnchors | typeof budgets | typeof budgetCarries) =>
     db.select({ n: count() }).from(table).where(eq(table.dirty, 1)).get()?.n ?? 0;
-  return dirtyIn(accounts) + dirtyIn(transactions) + dirtyIn(budgets) + dirtyIn(budgetCarries);
+  return dirtyIn(accountTypes) + dirtyIn(accounts) + dirtyIn(transactions) + dirtyIn(balanceAnchors) + dirtyIn(budgets) + dirtyIn(budgetCarries);
 }
 
 export interface SyncResult {
@@ -345,10 +394,11 @@ async function wipeIfClearedElsewhere(clearedAt: unknown): Promise<void> {
 }
 
 /**
- * Pushes this phone's changes, then pulls everyone else's (ACC-3). Accounts,
- * entries and budgets for now; the other tables join in reference order as they move over
- * from v1. Concurrent calls share one run. A failure still reaches the
- * caller; offline, a retry is also scheduled.
+ * Pushes this phone's changes, then pulls everyone else's (ACC-3). Account
+ * types, accounts, entries, balance checks and budgets for now; the other
+ * tables join in reference order as they move over from v1. Concurrent
+ * calls share one run. A failure still reaches the caller; offline, a retry
+ * is also scheduled.
  */
 export function syncNow(): Promise<SyncResult> {
   running ??= (async () => {
@@ -359,9 +409,21 @@ export function syncNow(): Promise<SyncResult> {
       if (!data.session || held) return { pushed: 0, pulled: 0 };
       await wipeIfClearedElsewhere(data.session.user.user_metadata?.data_cleared_at);
       await ensureDefaultCategories();
-      // Reference order: entries and budgets point at accounts, so accounts go first both ways.
-      const pushed = (await pushAccounts()) + (await pushTransactions()) + (await pushBudgets()) + (await pushBudgetCarries());
-      const pulled = (await pullAccounts()) + (await pullTransactions()) + (await pullBudgets()) + (await pullBudgetCarries());
+      // Reference order: accounts point at account types, entries and budgets at accounts, balance checks at entries' sources.
+      const pushed =
+        (await pushAccountTypes()) +
+        (await pushAccounts()) +
+        (await pushTransactions()) +
+        (await pushAnchors()) +
+        (await pushBudgets()) +
+        (await pushBudgetCarries());
+      const pulled =
+        (await pullAccountTypes()) +
+        (await pullAccounts()) +
+        (await pullTransactions()) +
+        (await pullAnchors()) +
+        (await pullBudgets()) +
+        (await pullBudgetCarries());
       // Screens out of view reload on their next focus only after a change, so say when one came in.
       if (pulled > 0) notifyLedgerChange();
       clearRetry();
