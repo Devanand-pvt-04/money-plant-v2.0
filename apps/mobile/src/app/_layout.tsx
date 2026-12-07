@@ -83,6 +83,7 @@ export default function RootLayout() {
           <Stack.Screen name="quick-add" options={{ presentation: 'modal' }} />
           <Stack.Screen name="transaction/[id]" options={headed('Entry')} />
           <Stack.Screen name="budget/[id]" options={headed('Budget')} />
+          <Stack.Screen name="month-review" options={headed('Month review')} />
           <Stack.Screen name="settings" options={headed('Settings')} />
           <Stack.Screen name="profile" options={headed('Profile')} />
           <Stack.Screen name="data" options={headed('Your data')} />

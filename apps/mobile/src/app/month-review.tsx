@@ -1,0 +1,767 @@
+import { useEffect, useState } from 'react';
+import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Stack, router, useLocalSearchParams } from 'expo-router';
+import Feather from '@expo/vector-icons/Feather';
+import { addMonths, paise, type MonthKey, type Paise } from '@money-plant/core';
+import { BudgetSheet } from '@/components/budget-sheet';
+import { formatDate, formatMonth, formatHome as rupees } from '@/components/format';
+import { reviewRoundingText } from '@/components/budget-sheet';
+import { CategoryIcon } from '@/components/category-icon';
+import { ProgressBar, SectionTitle, radius, useColors, makeStyles, MoneyCard } from '@/components/ui';
+import { requestNotificationPermission } from '@/lib/notifications';
+import { acceptSuggestion, ignoreSuggestion, lastMonth, monthReview, unignoreSuggestion, type MonthReview, type ReviewOverspend, type ReviewSuggestion } from '@/lib/review';
+import { answerCarries, coverFromReview, coverNames, currentMonth, spreadText, type CarryChoice } from '@/lib/budgets';
+import { closeMonth, closedAt, reopenMonth, reviewOpenEarly } from '@/lib/review-window';
+import { useLedger } from '@/lib/use-ledger';
+
+const monthName = (month: MonthKey) => formatMonth(month).split(' ')[0]!;
+const budgetHref = (id: string, month: MonthKey) => `/budget/${id}?month=${month}` as const;
+
+/**
+ * BUD-4: the month review. What was spent against the total budget, what
+ * went over and why, what is still uncategorised, and budget changes to
+ * accept, edit or ignore. The AI write-up (decision 0012) joins with the
+ * hosted AI runner.
+ */
+export default function MonthReviewScreen() {
+  const colors = useColors();
+  const styles = useStyles();
+  const params = useLocalSearchParams<{ month?: string }>();
+  const [month, setMonth] = useState<MonthKey>(params.month ?? lastMonth());
+  const { data: loaded, reload } = useLedger(
+    async () => ({ review: await monthReview(month), closed: await closedAt(month) }),
+    null as { review: MonthReview; closed: string | null } | null,
+  );
+  const data = loaded?.review ?? null;
+  const [editing, setEditing] = useState<ReviewSuggestion | null>(null);
+  useEffect(() => {
+    reload();
+  }, [month, reload]);
+
+  // Decision 0043: this month's review can be opened in its last hours when the user starts early.
+  const latest = month >= (reviewOpenEarly(currentMonth()) ? currentMonth() : lastMonth());
+  const early = reviewOpenEarly(month);
+  return (
+    <>
+      <Stack.Screen options={{ title: `${monthName(month)} review` }} />
+      <ScrollView contentContainerStyle={styles.container}>
+        <View style={styles.months}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Previous month" hitSlop={8} onPress={() => setMonth(addMonths(month, -1))} style={styles.arrow}>
+            <Feather name="chevron-left" size={22} color={colors.text} />
+          </Pressable>
+          <Text style={styles.month}>{formatMonth(month)}</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Next month"
+            hitSlop={8}
+            disabled={latest}
+            onPress={() => setMonth(addMonths(month, 1))}
+            style={[styles.arrow, latest && styles.disabled]}
+          >
+            <Feather name="chevron-right" size={22} color={colors.text} />
+          </Pressable>
+        </View>
+        {data && data.month === month && early && <EarlyNote month={month} closed={loaded!.closed} />}
+        {data && data.month === month && <Body review={data} onEdit={setEditing} onIgnored={reload} />}
+        {data && data.month === month && early && !loaded!.closed && <CloseButton month={month} />}
+      </ScrollView>
+      <BudgetSheet
+        visible={editing !== null}
+        title={`Budget for ${editing?.category.name ?? ''}`}
+        note="Applies to every month. You can change one month from the category."
+        value={editing?.suggested ?? null}
+        onSave={async (limit) => {
+          const target = editing!;
+          setEditing(null);
+          if (limit === null) return;
+          await acceptSuggestion(target.categoryId, limit);
+          await requestNotificationPermission();
+        }}
+        onClose={() => setEditing(null)}
+      />
+    </>
+  );
+}
+
+function Body({ review, onEdit, onIgnored }: { review: MonthReview; onEdit: (s: ReviewSuggestion) => void; onIgnored: () => void }) {
+  const colors = useColors();
+  const styles = useStyles();
+  const { month } = review;
+  const empty = review.spent === 0 && review.income === 0;
+  if (empty) return <Text style={styles.meta}>Nothing was recorded in {formatMonth(month)}.</Text>;
+  return (
+    <>
+      <HabitTiles review={review} />
+      <Headline review={review} />
+
+      {review.overspends.length > 0 ? (
+        <>
+          <SectionTitle>What went over</SectionTitle>
+          {review.overspends.map((o) => (
+            <OverspendCard key={o.categoryId} overspend={o} month={month} cause={null} />
+          ))}
+        </>
+      ) : (
+        <>
+          <SectionTitle>Where it went</SectionTitle>
+          {review.budget !== null && <Text style={styles.meta}>Every budget stayed within its limit.</Text>}
+          {review.biggest.map(({ category, spent }) => (
+            <Pressable
+              key={category.id}
+              accessibilityRole="button"
+              onPress={() => router.push(budgetHref(category.id, month))}
+              style={({ pressed }) => [styles.card, styles.row, pressed && styles.pressed]}
+            >
+              <CategoryIcon category={category} />
+              <Text style={[styles.name, styles.grow]} numberOfLines={1}>
+                {category.name}
+              </Text>
+              <Text style={styles.amount}>{rupees(spent)}</Text>
+            </Pressable>
+          ))}
+        </>
+      )}
+
+      {review.carries.length > 0 && <CarrySection carries={review.carries} month={month} onChanged={onIgnored} />}
+
+      {review.uncategorised && (
+        <>
+          <SectionTitle>Not sorted yet</SectionTitle>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.push(budgetHref(review.uncategorised!.category.id, month))}
+            style={({ pressed }) => [styles.card, pressed && styles.pressed]}
+          >
+            <View style={styles.row}>
+              <Feather name="help-circle" size={20} color={colors.warning} />
+              <Text style={[styles.name, styles.grow]}>
+                {review.uncategorised.count} {review.uncategorised.count === 1 ? 'entry' : 'entries'} without a category
+              </Text>
+              <Text style={styles.amount}>{rupees(review.uncategorised.amount)}</Text>
+            </View>
+            <Text style={styles.meta}>
+              They count as spending outside your budgets. Pick their categories so this review, and your budgets, show where the money went.
+            </Text>
+          </Pressable>
+        </>
+      )}
+
+      {review.suggestions.length > 0 && (
+        <>
+          <SectionTitle>Suggested budgets</SectionTitle>
+          <Text style={styles.meta}>
+            From what you spent in {monthName(addMonths(month, -2))}, {monthName(addMonths(month, -1))} and {monthName(month)}. Typical is your middle month, to the nearest {reviewRoundingText()}.
+          </Text>
+          {review.suggestions.map((s) => (
+            <SuggestionCard key={s.categoryId} suggestion={s} month={month} onEdit={(amount) => onEdit({ ...s, suggested: amount })} onIgnored={onIgnored} />
+          ))}
+        </>
+      )}
+
+      {review.ignored.length > 0 && <IgnoredSection ignored={review.ignored} onChanged={onIgnored} />}
+
+      {review.moved.length > 0 && (
+        <Text style={styles.meta}>
+          Not counted as spending: {review.moved.map((m) => `${m.category.name} ${rupees(m.amount)}`).join(', ')}.
+        </Text>
+      )}
+    </>
+  );
+}
+
+/** Decision 0043: says the month is still open, or when the user closed it, with Reopen. */
+function EarlyNote({ month, closed }: { month: MonthKey; closed: string | null }) {
+  const styles = useStyles();
+  const name = monthName(month);
+  if (!closed) {
+    return (
+      <View style={[styles.note, styles.noteOpen]}>
+        <Text style={styles.noteOpenText}>
+          <Text style={styles.bold}>Open early.</Text> Entries can still come in until midnight. What you choose below follows {name}'s numbers, so a late entry updates it.
+        </Text>
+      </View>
+    );
+  }
+  const time = new Date(closed).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return (
+    <View style={[styles.note, styles.noteClosed, styles.row]}>
+      <Text style={[styles.noteClosedText, styles.grow]}>
+        <Text style={styles.bold}>You closed {name} at {time}.</Text> If anything else comes in for {name}, your carries and covers update by themselves.
+      </Text>
+      <Pressable accessibilityRole="button" hitSlop={8} onPress={() => void reopenMonth(month)}>
+        <Text style={styles.link}>Reopen</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+/** Decision 0043: "I'm done with November" closes the month before midnight. */
+function CloseButton({ month }: { month: MonthKey }) {
+  const styles = useStyles();
+  const [busy, setBusy] = useState(false);
+  const name = monthName(month);
+  return (
+    <View style={styles.close}>
+      <Pressable
+        accessibilityRole="button"
+        disabled={busy}
+        onPress={() => {
+          setBusy(true);
+          void closeMonth(month).finally(() => setBusy(false));
+        }}
+        style={({ pressed }) => [styles.closeButton, pressed && styles.pressed]}
+      >
+        <Text style={styles.closeText}>{busy ? 'Closing…' : `I'm done with ${name}`}</Text>
+      </Pressable>
+      <Text style={[styles.meta, styles.centre]}>Closes {name} now. A late entry still updates your carries and covers.</Text>
+    </View>
+  );
+}
+
+/** Decision 0044: the month's habits as tiles, worked out on the phone, worked out on the phone. */
+function HabitTiles({ review }: { review: MonthReview }) {
+  const styles = useStyles();
+  const h = review.habits;
+  if (h.entries === 0) return null;
+  const tiles: { label: string; value: string; note: string; tone?: 'warn' | 'good' }[] = [];
+  if (h.weekendDaily > 0) {
+    tiles.push({
+      label: 'Weekend day',
+      value: rupees(h.weekendDaily),
+      note: h.weekendTimes !== null ? `${h.weekendTimes}× a weekday` : `${rupees(h.weekdayDaily)} on weekdays`,
+      tone: h.weekendTimes !== null && h.weekendTimes >= 1.3 ? 'warn' : undefined,
+    });
+  }
+  if (h.small.count > 0) tiles.push({ label: `Under ${rupees(h.small.under)}`, value: `${h.small.count} ${h.small.count === 1 ? 'payment' : 'payments'}`, note: `${rupees(h.small.amount)} · ${h.small.percent}%` });
+  if (h.lateNight.count > 0) tiles.push({ label: 'After 10 pm', value: rupees(h.lateNight.amount), note: `${h.lateNight.count} ${h.lateNight.count === 1 ? 'payment' : 'payments'}` });
+  tiles.push({ label: 'No-spend days', value: String(h.noSpendDays), note: `of ${h.daysCounted} days`, tone: h.noSpendDays > 0 ? 'good' : undefined });
+  const top = h.topPlaces[0];
+  if (top) tiles.push({ label: 'Top place', value: top.place, note: `${top.count}× · ${rupees(top.amount)}` });
+  if (h.busiestDay) {
+    const [, m, d] = h.busiestDay.date.split('-');
+    tiles.push({ label: 'Busiest day', value: rupees(h.busiestDay.amount), note: `${Number(d)} ${formatMonth(`${h.busiestDay.date.slice(0, 4)}-${m}`).slice(0, 3)}` });
+  }
+  return (
+    <>
+      <SectionTitle>Your habits</SectionTitle>
+      <View style={styles.tiles}>
+        {tiles.slice(0, 6).map((t) => (
+          <View key={t.label} style={styles.tile}>
+            <Text style={styles.tileLabel} numberOfLines={1}>
+              {t.label}
+            </Text>
+            <Text style={styles.tileValue} numberOfLines={1}>
+              {t.value}
+            </Text>
+            <Text style={[styles.tileNote, t.tone === 'warn' && styles.toneWarn, t.tone === 'good' && styles.toneGood]} numberOfLines={1}>
+              {t.note}
+            </Text>
+          </View>
+        ))}
+      </View>
+    </>
+  );
+}
+
+function Headline({ review }: { review: MonthReview }) {
+  const colors = useColors();
+  const styles = useStyles();
+  const kept = review.income - review.spent;
+  const status = review.budget === null ? 'ok' : review.inBudgets > review.budget ? 'over' : 'ok';
+  return (
+    <MoneyCard>
+      <Text style={styles.heroMuted}>{review.budget === null ? 'You spent' : 'Spent in your budgets'}</Text>
+      <View style={styles.big}>
+        <Text style={[styles.bigAmount, status === 'over' && { color: colors.heroDanger }]}>{rupees(review.budget === null ? review.spent : review.inBudgets)}</Text>
+        {review.budget !== null && <Text style={styles.heroMuted}>of {rupees(review.budget)}</Text>}
+      </View>
+      {review.budget !== null && <ProgressBar value={review.inBudgets / review.budget} status={status} onHero />}
+      {review.budget !== null && (
+        <Text style={styles.heroNote}>
+          {review.inBudgets > review.budget
+            ? `${rupees(review.inBudgets - review.budget)} over your total budget.`
+            : `${rupees(review.budget - review.inBudgets)} under your total budget.`}
+          {review.outside > 0 ? ` Another ${rupees(review.outside)} went outside your budgets.` : ''}
+        </Text>
+      )}
+      <View style={styles.stats}>
+        <Stat label="Money in" amount={review.income} />
+        <Stat label="Spent" amount={review.spent} />
+        <Stat label={kept >= 0 ? 'Kept' : 'Spent more than came in'} amount={Math.abs(kept) as Paise} tone={kept >= 0 ? 'good' : 'bad'} />
+      </View>
+    </MoneyCard>
+  );
+}
+
+function Stat({ label, amount, tone }: { label: string; amount: Paise; tone?: 'good' | 'bad' }) {
+  const colors = useColors();
+  const styles = useStyles();
+  return (
+    <View style={styles.stat}>
+      <Text style={styles.statLabel} numberOfLines={2}>
+        {label}
+      </Text>
+      <Text style={[styles.statAmount, tone === 'good' && { color: colors.heroAccent }, tone === 'bad' && { color: colors.heroDanger }]}>{rupees(amount)}</Text>
+    </View>
+  );
+}
+
+function OverspendCard({ overspend: o, month, cause }: { overspend: ReviewOverspend; month: MonthKey; cause: string | null }) {
+  const colors = useColors();
+  const styles = useStyles();
+  return (
+    <View style={styles.card}>
+      <Pressable accessibilityRole="button" onPress={() => router.push(budgetHref(o.categoryId, month))} style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+        <CategoryIcon category={o.category} />
+        <View style={styles.grow}>
+          <Text style={styles.name} numberOfLines={1}>
+            {o.category.name}
+          </Text>
+          <Text style={styles.meta}>
+            {rupees(o.spent)} of {rupees(o.limit)}
+            {o.average > 0 ? ` · usually ${rupees(o.average)}` : ''}
+          </Text>
+        </View>
+        <Text style={styles.over}>{rupees(o.over)} over</Text>
+      </Pressable>
+      {cause && (
+        <View style={styles.cause}>
+          <Feather name="cpu" size={12} color={colors.muted} style={styles.causeIcon} />
+          <Text style={styles.causeText}>{cause}</Text>
+        </View>
+      )}
+      {o.payees.map((p) => (
+        <View key={p.merchant} style={styles.line}>
+          <Text style={styles.lineText} numberOfLines={1}>
+            {p.merchant} · {p.count}×
+          </Text>
+          <Text style={styles.lineAmount}>{rupees(p.amount)}</Text>
+        </View>
+      ))}
+      {o.largest.length > 0 && <Text style={styles.subhead}>Largest entries</Text>}
+      {o.largest.map((item) => (
+        <Pressable
+          key={item.transactionId}
+          accessibilityRole="button"
+          onPress={() => router.push(`/transaction/${item.transactionId}`)}
+          style={({ pressed }) => [styles.line, pressed && styles.pressed]}
+        >
+          <Text style={styles.lineText} numberOfLines={1}>
+            {item.counterparty ?? 'Unknown'} · {formatDate(item.occurredAt)}
+          </Text>
+          <Text style={styles.lineAmount}>{rupees(item.amount)}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+function reason(s: ReviewSuggestion): string {
+  const overIn = s.current === null ? 0 : s.months.filter((m) => m > s.current!).length;
+  if (s.kind === 'raise') return `Over ${rupees(s.current!)} in ${overIn === 3 ? 'all 3' : `${overIn} of the last 3`} months`;
+  if (s.kind === 'lower') return `Under ${rupees(Math.round(s.current! * 0.75))} in each of the last 3 months`;
+  return `No budget yet · about ${rupees(s.suggested)} a month`;
+}
+
+type Level = 'lean' | 'typical' | 'roomy';
+
+/** Decision 0044: a suggested budget with the 3 months behind it and Lean, Typical and Roomy amounts to pick from. */
+function SuggestionCard({ suggestion: s, month, onEdit, onIgnored }: { suggestion: ReviewSuggestion; month: MonthKey; onEdit: (amount: Paise) => void; onIgnored: () => void }) {
+  const colors = useColors();
+  const styles = useStyles();
+  const [busy, setBusy] = useState(false);
+  const [level, setLevel] = useState<Level>('typical');
+  const amounts: Record<Level, Paise> = { lean: s.lean, typical: s.suggested, roomy: s.roomy };
+  const levels = (['lean', 'typical', 'roomy'] as const).filter((l) => l === 'typical' || amounts[l] !== s.suggested);
+  const picked = amounts[level];
+  const top = Math.max(...s.months, s.current ?? 0, 1);
+  const names = [-2, -1, 0].map((n) => monthName(addMonths(month, n)).slice(0, 3));
+  return (
+    <View style={styles.card}>
+      <View style={styles.row}>
+        <CategoryIcon category={s.category} />
+        <View style={styles.grow}>
+          <Text style={styles.name} numberOfLines={1}>
+            {s.category.name}
+          </Text>
+          <Text style={styles.meta}>{reason(s)}</Text>
+        </View>
+        {s.current !== null && (
+          <Text style={styles.amount}>
+            <Text style={styles.of}>{rupees(s.current)} → </Text>
+            {rupees(picked)}
+          </Text>
+        )}
+      </View>
+      <View style={styles.bars} accessible accessibilityLabel={s.months.map((m, i) => `${names[i]} ${rupees(m)}`).join(', ')}>
+        {s.current !== null && <View style={[styles.budgetLine, { bottom: 18 + (s.current / top) * BAR_HEIGHT }]} />}
+        {s.months.map((m, i) => (
+          <View key={names[i]} style={styles.barColumn}>
+            <Text style={styles.barAmount} numberOfLines={1}>
+              {rupees(m)}
+            </Text>
+            <View
+              style={[
+                styles.bar,
+                { height: Math.max(2, (m / top) * BAR_HEIGHT), backgroundColor: s.current !== null && m > s.current ? colors.warning : colors.primary },
+              ]}
+            />
+            <Text style={styles.barMonth}>{names[i]}</Text>
+          </View>
+        ))}
+      </View>
+      {levels.length > 1 && (
+        <View style={styles.levels} accessibilityRole="radiogroup">
+          {levels.map((l) => (
+            <Pressable
+              key={l}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: level === l }}
+              onPress={() => setLevel(l)}
+              style={[styles.level, level === l && styles.levelOn]}
+            >
+              <Text style={[styles.levelLabel, level === l && styles.levelLabelOn]}>{l === 'lean' ? 'Lean' : l === 'typical' ? 'Typical' : 'Roomy'}</Text>
+              <Text style={styles.levelAmount}>{rupees(amounts[l])}</Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
+      {s.oneOffs.length > 0 && (
+        <Text style={styles.oneOff}>
+          Left out {s.oneOffs.length === 1 ? 'a one-off' : 'one-offs'}: {s.oneOffs.map((o) => `${o.place || 'Unknown'} ${rupees(o.amount)} on ${formatDate(o.occurredAt)}`).join(', ')}.
+        </Text>
+      )}
+      <View style={[styles.choices, styles.flush]}>
+        <Choice
+          label={busy ? 'Saving…' : s.current === null ? `Start at ${rupees(picked)}` : `Set ${rupees(picked)}`}
+          primary
+          onPress={async () => {
+            setBusy(true);
+            await acceptSuggestion(s.categoryId, picked);
+            await requestNotificationPermission();
+          }}
+        />
+        <Choice label="Other amount" onPress={() => onEdit(picked)} />
+        <Pressable accessibilityRole="button" hitSlop={8} onPress={() => void ignoreSuggestion(s, month).then(onIgnored)} style={styles.ignore}>
+          <Text style={styles.ignoreText}>Ignore</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+/** Decision 0044: ignored suggestions stay in the review, folded under Ignored, with Bring back. */
+function IgnoredSection({ ignored, onChanged }: { ignored: ReviewSuggestion[]; onChanged: () => void }) {
+  const colors = useColors();
+  const styles = useStyles();
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)} style={styles.ignoredHead}>
+        <Text style={[styles.name, styles.grow]}>Ignored</Text>
+        <View style={styles.countPill}>
+          <Text style={styles.countText}>{ignored.length}</Text>
+        </View>
+        <Feather name={open ? 'chevron-up' : 'chevron-down'} size={18} color={colors.muted} />
+      </Pressable>
+      {open && (
+        <View style={[styles.card, styles.ignoredCard]}>
+          {ignored.map((s, i) => (
+            <View key={s.categoryId} style={[styles.row, styles.ignoredRow, i > 0 && styles.divided]}>
+              <CategoryIcon category={s.category} />
+              <View style={styles.grow}>
+                <Text style={[styles.name, styles.dim]} numberOfLines={1}>
+                  {s.category.name}
+                </Text>
+                <Text style={styles.meta} numberOfLines={1}>
+                  {s.current === null ? `New budget ${rupees(s.suggested)}` : `${rupees(s.current)} → ${rupees(s.suggested)}`}
+                </Text>
+              </View>
+              <Choice label="Bring back" onPress={() => void unignoreSuggestion(s.categoryId).then(onChanged)} />
+            </View>
+          ))}
+        </View>
+      )}
+    </>
+  );
+}
+
+const BAR_HEIGHT = 56;
+
+/**
+ * BUD-5 (decision 0034): for each category budgeted in both months, carry
+ * last month's leftover into this month or take its overspend off, or leave
+ * it. Asked per category, while the new month is open; "Carry all" answers
+ * every open question at once.
+ */
+function CarrySection({ carries, month, onChanged }: { carries: CarryChoice[]; month: MonthKey; onChanged: () => void }) {
+  const styles = useStyles();
+  const [busy, setBusy] = useState(false);
+  const open = carries.filter((c) => c.answer === null);
+  const into = monthName(addMonths(month, 1));
+  const run = async (work: Promise<void>) => {
+    setBusy(true);
+    try {
+      await work;
+    } finally {
+      setBusy(false);
+      onChanged();
+    }
+  };
+  return (
+    <>
+      <SectionTitle>Leftovers and overspends</SectionTitle>
+      <Text style={styles.meta}>
+        Choose what happens to each in {into}. Until {into} ends, the amount follows {monthName(month)}'s numbers, so a late entry updates it.
+      </Text>
+      {open.length > 1 && (
+        <View style={styles.carryAll}>
+          <Choice label={busy ? 'Saving…' : `Carry all ${open.length}`} primary onPress={() => !busy && void run(answerCarries(open))} />
+        </View>
+      )}
+      {carries.map((c) => (
+        <CarryCard
+          key={c.category.id}
+          choice={c}
+          month={month}
+          busy={busy}
+          onAnswer={(leave, spread) => run(answerCarries([c], leave, spread))}
+          onCover={() => c.cover && run(coverFromReview(c.cover))}
+        />
+      ))}
+    </>
+  );
+}
+
+/** Equal parts an overspend can be spread over, on the card (decision 0044); an answer with another count is shown too. */
+const CARD_SPREADS = [2, 3, 6];
+
+interface CarryOption {
+  key: string;
+  label: string;
+  note: string;
+  run: () => void;
+  selected: boolean;
+}
+
+/** What "as it fits" leaves to spend in each month, at most 3 named, while the overspend lasts. */
+function asItFits(size: number, first: number, later: number, into: MonthKey): string {
+  const parts: string[] = [];
+  let left = size;
+  let months = 0;
+  for (let i = 0; i < 12 && left > 0; i++) {
+    const budget = i === 0 ? first : later;
+    if (budget <= 0) break;
+    const take = Math.min(left, budget);
+    left -= take;
+    months += 1;
+    if (i < 3) parts.push(`${monthName(addMonths(into, i))} ${rupees(budget - take)}`);
+  }
+  if (parts.length === 0) return 'No budget to take it from yet';
+  return `${parts.join(', ')}${months > 3 || left > 0 ? ', …' : ''}, then back to ${rupees(later)}`;
+}
+
+/**
+ * BUD-5 (decision 0044): every choice for a leftover or overspend in one
+ * list, each saying what it does to the next months' budgets. A tap saves;
+ * an answered card folds to one line with Change.
+ */
+function CarryCard(props: { choice: CarryChoice; month: MonthKey; busy: boolean; onAnswer: (leave: boolean, spread: number | null) => void; onCover: () => void }) {
+  const { choice: c, month, busy, onAnswer } = props;
+  const colors = useColors();
+  const styles = useStyles();
+  const [changing, setChanging] = useState(false);
+  const into = monthName(c.into);
+  const left = c.amount > 0;
+  const size = Math.abs(c.amount) as Paise;
+  const asking = c.answer === null || changing;
+  const answer = (leave: boolean, spread: number | null) => {
+    if (busy) return;
+    setChanging(false);
+    onAnswer(leave, spread);
+  };
+  const answered = (value: 'carry' | 'leave' | number | null) =>
+    c.answer !== null && (value === 'leave' ? c.answer === 0 : value === 'carry' ? c.answer !== 0 && left : c.answer !== 0 && !left && c.spread === value);
+  const options: CarryOption[] = [];
+  if (c.cover) {
+    options.push({
+      key: 'cover',
+      label: `Cover from ${coverNames(c.cover)}`,
+      note:
+        c.cover.total < size
+          ? `${rupees(c.cover.total)} was left there in ${monthName(month)}; then choose for the other ${rupees(paise(size - c.cover.total))}`
+          : `${rupees(c.cover.total)} was left there in ${monthName(month)}, enough for all of it`,
+      run: () => !busy && props.onCover(),
+      selected: false,
+    });
+  }
+  if (left) {
+    options.push({ key: 'carry', label: `Carry into ${into}`, note: `${into}'s ${c.category.name} becomes ${rupees(c.nextBudget + size)}`, run: () => answer(false, null), selected: answered('carry') });
+  } else {
+    options.push({ key: 'fits', label: 'Take it off as it fits', note: asItFits(size, c.nextBudget, c.everyMonth, c.into), run: () => answer(false, null), selected: answered(null) });
+    const spreads = [...new Set([...CARD_SPREADS, ...(c.spread !== null ? [c.spread] : [])])].sort((x, y) => x - y);
+    for (const n of spreads) {
+      const part = Math.round(size / n);
+      options.push({
+        key: `spread-${n}`,
+        label: `Spread over ${n} months`,
+        note: `About ${rupees(part)} off ${into} to ${monthName(addMonths(c.into, n - 1))}: about ${rupees(Math.max(0, c.everyMonth - part))} left in each`,
+        run: () => answer(false, n),
+        selected: answered(n),
+      });
+    }
+  }
+  options.push({ key: 'leave', label: 'Leave it', note: `${into} keeps ${rupees(c.nextBudget)}`, run: () => answer(true, null), selected: answered('leave') });
+
+  return (
+    <View style={styles.card}>
+      <View style={styles.row}>
+        <CategoryIcon category={c.category} />
+        <View style={styles.grow}>
+          <Text style={styles.name} numberOfLines={1}>
+            {c.category.name}
+          </Text>
+          {asking ? (
+            <Text style={styles.meta}>
+              {rupees(size)} {left ? 'left' : 'over'} · budget {rupees(c.everyMonth)} a month
+            </Text>
+          ) : (
+            <View style={styles.answer}>
+              <Feather name="check" size={14} color={colors.primary} />
+              <Text style={styles.answerText}>
+                {c.answer === 0
+                  ? `Left as it was. ${into} keeps its usual budget.`
+                  : c.answer! > 0
+                    ? `${rupees(c.answer!)} carried into ${into}.`
+                    : `${rupees(-c.answer! as Paise)} taken off from ${into}, ${spreadText(c.spread)}.`}
+              </Text>
+            </View>
+          )}
+        </View>
+        {!asking && (
+          <Pressable accessibilityRole="button" hitSlop={8} onPress={() => setChanging(true)}>
+            <Text style={styles.link}>Change</Text>
+          </Pressable>
+        )}
+      </View>
+      {asking && (
+        <View accessibilityRole="radiogroup">
+          {options.map((o, i) => (
+            <Pressable
+              key={o.key}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: o.selected, disabled: busy }}
+              onPress={o.run}
+              style={({ pressed }) => [styles.option, i > 0 && !o.selected && !options[i - 1]!.selected && styles.divided, o.selected && styles.optionOn, pressed && styles.pressed]}
+            >
+              <View style={[styles.radio, o.selected && styles.radioOn]}>{o.selected && <View style={styles.radioDot} />}</View>
+              <View style={styles.grow}>
+                <Text style={styles.optionLabel}>{o.label}</Text>
+                <Text style={styles.meta}>{o.note}</Text>
+              </View>
+            </Pressable>
+          ))}
+        </View>
+      )}
+    </View>
+  );
+}
+
+function Choice({ label, primary, onPress }: { label: string; primary?: boolean; onPress: () => void }) {
+  const styles = useStyles();
+  return (
+    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [styles.choice, primary && styles.choicePrimary, pressed && styles.pressed]}>
+      <Text style={[styles.choiceText, primary && styles.choiceTextPrimary]}>{label}</Text>
+    </Pressable>
+  );
+}
+
+const useStyles = makeStyles((colors) => ({
+  container: { paddingHorizontal: 20, paddingBottom: 48, gap: 10 },
+  months: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  arrow: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  disabled: { opacity: 0.3 },
+  month: { fontSize: 16, fontWeight: '600', color: colors.text, minWidth: 140, textAlign: 'center' },
+  heroMuted: { fontSize: 13, color: colors.heroMuted },
+  heroNote: { fontSize: 14, color: colors.heroText, lineHeight: 20 },
+  big: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
+  bigAmount: { fontSize: 32, fontWeight: '700', color: colors.heroText, letterSpacing: -1, fontVariant: ['tabular-nums'] },
+  stats: { flexDirection: 'row', gap: 10, marginTop: 4 },
+  stat: { flex: 1, minWidth: 0, gap: 2 },
+  statLabel: { fontSize: 12, color: colors.heroMuted },
+  statAmount: { fontSize: 16, fontWeight: '700', color: colors.heroText, fontVariant: ['tabular-nums'] },
+  card: { paddingVertical: 12, paddingHorizontal: 14, borderRadius: 16, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, gap: 8 },
+  pressed: { opacity: 0.85 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  grow: { flex: 1, minWidth: 0 },
+  name: { fontSize: 15, fontWeight: '600', color: colors.text },
+  amount: { fontSize: 14, fontWeight: '600', color: colors.text, fontVariant: ['tabular-nums'] },
+  of: { color: colors.muted, fontWeight: '400' },
+  over: { fontSize: 14, fontWeight: '700', color: colors.warning, fontVariant: ['tabular-nums'] },
+  line: { flexDirection: 'row', justifyContent: 'space-between', gap: 8, paddingLeft: 46, minHeight: 28, alignItems: 'center' },
+  lineText: { fontSize: 13, color: colors.secondary, flex: 1 },
+  lineAmount: { fontSize: 13, color: colors.secondary, fontVariant: ['tabular-nums'] },
+  subhead: { fontSize: 12, fontWeight: '600', color: colors.muted, paddingLeft: 46, marginTop: 2 },
+  choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingLeft: 46 },
+  carryAll: { flexDirection: 'row' },
+  cover: { gap: 8, paddingLeft: 46 },
+  flush: { paddingLeft: 0 },
+  answer: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  answerText: { fontSize: 13, color: colors.secondary, flex: 1 },
+  link: { fontSize: 13, fontWeight: '600', color: colors.primary },
+  choice: { minHeight: 36, paddingHorizontal: 14, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
+  choicePrimary: { backgroundColor: colors.ink, borderColor: colors.ink },
+  choiceText: { fontSize: 13, fontWeight: '600', color: colors.text },
+  choiceTextPrimary: { color: colors.onInk },
+  meta: { fontSize: 13, color: colors.muted, lineHeight: 19 },
+  centre: { textAlign: 'center' },
+  bold: { fontWeight: '700' },
+  note: { paddingVertical: 10, paddingHorizontal: 14, borderRadius: 12, gap: 10 },
+  noteOpen: { backgroundColor: colors.warningSurface },
+  noteOpenText: { fontSize: 13, color: colors.warning, lineHeight: 19 },
+  noteClosed: { backgroundColor: colors.primarySurface },
+  noteClosedText: { fontSize: 13, color: colors.text, lineHeight: 19 },
+  close: { gap: 8, marginTop: 12 },
+  closeButton: { minHeight: 50, borderRadius: 14, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
+  closeText: { fontSize: 15, fontWeight: '700', color: colors.onInk },
+  cause: { flexDirection: 'row', gap: 6, paddingLeft: 46 },
+  tiles: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  tile: { width: '48%', flexGrow: 1, padding: 12, borderRadius: 16, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, gap: 2 },
+  tileLabel: { fontSize: 12, color: colors.muted },
+  tileValue: { fontSize: 19, fontWeight: '700', color: colors.text, fontVariant: ['tabular-nums'] },
+  tileNote: { fontSize: 12, fontWeight: '600', color: colors.muted },
+  toneWarn: { color: colors.warning },
+  toneGood: { color: colors.primary },
+  tryNext: { backgroundColor: colors.primarySurface, borderRadius: 12, padding: 12 },
+  tryNextHeading: { color: colors.primary },
+  bars: { flexDirection: 'row', alignItems: 'flex-end', gap: 14, height: BAR_HEIGHT + 40, paddingHorizontal: 6 },
+  budgetLine: { position: 'absolute', left: 0, right: 0, height: 1.5, backgroundColor: colors.muted, opacity: 0.7 },
+  barColumn: { flex: 1, alignItems: 'center', gap: 4 },
+  bar: { width: '100%', borderTopLeftRadius: 6, borderTopRightRadius: 6, opacity: 0.85 },
+  barAmount: { fontSize: 11, color: colors.secondary, fontVariant: ['tabular-nums'] },
+  barMonth: { fontSize: 11, color: colors.muted, height: 14 },
+  levels: { flexDirection: 'row', gap: 8 },
+  level: { flex: 1, minHeight: 56, borderRadius: 12, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center', gap: 2 },
+  levelOn: { borderWidth: 2, borderColor: colors.primary, backgroundColor: colors.primarySurface },
+  levelLabel: { fontSize: 11, color: colors.muted },
+  levelLabelOn: { color: colors.primary, fontWeight: '600' },
+  levelAmount: { fontSize: 15, fontWeight: '700', color: colors.text, fontVariant: ['tabular-nums'] },
+  oneOff: { fontSize: 12, lineHeight: 18, color: colors.secondary, backgroundColor: colors.background, borderRadius: 10, paddingVertical: 8, paddingHorizontal: 10 },
+  ignore: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 8, marginLeft: 'auto' },
+  ignoreText: { fontSize: 13, fontWeight: '600', color: colors.muted },
+  ignoredHead: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48, paddingHorizontal: 4, marginTop: 4 },
+  countPill: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: radius.pill, backgroundColor: colors.border },
+  countText: { fontSize: 12, fontWeight: '600', color: colors.secondary },
+  ignoredCard: { borderStyle: 'dashed', paddingVertical: 4 },
+  ignoredRow: { minHeight: 60 },
+  dim: { color: colors.secondary },
+  divided: { borderTopWidth: 1, borderTopColor: colors.border },
+  option: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 10, paddingHorizontal: 10, marginHorizontal: -10, borderRadius: 12 },
+  optionOn: { backgroundColor: colors.primarySurface },
+  optionLabel: { fontSize: 14, fontWeight: '600', color: colors.text },
+  radio: { width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderColor: colors.muted, alignItems: 'center', justifyContent: 'center', marginTop: 1 },
+  radioOn: { borderColor: colors.ink },
+  radioDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.ink },
+  causeIcon: { marginTop: 3 },
+  causeText: { fontSize: 13, color: colors.secondary, lineHeight: 19, flex: 1, fontStyle: 'italic' },
+}));
