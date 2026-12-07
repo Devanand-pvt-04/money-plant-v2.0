@@ -88,6 +88,7 @@ export default function RootLayout() {
           <Stack.Screen name="profile" options={headed('Profile')} />
           <Stack.Screen name="data" options={headed('Your data')} />
           <Stack.Screen name="categories" options={headed('Categories')} />
+          <Stack.Screen name="review" options={headed('Review')} />
         </Stack.Protected>
         <Stack.Protected guard={signedIn && !ready}>
           <Stack.Screen name="consent" />
