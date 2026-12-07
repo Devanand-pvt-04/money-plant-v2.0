@@ -102,6 +102,7 @@ export default function RootLayout() {
           <Stack.Screen name="categories" options={headed('Categories')} />
           <Stack.Screen name="review" options={headed('Review')} />
           <Stack.Screen name="capture" options={headed('Bank SMS')} />
+          <Stack.Screen name="statement-import" options={{ ...headed('Import a statement'), presentation: 'modal' }} />
           <Stack.Screen name="rules" options={headed('Rules and patterns')} />
           <Stack.Screen name="rule/[id]" options={headed('Rule')} />
           <Stack.Screen name="recurring/index" options={headed('Recurring payments')} />
