@@ -9,6 +9,7 @@ import {
   countedBudgets,
   coverPlan,
   currencyInfo,
+  dateKey,
   monthBounds,
   monthElapsed,
   monthOf,
@@ -47,6 +48,7 @@ import { notifyLedgerChange } from './events';
 import { derivedId } from './ids';
 import { kvGet, kvSet } from './kv';
 import { listTransactions } from './ledger';
+import { listRecurring } from './recurring';
 import { notify } from './notifications';
 import { addChangeNotes, reviewEarly } from './review-window';
 
@@ -731,8 +733,15 @@ export async function categoryBreakdown(month: MonthKey, categoryId: string | nu
     }))
     .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
 
-  // Recurring payments still due this month join when they move over from v1.
-  const stillDue: CategoryBreakdown['stillDue'] = [];
+  const monthEnd = dateKey(new Date(today.getFullYear(), today.getMonth() + 1, 0));
+  const home = homeCurrency();
+  const stillDue: CategoryBreakdown['stillDue'] =
+    current && page
+      ? (await listRecurring())
+          .filter((r) => r.status === 'active' && r.categoryId !== null && inTree.has(r.categoryId) && r.nextDue >= dateKey(today) && r.nextDue <= monthEnd)
+          .map((r) => ({ id: r.id, name: r.name, due: r.nextDue, amount: r.amount, currency: r.currency ?? home }))
+          .sort((a, b) => a.due.localeCompare(b.due))
+      : [];
 
   return {
     ...result,
