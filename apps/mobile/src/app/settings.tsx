@@ -1,11 +1,11 @@
-import { useEffect, useState, type ComponentProps } from 'react';
+import type { ComponentProps } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { router, type Href } from 'expo-router';
 import * as Updates from 'expo-updates';
 import Feather from '@expo/vector-icons/Feather';
+import { Avatar, useMe } from '@/components/avatar';
 import { Card, SectionTitle, makeStyles, useColors } from '@/components/ui';
 import { signOut } from '@/lib/session';
-import { supabase } from '@/lib/supabase';
 import { setThemePreference, useThemePreference, type ThemePreference } from '@/lib/theme';
 
 const THEMES: { key: ThemePreference; label: string }[] = [
@@ -15,29 +15,36 @@ const THEMES: { key: ThemePreference; label: string }[] = [
 ];
 
 /**
- * NAV-1: settings, opened from the avatar on Home. The profile (name and UPI
- * ID), app lock and the other switches join as they move over from v1.
+ * NAV-1: settings, opened from the avatar on Home. App lock and the other
+ * switches join as they move over from v1.
  */
 export default function Settings() {
   const colors = useColors();
   const styles = useStyles();
   const theme = useThemePreference();
-  const [email, setEmail] = useState<string | null>(null);
-
-  useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => setEmail(data.session?.user.email ?? null), () => {});
-  }, []);
+  const me = useMe();
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
-      {email && (
-        <View style={styles.profile}>
-          <Feather name="user" size={18} color={colors.muted} />
-          <Text style={[styles.meta, styles.grow]} numberOfLines={1}>
-            Signed in as {email}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Profile"
+        onPress={() => router.push('/profile')}
+        style={({ pressed }) => [styles.profile, pressed && styles.pressed]}
+      >
+        <Avatar me={me} size={48} />
+        <View style={styles.grow}>
+          <Text style={styles.name} numberOfLines={1}>
+            {me?.name ?? 'Add your name'}
           </Text>
+          {me?.email && (
+            <Text style={styles.meta} numberOfLines={1}>
+              {me.email}
+            </Text>
+          )}
         </View>
-      )}
+        <Feather name="chevron-right" size={18} color={colors.muted} />
+      </Pressable>
 
       <SectionTitle>App</SectionTitle>
       <Card style={styles.card}>
@@ -102,7 +109,7 @@ function Link(props: { icon: ComponentProps<typeof Feather>['name']; title: stri
 
 const useStyles = makeStyles((colors) => ({
   container: { padding: 16, paddingBottom: 48, gap: 8 },
-  profile: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 },
+  profile: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8, paddingHorizontal: 4, borderRadius: 14 },
   card: { padding: 0, overflow: 'hidden' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingHorizontal: 16, paddingVertical: 10 },
   divided: { borderTopWidth: 1, borderTopColor: colors.divider },

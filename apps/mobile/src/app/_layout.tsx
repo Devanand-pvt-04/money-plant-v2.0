@@ -88,6 +88,16 @@ export default function RootLayout() {
             }}
           />
           <Stack.Screen
+            name="profile"
+            options={{
+              headerShown: true,
+              title: 'Profile',
+              headerShadowVisible: false,
+              headerStyle: { backgroundColor: colors.background },
+              headerTintColor: colors.text,
+            }}
+          />
+          <Stack.Screen
             name="data"
             options={{
               headerShown: true,

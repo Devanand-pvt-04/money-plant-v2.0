@@ -20,6 +20,11 @@ export interface UpiPayment {
 
 const VPA = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z][a-zA-Z0-9.-]{1,64}$/;
 
+/** Whether text is a UPI ID such as "name@okaxis". Spaces around it are ignored. */
+export function isVpa(text: string): boolean {
+  return VPA.test(text.trim());
+}
+
 /** Parses a `upi://pay?...` link. Returns null for anything that isn't a valid UPI payment link. */
 export function parseUpiUri(text: string): UpiPayment | null {
   const match = /^upi:\/\/pay\?(.*)$/i.exec(text.trim());

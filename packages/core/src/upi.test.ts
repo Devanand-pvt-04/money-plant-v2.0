@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { paise } from './money';
-import { buildUpiUri, parseUpiResponse, parseUpiUri, upiAmount } from './upi';
+import { buildUpiUri, isVpa, parseUpiResponse, parseUpiUri, upiAmount } from './upi';
 
 describe('parseUpiUri', () => {
   it('reads a merchant QR', () => {
@@ -59,5 +59,22 @@ describe('parseUpiResponse', () => {
     expect(parseUpiResponse('Status=FAILURE').status).toBe('failure');
     expect(parseUpiResponse('status=submitted').status).toBe('submitted');
     expect(parseUpiResponse(undefined).status).toBe('unknown');
+  });
+});
+
+describe('isVpa', () => {
+  it('accepts UPI IDs, ignoring spaces around them', () => {
+    expect(isVpa('name@okaxis')).toBe(true);
+    expect(isVpa(' first.last-1@ybl ')).toBe(true);
+    expect(isVpa('9876543210@paytm')).toBe(true);
+  });
+
+  it('rejects text that is not a UPI ID', () => {
+    expect(isVpa('')).toBe(false);
+    expect(isVpa('name')).toBe(false);
+    expect(isVpa('name@')).toBe(false);
+    expect(isVpa('a@okaxis')).toBe(false);
+    expect(isVpa('name@1bank')).toBe(false);
+    expect(isVpa('na me@okaxis')).toBe(false);
   });
 });
