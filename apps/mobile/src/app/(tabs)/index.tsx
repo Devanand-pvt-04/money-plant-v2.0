@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
-import Feather from '@expo/vector-icons/Feather';
+import { Avatar, useMe } from '@/components/avatar';
 import { OfflineNote } from '@/components/offline-note';
 import { TransactionItem } from '@/components/transaction-item';
 import { Button, SectionTitle, makeStyles, useColors } from '@/components/ui';
@@ -29,6 +29,7 @@ export default function Home() {
   const styles = useStyles();
   const [recent, setRecent] = useState<TransactionRow[]>([]);
   const { sync, refresh, refreshing, syncError } = useSync();
+  const me = useMe();
 
   const load = useCallback(() => {
     const now = new Date();
@@ -53,8 +54,8 @@ export default function Home() {
       >
         <View style={styles.header}>
           <Text style={styles.title}>{greeting(new Date())}</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="Settings" hitSlop={8} onPress={() => router.push('/settings')} style={styles.avatar}>
-            <Feather name="user" size={20} color={colors.primary} />
+          <Pressable accessibilityRole="button" accessibilityLabel="Settings" hitSlop={8} onPress={() => router.push('/settings')}>
+            <Avatar me={me} />
           </Pressable>
         </View>
         <OfflineNote />
@@ -86,7 +87,6 @@ const useStyles = makeStyles((colors) => ({
   container: { padding: 16, paddingBottom: 48, gap: 12 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 },
   title: { fontSize: 28, fontWeight: '700', color: colors.text },
-  avatar: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.primarySurface, alignItems: 'center', justifyContent: 'center' },
   note: { fontSize: 14, color: colors.muted, lineHeight: 20 },
   sectionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12 },
   link: { fontSize: 14, fontWeight: '600', color: colors.primary },
