@@ -5,6 +5,7 @@ import {
   brokerOf,
   costFromAverage,
   dateKey,
+  dematGroups,
   marketValue,
   isNpsPayee,
   npsKey,
@@ -13,12 +14,14 @@ import {
   scaleDecimal,
   startOfDate,
   type DateKey,
+  type DematStatement,
   type MarketValue,
   type Paise,
 } from '@money-plant/core';
 import { accounts, holdings, prices, type LocalAccount, type LocalHolding } from '@money-plant/db-schema';
 import { getDb } from './db';
 import { notifyLedgerChange } from './events';
+import { derivedId } from './ids';
 import { bankEntries, latestNavs, requestNavs, toTransfer } from './funds';
 import { kvGet, kvSet } from './kv';
 import { rebaseOpening, setBalanceRef } from './ledger-store';
@@ -29,6 +32,21 @@ const PRICES_FETCHED_KEY = 'demat.prices.fetched';
 const PRICES_EVERY_MS = 6 * 60 * 60_000;
 /** Money moved to a broker this long before the first statement still counts as investing. */
 const BROKER_LOOKBACK_DAYS = 365;
+
+/** ISINs of funds already held on mutual fund accounts from a CAMS or KFinTech CAS. */
+export async function heldFundIsins(): Promise<Set<string>> {
+  const db = await getDb();
+  return new Set(
+    db
+      .select({ isin: holdings.isin })
+      .from(holdings)
+      .innerJoin(accounts, eq(accounts.id, holdings.accountId))
+      .where(and(isNull(holdings.deletedAt), isNull(accounts.deletedAt), eq(accounts.type, 'mutual_fund')))
+      .all()
+      .map((r) => r.isin)
+      .filter((i): i is string => !!i),
+  );
+}
 
 /** Account types whose value is several holdings at their latest prices (NW-5, NW-6). */
 export const MARKET_TYPES = ['stock', 'nps'] as const;
@@ -63,7 +81,83 @@ async function rebaseToHoldings(accountId: string): Promise<void> {
   rebaseOpening(db, accountId);
 }
 
-// Depository statement import (NSDL, CDSL) hooks in here with CAS import, after statement import.
+export interface DematImportResult {
+  accounts: number;
+  holdings: number;
+  transfers: number;
+}
+
+/**
+ * NW-5, NW-6: saves a depository statement. Ids are derived from the
+ * statement, so importing a newer one updates the same accounts and
+ * holdings. A cost the user added is kept while the units stay the same;
+ * a holding missing from the newer statement was sold and drops to zero.
+ */
+export async function importDemat(statement: DematStatement): Promise<DematImportResult> {
+  const db = await getDb();
+  const groups = dematGroups(statement, await heldFundIsins());
+  let count = 0;
+
+  for (const group of groups) {
+    const accountId = await derivedId(`market-account:${group.key}`);
+    const existing = db.select().from(accounts).where(eq(accounts.id, accountId)).get();
+    if (!existing || existing.deletedAt) {
+      // Shares and NPS are in rupees (decision 0017).
+      const values = { type: group.type, name: group.name, institution: group.institution, last4: group.last4, currency: 'INR', deletedAt: null, dirty: 1 };
+      db.insert(accounts)
+        .values({ id: accountId, ...values, openingBalancePaise: 0, createdAt: now() })
+        .onConflictDoUpdate({ target: accounts.id, set: { ...values, rev: sql`${accounts.rev} + 1` } })
+        .run();
+    }
+    const before = new Map((await listMarketHoldings(accountId)).map((h) => [h.id, h]));
+    const seen = new Set<string>();
+    for (const item of group.items) {
+      const id = await derivedId(`market-holding:${item.key}`);
+      seen.add(id);
+      const old = before.get(id);
+      // A cost the user added still holds if the units haven't changed; otherwise it's asked for again.
+      const keep = old && old.costKnown === 1 && old.unitsE4 === item.unitsE4 && !item.cost;
+      const values = {
+        accountId,
+        kind: item.kind,
+        scheme: item.name,
+        isin: item.isin,
+        amfiCode: item.amfiCode,
+        symbol: item.symbol,
+        folio: null,
+        amc: group.institution,
+        unitsE4: item.unitsE4,
+        costPaise: keep ? old.costPaise : (item.cost ?? item.value),
+        costKnown: keep || item.cost ? 1 : 0,
+        navE4: item.priceE4,
+        navDate: item.priceE4 !== null ? group.asOf : null,
+        asOf: group.asOf,
+        sipPaise: null,
+        sipDay: null,
+        deletedAt: null,
+        dirty: 1,
+      };
+      db.insert(holdings)
+        .values({ id, ...values, createdAt: now() })
+        .onConflictDoUpdate({ target: holdings.id, set: { ...values, rev: sql`${holdings.rev} + 1` } })
+        .run();
+      count++;
+    }
+    for (const old of before.values()) {
+      if (seen.has(old.id) || old.asOf >= group.asOf) continue;
+      db.update(holdings)
+        .set({ unitsE4: 0, costPaise: 0, costKnown: 1, asOf: group.asOf, dirty: 1, rev: sql`${holdings.rev} + 1` })
+        .where(eq(holdings.id, old.id))
+        .run();
+    }
+    await rebaseToHoldings(accountId);
+  }
+
+  await kvSet(PRICES_FETCHED_KEY, '');
+  const transfers = await refreshDemat();
+  notifyLedgerChange();
+  return { accounts: groups.length, holdings: count, transfers };
+}
 
 export async function getHolding(id: string): Promise<LocalHolding | null> {
   const db = await getDb();
