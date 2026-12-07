@@ -1,12 +1,17 @@
 import { useCallback, useState } from 'react';
+import { hasSmsPermission, isSmsReaderAvailable } from '../../modules/sms-reader';
+import { categoriseWithAi } from './ai-categorise';
 import { checkPaceAlerts, settleReviewChoices } from './budgets';
+import { hasImportedInbox, importInbox } from './capture';
 import { isOffline } from './errors';
 import { scheduleMonthReview } from './review';
 import { syncNow } from './sync';
 
 /**
- * Pull to refresh for a tab: syncs, then runs the budget passes, and says so
- * only when the server itself failed. Offline is shown by the offline note and retried by itself.
+ * Pull to refresh for a tab: catches up on bank SMS that arrived while the
+ * receiver couldn't run (CAP-2), syncs, then runs the budget and categorise
+ * passes, and says so only when the server itself failed. Offline is shown
+ * by the offline note and retried by itself.
  */
 export function useSync() {
   const [refreshing, setRefreshing] = useState(false);
@@ -14,6 +19,11 @@ export function useSync() {
 
   const sync = useCallback(async () => {
     let synced = false;
+    try {
+      if (isSmsReaderAvailable && hasSmsPermission() && (await hasImportedInbox())) await importInbox();
+    } catch {
+      // Messages that couldn't be read wait in the capture log; Settings → Bank SMS shows them.
+    }
     try {
       await syncNow();
       synced = true;
@@ -27,6 +37,8 @@ export function useSync() {
     void checkPaceAlerts().catch(() => {});
     // BUD-5, BUD-6 (decision 0043): answered carries and review covers follow the month's synced numbers.
     if (synced) await settleReviewChoices().catch(() => {});
+    // CAT-2: only shops that rules, patterns and the dictionary couldn't place.
+    if (synced) void categoriseWithAi().catch(() => {});
   }, []);
 
   const refresh = useCallback(async () => {
