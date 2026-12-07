@@ -47,6 +47,7 @@ import { notifyLedgerChange } from './events';
 import { derivedId } from './ids';
 import { kvGet, kvSet } from './kv';
 import { listTransactions } from './ledger';
+import { notify } from './notifications';
 import { addChangeNotes, reviewEarly } from './review-window';
 
 /** An amount in the home currency, exact without ".00" noise. */
@@ -793,6 +794,32 @@ export async function incomeByCategory(month: MonthKey): Promise<{ category: Cat
     .filter((line) => line.amount !== 0)
     .sort((a, b) => b.amount - a.amount);
 }
+
+/**
+ * BUD-2: a notification the first time in a month a budget goes on pace to
+ * overspend, and again when it goes over. Runs after captures.
+ */
+export async function checkPaceAlerts(): Promise<void> {
+  const month = currentMonth();
+  const overview = await monthOverview(month);
+  for (const line of [overview.overall, ...overview.lines]) {
+    if (!line.pace || line.pace.status === 'ok' || line.limit === null) continue;
+    const key = `budget.alert.${month}.${line.category?.id ?? 'overall'}.${line.pace.status}`;
+    if (await kvGet(key)) continue;
+    await kvSet(key, '1');
+    const name = line.category?.name ?? 'Your total budget';
+    await notify({
+      channel: 'budgets',
+      title: line.pace.status === 'over' ? `${name} is over budget` : `${name} is on pace to overspend`,
+      body:
+        line.pace.status === 'over'
+          ? `Spent ${rupees(line.spent)} of ${rupees(line.limit)} this month.`
+          : `Spent ${rupees(line.spent)} of ${rupees(line.limit)}; at this rate the month ends near ${rupees(line.pace.projected)}.`,
+      data: { url: line.category ? `/budget/${line.category.id}` : '/budget/overall' },
+    });
+  }
+}
+
 
 const coversKey = (month: MonthKey) => `review.covers.${month}`;
 

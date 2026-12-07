@@ -32,6 +32,7 @@ import {
 } from '@/lib/budgets';
 import { SpreadSheet } from '@/components/spread-sheet';
 import { categoryNames, flatten, listCategories, type CategoryNode } from '@/lib/categories';
+import { requestNotificationPermission } from '@/lib/notifications';
 import { useLedger } from '@/lib/use-ledger';
 
 interface Data {
@@ -164,6 +165,7 @@ export default function CategoryMonth() {
   async function save(target: 'default' | 'month', value: Paise | null) {
     setEditing(null);
     await setBudget(target === 'default' ? null : month, categoryId!, value);
+    if (value !== null) await requestNotificationPermission();
   }
 
   const goMonth = (n: number) => router.setParams({ month: addMonths(month, n) });

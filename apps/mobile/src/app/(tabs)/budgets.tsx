@@ -29,6 +29,7 @@ import {
 } from '@/lib/budgets';
 import type { CategoryNode } from '@/lib/categories';
 import { kvGet, kvSet } from '@/lib/kv';
+import { requestNotificationPermission } from '@/lib/notifications';
 import { useLedger } from '@/lib/use-ledger';
 import { useSync } from '@/lib/use-sync';
 import { changeNotes, closedAt, dismissChangeNotes, reviewOpenEarly } from '@/lib/review-window';
@@ -140,6 +141,7 @@ export default function Budgets() {
           text: 'Set budgets',
           onPress: async () => {
             for (const [key, limit] of missing) await setBudget(null, key, limit);
+            await requestNotificationPermission();
           },
         },
       ],
@@ -261,6 +263,7 @@ export default function Budgets() {
           const target = editing!;
           setEditing(null);
           await setBudget(null, target.id, limit);
+          await requestNotificationPermission();
         }}
         onClose={() => setEditing(null)}
       />

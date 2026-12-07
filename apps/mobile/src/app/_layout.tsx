@@ -1,10 +1,11 @@
-import { useEffect, useMemo } from 'react';
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import { useEffect, useMemo, useRef } from 'react';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider, router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
 import { ActivityIndicator, View } from 'react-native';
 import { useColors } from '@/components/ui';
 import { useConsent } from '@/lib/consent';
+import { DEFAULT_ACTION_IDENTIFIER, clearLastNotificationResponse, useLastNotificationResponse } from '@/lib/notification-response';
 import { useSession } from '@/lib/session';
 import { followSystemScheme, useScheme } from '@/lib/theme';
 
@@ -40,6 +41,20 @@ export default function RootLayout() {
   const signedIn = session !== null;
   const consented = useConsent(session?.user.id);
   const ready = signedIn && consented === true;
+  const lastResponse = useLastNotificationResponse();
+  const handledResponse = useRef<string | null>(null);
+
+  // A tapped notification (a budget alert, the month review) opens its screen once signed in.
+  useEffect(() => {
+    if (!ready || !lastResponse || lastResponse.actionIdentifier !== DEFAULT_ACTION_IDENTIFIER) return;
+    const { identifier, content } = lastResponse.notification.request;
+    const url = content.data?.url;
+    if (typeof url !== 'string' || handledResponse.current === identifier) return;
+    handledResponse.current = identifier;
+    // Android keeps the last tapped notification across launches; clearing it stops every cold start reopening that screen.
+    clearLastNotificationResponse();
+    router.push(url as never);
+  }, [lastResponse, ready]);
 
   if (loading || (signedIn && consented === null)) {
     return (
