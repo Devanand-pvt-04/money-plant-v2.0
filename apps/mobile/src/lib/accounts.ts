@@ -47,6 +47,26 @@ export async function createAccount(input: AccountInput): Promise<string> {
   return id;
 }
 
+/** NW-4: the details the user can change on an account's page. The type and currency stay. */
+export async function updateAccount(id: string, changes: { name?: string; institution?: string | null; last4?: string | null }): Promise<void> {
+  const name = changes.name?.trim();
+  if (name !== undefined && name === '') throw new Error('Give the account a name');
+  const last4 = changes.last4 === undefined ? undefined : changes.last4?.trim() || null;
+  if (last4 && !/^\d{2,6}$/.test(last4)) throw new Error('The last digits are 2 to 6 numbers');
+  const db = await getDb();
+  await db
+    .update(accounts)
+    .set({
+      ...(name !== undefined ? { name } : {}),
+      ...(changes.institution !== undefined ? { institution: changes.institution?.trim() || null } : {}),
+      ...(last4 !== undefined ? { last4 } : {}),
+      dirty: 1,
+      rev: sql`${accounts.rev} + 1`,
+    })
+    .where(eq(accounts.id, id));
+  notifyLedgerChange();
+}
+
 /** Soft delete, so the deletion syncs to other devices. */
 export async function deleteAccount(id: string): Promise<void> {
   const db = await getDb();

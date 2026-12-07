@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
-import { ANY_CURRENCY_TYPES, DEFAULT_CURRENCY, paise } from '@money-plant/core';
+import { ANY_CURRENCY_TYPES, DEFAULT_CURRENCY, paise, type Paise } from '@money-plant/core';
 import { accounts, balanceRefs, postings, sources, transactions } from '@money-plant/db-schema';
 import { checkTransaction, type LedgerSource, type LedgerTransaction, type ReviewReason, type SourceKind, type UserSetField } from '@money-plant/matcher';
 import type { CategoryReason } from '@money-plant/categoriser';
@@ -133,6 +133,22 @@ export function writeTransaction(db: Database, written: LedgerTransaction): void
         .run();
     }
   });
+}
+
+/**
+ * Sets what an account's opening balance is worked out from: a balance the
+ * user typed (`user`) or the earliest one the bank reported (`anchor`), true
+ * at `at`. Call rebaseOpening after it.
+ */
+export function setBalanceRef(db: Database, accountId: string, ref: { kind: 'user' | 'anchor'; balance: Paise; at: string }): void {
+  const values = { kind: ref.kind, balancePaise: ref.balance, at: ref.at };
+  db.insert(balanceRefs).values({ accountId, ...values }).onConflictDoUpdate({ target: balanceRefs.accountId, set: values }).run();
+}
+
+/** The account's balance reference, or null when it has none yet. */
+export function getBalanceRef(db: Database, accountId: string): { kind: 'user' | 'anchor'; balance: Paise; at: string } | null {
+  const row = db.select().from(balanceRefs).where(eq(balanceRefs.accountId, accountId)).get();
+  return row ? { kind: row.kind, balance: paise(row.balancePaise), at: row.at } : null;
 }
 
 /**
