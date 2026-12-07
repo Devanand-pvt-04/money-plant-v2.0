@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { checkPaceAlerts, settleReviewChoices } from './budgets';
 import { isOffline } from './errors';
+import { refreshRecurring } from './recurring';
 import { scheduleMonthReview } from './review';
 import { syncNow } from './sync';
 
@@ -25,6 +26,8 @@ export function useSync() {
     // BUD-4: the review notification for the 1st of next month. BUD-2: pace alerts.
     void scheduleMonthReview().catch(() => {});
     void checkPaceAlerts().catch(() => {});
+    // REC-1, REC-3, REC-4: payments seen paid, steady payments found, reminders rebuilt.
+    void refreshRecurring().catch(() => {});
     // BUD-5, BUD-6 (decision 0043): answered carries and review covers follow the month's synced numbers.
     if (synced) await settleReviewChoices().catch(() => {});
   }, []);
