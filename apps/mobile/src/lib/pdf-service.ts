@@ -42,6 +42,7 @@ export interface PdfFile {
  * picked content:// file failed before the request left the phone.
  * The parser sleeps when idle, so the first call can take about a minute.
  */
+// parse-cas is for the CAS import (app/cas-import.tsx), which comes over with the investments piece.
 export async function sendPdf<T>(fn: 'parse-cas' | 'parse-statement', file: PdfFile, password: string): Promise<T> {
   let pdf: string;
   try {
