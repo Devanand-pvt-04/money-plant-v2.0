@@ -9,19 +9,23 @@ import {
   fromRemoteAccount,
   fromRemoteBudget,
   fromRemoteBudgetCarry,
+  fromRemoteRecurring,
   fromRemoteTransaction,
   newSince,
   nextCursor,
   postings,
+  recurring,
   sources,
   toRemoteAccount,
   toRemoteBudget,
   toRemoteBudgetCarry,
+  toRemoteRecurring,
   toTransactionPush,
   transactions,
   type RemoteAccount,
   type RemoteBudget,
   type RemoteBudgetCarry,
+  type RemoteRecurring,
   type RemoteTransaction,
 } from '@money-plant/db-schema';
 import { ensureDefaultCategories } from './categories';
@@ -36,6 +40,7 @@ const ACCOUNTS_CURSOR = 'sync.accounts.cursor';
 const TRANSACTIONS_CURSOR = 'sync.transactions.cursor';
 const BUDGETS_CURSOR = 'sync.budgets.cursor';
 const BUDGET_CARRIES_CURSOR = 'sync.budget_carries.cursor';
+const RECURRING_CURSOR = 'sync.recurring.cursor';
 /** When this phone's copy was last emptied by Clear my data, here or on another phone. */
 const CLEARED_KEY = 'account.cleared_at';
 /** Entries the server refused, by id, with the version refused. They wait until edited, so they don't hold back the rest. */
@@ -268,6 +273,13 @@ async function pushBudgetCarries(): Promise<number> {
   );
 }
 
+async function pushRecurring(): Promise<number> {
+  const db = await getDb();
+  return pushSimple('recurring', db.select().from(recurring).where(eq(recurring.dirty, 1)).all(), toRemoteRecurring, (row) =>
+    db.update(recurring).set({ dirty: 0 }).where(and(eq(recurring.id, row.id), eq(recurring.rev, row.rev))).run(),
+  );
+}
+
 async function pullBudgets(): Promise<number> {
   const db = await getDb();
   return pullTable<RemoteBudget>('budgets', '*', BUDGETS_CURSOR, (rows) => {
@@ -292,12 +304,24 @@ async function pullBudgetCarries(): Promise<number> {
   });
 }
 
+async function pullRecurring(): Promise<number> {
+  const db = await getDb();
+  return pullTable<RemoteRecurring>('recurring', '*', RECURRING_CURSOR, (rows) => {
+    for (const row of rows) {
+      const local = db.select({ dirty: recurring.dirty }).from(recurring).where(eq(recurring.id, row.id)).get();
+      if (local?.dirty === 1) continue;
+      const incoming = fromRemoteRecurring(row);
+      db.insert(recurring).values(incoming).onConflictDoUpdate({ target: recurring.id, set: incoming }).run();
+    }
+  });
+}
+
 /** Changes on this phone not yet sent: dirty rows in every synced table. */
 export async function countWaiting(): Promise<number> {
   const db = await getDb();
-  const dirtyIn = (table: typeof accounts | typeof transactions | typeof budgets | typeof budgetCarries) =>
+  const dirtyIn = (table: typeof accounts | typeof transactions | typeof budgets | typeof budgetCarries | typeof recurring) =>
     db.select({ n: count() }).from(table).where(eq(table.dirty, 1)).get()?.n ?? 0;
-  return dirtyIn(accounts) + dirtyIn(transactions) + dirtyIn(budgets) + dirtyIn(budgetCarries);
+  return dirtyIn(accounts) + dirtyIn(transactions) + dirtyIn(budgets) + dirtyIn(budgetCarries) + dirtyIn(recurring);
 }
 
 export interface SyncResult {
@@ -346,7 +370,7 @@ async function wipeIfClearedElsewhere(clearedAt: unknown): Promise<void> {
 
 /**
  * Pushes this phone's changes, then pulls everyone else's (ACC-3). Accounts,
- * entries and budgets for now; the other tables join in reference order as they move over
+ * entries, budgets and recurring payments for now; the other tables join in reference order as they move over
  * from v1. Concurrent calls share one run. A failure still reaches the
  * caller; offline, a retry is also scheduled.
  */
@@ -359,9 +383,9 @@ export function syncNow(): Promise<SyncResult> {
       if (!data.session || held) return { pushed: 0, pulled: 0 };
       await wipeIfClearedElsewhere(data.session.user.user_metadata?.data_cleared_at);
       await ensureDefaultCategories();
-      // Reference order: entries and budgets point at accounts, so accounts go first both ways.
-      const pushed = (await pushAccounts()) + (await pushTransactions()) + (await pushBudgets()) + (await pushBudgetCarries());
-      const pulled = (await pullAccounts()) + (await pullTransactions()) + (await pullBudgets()) + (await pullBudgetCarries());
+      // Reference order: entries, budgets and recurring payments point at accounts and categories, so accounts go first both ways.
+      const pushed = (await pushAccounts()) + (await pushTransactions()) + (await pushBudgets()) + (await pushBudgetCarries()) + (await pushRecurring());
+      const pulled = (await pullAccounts()) + (await pullTransactions()) + (await pullBudgets()) + (await pullBudgetCarries()) + (await pullRecurring());
       // Screens out of view reload on their next focus only after a change, so say when one came in.
       if (pulled > 0) notifyLedgerChange();
       clearRetry();
