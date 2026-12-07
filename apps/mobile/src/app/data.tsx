@@ -61,7 +61,7 @@ export default function YourData() {
         <SectionTitle>Export</SectionTitle>
         <Card style={styles.card}>
           <Text style={styles.body}>
-            Saves your entries, accounts and recurring payments as CSV files{' '}
+            Saves your entries, accounts, recurring payments and shared items as CSV files{' '}
             {Platform.OS === 'web' ? 'in one zip file in your Downloads.' : 'in a folder you pick, such as Downloads.'}
             They open in Excel or Google Sheets. SMS text is not included.
           </Text>

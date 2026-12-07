@@ -3,6 +3,7 @@ import { ACCOUNT_TYPE_LABELS, dateKey, DEFAULT_CURRENCY, minorDecimal, toCsv, ty
 import { accountTypes, accounts, postings, recurring, transactions } from '@money-plant/db-schema';
 import { getDb } from './db';
 import { saveCsvFiles } from './save-csv';
+import { itemTitle, listItems, statusText } from './shared';
 
 export interface ExportResult {
   folder: string;
@@ -21,8 +22,8 @@ const localTime = (iso: string) => {
  * example Downloads). Entries come one row each, readable in a spreadsheet;
  * postings.csv has every leg of every entry, so the ledger can be rebuilt
  * exactly. SMS text is never written: only the fields the app read from it.
- * Every amount sits next to its own currency. Budgets and shared items
- * join as they move over from v1.
+ * Every amount sits next to its own currency. Budgets join as they move
+ * over from v1.
  * Returns null when the user closes the folder picker. The web build saves
  * one zip file instead (save-csv.web.ts).
  */
@@ -37,6 +38,7 @@ async function buildFiles(): Promise<[string, string][]> {
   const txRows = db.select().from(transactions).where(isNull(transactions.deletedAt)).orderBy(asc(transactions.occurredAt)).all();
   const postingRows = db.select().from(postings).all();
   const recurringRows = db.select().from(recurring).where(isNull(recurring.deletedAt)).all();
+  const items = await listItems();
 
   const byId = new Map(accountRows.map((a) => [a.id, a]));
   const typeName = new Map(typeRows.map((t) => [t.id, t.name]));
@@ -59,6 +61,7 @@ async function buildFiles(): Promise<[string, string][]> {
     const currency = (out[0] ?? into[0])?.currency ?? DEFAULT_CURRENCY;
     const shownAmount = -out.filter((p) => p.currency === currency).reduce((s, p) => s + p.amountPaise, 0);
     const category = own.find((p) => byId.get(p.accountId)?.type === 'category');
+    const person = own.find((p) => byId.get(p.accountId)?.type === 'person');
     return [
       dateKey(new Date(t.occurredAt)),
       localTime(t.occurredAt),
@@ -69,6 +72,7 @@ async function buildFiles(): Promise<[string, string][]> {
       out.map((p) => name(p.accountId)).join(' + '),
       into.map((p) => name(p.accountId)).join(' + '),
       category ? categoryPath(category.accountId) : '',
+      person ? name(person.accountId) : '',
       t.note,
       t.status,
       t.id,
@@ -103,10 +107,22 @@ async function buildFiles(): Promise<[string, string][]> {
     r.vpa ?? r.merchant,
   ]);
 
+  const itemsCsv = items.map((v) => [
+    v.occurredOn,
+    v.personName,
+    itemTitle(v),
+    v.flow === 'to_them' ? 'They owe me' : 'I owe them',
+    minorDecimal(v.amount, v.currency),
+    v.currency,
+    v.reason,
+    statusText(v),
+  ]);
+
   return [
-    ['entries', toCsv(['Date', 'Time', 'Kind', 'Payee', 'Amount', 'Currency', 'From', 'To', 'Category', 'Note', 'Status', 'Entry ID'], entries)],
+    ['entries', toCsv(['Date', 'Time', 'Kind', 'Payee', 'Amount', 'Currency', 'From', 'To', 'Category', 'Person', 'Note', 'Status', 'Entry ID'], entries)],
     ['postings', toCsv(['Entry ID', 'When', 'Account ID', 'Account', 'Amount', 'Currency'], postingsCsv)],
     ['accounts', toCsv(['Type', 'Name', 'Bank', 'Last 4', 'Opening balance', 'Currency', 'ID'], accountsCsv)],
     ['recurring', toCsv(['Name', 'Amount', 'Currency', 'Every', 'Next due', 'Paid from', 'Category', 'Status', 'Payee'], recurringCsv)],
+    ['shared', toCsv(['Date', 'Person', 'What', 'Direction', 'Amount', 'Currency', 'Reason', 'Status'], itemsCsv)],
   ];
 }
