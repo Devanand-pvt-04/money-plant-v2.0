@@ -59,19 +59,7 @@ async function buildFiles(): Promise<[string, string][]> {
     const currency = (out[0] ?? into[0])?.currency ?? DEFAULT_CURRENCY;
     const shownAmount = -out.filter((p) => p.currency === currency).reduce((s, p) => s + p.amountPaise, 0);
     const category = own.find((p) => byId.get(p.accountId)?.type === 'category');
-    const recurringCsv = recurringRows.map((r) => [
-    r.name,
-    minorDecimal(r.amountPaise, r.currency),
-    r.currency,
-    r.cadence,
-    r.nextDue,
-    name(r.accountId),
-    categoryPath(r.categoryAccountId),
-    r.status,
-    r.vpa ?? r.merchant,
-  ]);
-
-  return [
+    return [
       dateKey(new Date(t.occurredAt)),
       localTime(t.occurredAt),
       t.kind,
