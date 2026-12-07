@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { router } from 'expo-router';
 import { PermissionsAndroid, Platform, Pressable, ScrollView, Share, Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
 import { addMonthsToDate, dateKey, formatMoney, type DateKey } from '@money-plant/core';
@@ -56,8 +57,8 @@ type Open = 'range' | 'failures' | 'test' | 'add' | { sender: string };
 /**
  * CAP-2, CAP-8, CAP-11 (decision 0028): a status card that says whether bank
  * SMS are being read, then rows that open sheets: older messages, each
- * sender, and help for messages the app couldn't read. Importing a bank
- * statement joins with the statement import piece.
+ * sender, and help for messages the app couldn't read. A bank statement
+ * fills in the past too (CAP-5).
  */
 export default function Capture() {
   const colors = useColors();
@@ -171,6 +172,7 @@ export default function Capture() {
             meta={data.imported ? 'Pick a range · messages already read are skipped' : 'Pick how far back; the app finds your accounts in them'}
             onPress={() => setOpen('range')}
           />
+          <LinkRow icon="file-text" title="Import a bank statement" meta="PDF, for months before your SMS or messages that never came" onPress={() => router.push('/statement-import')} />
         </Card>
       </View>
 

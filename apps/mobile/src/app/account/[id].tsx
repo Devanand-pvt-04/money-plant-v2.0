@@ -12,6 +12,7 @@ import { cardCycle, type CardCycle } from '@/lib/cards';
 import { onLedgerChange } from '@/lib/events';
 import { homeCurrency } from '@/lib/home-currency';
 import { accountHistory, adoptBankBalance, listAccountBalances, listAccountTransactions, type AccountBalance, type TransactionRow } from '@/lib/ledger';
+import { statementTargets } from '@/lib/statements';
 
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
@@ -76,6 +77,7 @@ export default function AccountPage() {
   const { account, balance, reconciliation, typeLabel, liability, homeValue } = data.balance;
   const currency = account.currency;
   const isCard = account.type === 'credit_card';
+  const canImport = statementTargets([data.balance]).length > 0;
   const owed = liability && balance <= 0;
   const firstMonth = data.firstEntryAt ? monthStart(new Date(data.firstEntryAt)) : monthStart(new Date());
   const isFirst = month.getTime() <= firstMonth.getTime();
@@ -152,7 +154,7 @@ export default function AccountPage() {
             <PillButton title="Set balance" onPress={() => router.push(`/account/balance?id=${account.id}`)} />
             <PillButton title="Edit details" onPress={() => router.push(`/account/details?id=${account.id}`)} />
           </View>
-          {(isCard || reconciliation?.flagged) && (
+          {(isCard || canImport || reconciliation?.flagged) && (
             <View style={styles.actions}>
               {isCard && (
                 <PillButton
@@ -160,6 +162,7 @@ export default function AccountPage() {
                   onPress={() => router.push(`/account/limit?id=${account.id}`)}
                 />
               )}
+              {canImport && <PillButton title="Import statement" onPress={() => router.push(`/statement-import?account=${account.id}`)} />}
               {reconciliation?.flagged && (
                 <PillButton
                   title={isCard ? "Use the card's balance" : "Use the bank's balance"}
