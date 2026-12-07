@@ -6,6 +6,7 @@ import { ActivityIndicator, View } from 'react-native';
 import { useColors } from '@/components/ui';
 import { useConsent } from '@/lib/consent';
 import { DEFAULT_ACTION_IDENTIFIER, clearLastNotificationResponse, useLastNotificationResponse } from '@/lib/notification-response';
+import { watchSharedItems } from '@/lib/realtime';
 import { useSession } from '@/lib/session';
 import { followSystemScheme, useScheme } from '@/lib/theme';
 
@@ -41,6 +42,9 @@ export default function RootLayout() {
   const signedIn = session !== null;
   const consented = useConsent(session?.user.id);
   const ready = signedIn && consented === true;
+  const userId = ready ? session.user.id : null;
+  // Decision 0026: a friend's change to a shared item arrives within seconds.
+  useEffect(() => (userId ? watchSharedItems(userId) : undefined), [userId]);
   const lastResponse = useLastNotificationResponse();
   const handledResponse = useRef<string | null>(null);
 
@@ -99,6 +103,14 @@ export default function RootLayout() {
           <Stack.Screen name="rule/[id]" options={headed('Rule')} />
           <Stack.Screen name="recurring/index" options={headed('Recurring payments')} />
           <Stack.Screen name="recurring/[id]" options={headed('Recurring payment')} />
+          <Stack.Screen name="person/[id]" options={headed('Person')} />
+          <Stack.Screen name="person/details" options={headed('Details')} />
+          <Stack.Screen name="person/pay" options={{ ...headed('Pay'), presentation: 'modal' }} />
+          <Stack.Screen name="item/new" options={{ ...headed('With someone'), presentation: 'modal' }} />
+          <Stack.Screen name="item/[id]" options={headed('')} />
+          <Stack.Screen name="split" options={{ ...headed('Split a bill'), presentation: 'modal' }} />
+          <Stack.Screen name="settle" options={{ ...headed('Settle up'), presentation: 'modal' }} />
+          <Stack.Screen name="friends" options={headed('Friends')} />
         </Stack.Protected>
         <Stack.Protected guard={signedIn && !ready}>
           <Stack.Screen name="consent" />

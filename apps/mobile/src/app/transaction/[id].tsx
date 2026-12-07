@@ -4,16 +4,20 @@ import { router, useLocalSearchParams } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { AccountPicker } from '@/components/account-picker';
 import { CategoryIcon } from '@/components/category-icon';
+import { CategoryPicker } from '@/components/category-picker';
 import { pickDateTime } from '@/components/date-fields';
 import { EditFieldSheet, ownLeg, type EditField } from '@/components/edit-field-sheet';
-import { formatWhen } from '@/components/format';
+import { formatAmount, formatWhen } from '@/components/format';
 import { displayAmount, transactionTitle } from '@/components/transaction-item';
 import { Button, ErrorText, figures, makeStyles, useColors } from '@/components/ui';
 import { useCategoryChange } from '@/components/use-category-change';
 import { whyLabel } from '@/components/why';
+import { listCategories, type CategoryNode } from '@/lib/categories';
 import { editEntry } from '@/lib/entries';
+import { toError } from '@/lib/errors';
 import { onLedgerChange } from '@/lib/events';
 import { deleteTransaction, getTransaction, listAccountBalances, type AccountBalance, type TransactionRow } from '@/lib/ledger';
+import { itemsOnEntry, setEntryCategory, type ItemView } from '@/lib/shared';
 
 const SOURCE_LABELS: Record<string, string> = {
   sms: 'Bank SMS',
@@ -25,7 +29,9 @@ const SOURCE_LABELS: Record<string, string> = {
 /**
  * LED-2, LED-8: one entry, with a line per field that opens just that field
  * to change it, where it came from, why it has its category (CAT-6), and
- * Delete. The history of changes comes over from v1 later.
+ * Delete. Decision 0026: the shared items it is the user's side of, and
+ * Split, I lent it or Paid back for a plain payment. The history of changes
+ * comes over from v1 later.
  */
 export default function Entry() {
   const colors = useColors();
@@ -38,9 +44,13 @@ export default function Entry() {
   // CAT-3: a picked category counts against the rule that guessed, and offers a rule of its own.
   const { picker, change: changeCategory } = useCategoryChange();
   const [error, setError] = useState<string | null>(null);
+  const [items, setItems] = useState<ItemView[]>([]);
+  // An entry carrying shared items has people's legs besides its category; its category changes as a whole.
+  const [splitCategories, setSplitCategories] = useState<CategoryNode[] | null>(null);
 
   const load = useCallback(() => {
     getTransaction(id).then(setRow, () => setRow(null));
+    itemsOnEntry(id).then(setItems, () => setItems([]));
   }, [id]);
 
   useEffect(() => {
@@ -63,6 +73,12 @@ export default function Entry() {
   const amount = displayAmount(row, colors);
   // Only an entry with two postings can have its money changed here (LED-8).
   const simple = tx.postings.length === 2;
+  // Money out can be split, lent or a repayment; money in a loan or a repayment.
+  const plainPayment = (tx.kind === 'expense' || tx.kind === 'income') && row.legs.length === 1;
+  const out = plainPayment && row.legs[0]!.amount < 0;
+  const split = items.length > 0 || (tx.postings.length > 2 && tx.kind === 'expense');
+  const canSplit = out && tx.kind === 'expense';
+  const canLend = plainPayment && !split && simple;
 
   async function change(edit: Parameters<typeof editEntry>[1]) {
     setError(null);
@@ -79,6 +95,11 @@ export default function Entry() {
   }
 
   const openCategories = () => changeCategory(tx.id, tx.kind === 'income' ? 'income' : 'expense', tx.counterparty);
+
+  async function openSplitCategories() {
+    const flow = tx.kind === 'income' ? 'income' : 'expense';
+    setSplitCategories((await listCategories()).filter((c) => c.flow === flow));
+  }
 
   function confirmDelete() {
     Alert.alert('Delete this entry?', 'Its account balance goes back to what it was without it.', [
@@ -118,6 +139,9 @@ export default function Entry() {
             <Feather name="chevron-right" size={18} color={colors.muted} />
           </Pressable>
         )}
+        {!transfer && !simple && items.length > 0 && (
+          <Line icon="tag" label="Category, your part" value={row.category?.name ?? 'Pick a category'} onPress={() => void openSplitCategories()} />
+        )}
         {own && (
           <Line
             icon="credit-card"
@@ -129,6 +153,38 @@ export default function Entry() {
         {transfer && row.legs.find((l) => l.amount > 0) && <Line icon="arrow-right" label="To" value={row.legs.find((l) => l.amount > 0)!.accountName} />}
         <Line icon="calendar" label="When" value={formatWhen(tx.occurredAt)} onPress={() => pickDateTime(tx.occurredAt, (at) => void change({ occurredAt: at }))} />
         <Line icon="edit-3" label="Note" value={tx.note ?? 'Add a note'} onPress={() => setEditing('note')} />
+
+        {items.map((v) => (
+          <Line
+            key={v.id}
+            icon="users"
+            label={formatAmount(v.amount, v.currency)}
+            value={
+              v.kind === 'share'
+                ? `${v.personName}'s share`
+                : v.kind === 'loan'
+                  ? v.flow === 'to_them'
+                    ? `Lent to ${v.personName}`
+                    : `Borrowed from ${v.personName}`
+                  : v.flow === 'to_them'
+                    ? `Paid ${v.personName} back`
+                    : `${v.personName} paid you back`
+            }
+            onPress={() => router.push(`/item/${v.id}`)}
+          />
+        ))}
+        {canSplit && <Line icon="users" label="With others" value={split ? 'Split again' : 'Split'} onPress={() => router.push(`/split?from=${tx.id}`)} />}
+        {canLend && (
+          <Line icon="corner-up-right" label="With someone" value={out ? 'I lent it' : 'I borrowed it'} onPress={() => router.push(`/item/new?from=${tx.id}&kind=loan`)} />
+        )}
+        {canLend && (
+          <Line
+            icon="corner-down-left"
+            label="With someone"
+            value={out ? 'I paid back' : 'Paid me back'}
+            onPress={() => router.push(`/item/new?from=${tx.id}&kind=repayment`)}
+          />
+        )}
 
         {error && <ErrorText>{error}</ErrorText>}
         <View style={styles.actions}>
@@ -147,6 +203,15 @@ export default function Entry() {
           void change({ accountId: b.account.id });
         }}
         onClose={() => setPicking(null)}
+      />
+      <CategoryPicker
+        visible={splitCategories !== null}
+        categories={splitCategories ?? []}
+        onPick={(node) => {
+          setSplitCategories(null);
+          setEntryCategory(tx.id, node.id).catch((e) => setError(toError(e).message));
+        }}
+        onClose={() => setSplitCategories(null)}
       />
       {picker}
     </>

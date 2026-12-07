@@ -4,12 +4,14 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { Avatar, useMe } from '@/components/avatar';
+import { formatSummary } from '@/components/format';
 import { OfflineNote } from '@/components/offline-note';
 import { TransactionItem } from '@/components/transaction-item';
 import { Button, SectionTitle, makeStyles, useColors } from '@/components/ui';
 import { onLedgerChange } from '@/lib/events';
 import { countPending, listTransactions, type TransactionRow } from '@/lib/ledger';
 import { captureQuestions } from '@/lib/senders';
+import { owedSummary, type OwedSummary } from '@/lib/shared';
 import { useSync } from '@/lib/use-sync';
 
 /** How far back Home looks for the latest entries. */
@@ -23,7 +25,7 @@ function greeting(now: Date): string {
 
 /**
  * HOME-1, a first version: a quick way to add an entry, what needs a look in
- * Review, and the latest entries. The month's budget and the week ahead join
+ * Review, the latest entries, and what is owed with people. The month's budget and the week ahead join
  * as budgets and recurring payments move over from v1. The avatar opens Settings.
  */
 export default function Home() {
@@ -31,6 +33,7 @@ export default function Home() {
   const styles = useStyles();
   const [recent, setRecent] = useState<TransactionRow[]>([]);
   const [waiting, setWaiting] = useState(0);
+  const [owed, setOwed] = useState<OwedSummary | null>(null);
   const { sync, refresh, refreshing, syncError } = useSync();
   const me = useMe();
 
@@ -42,6 +45,7 @@ export default function Home() {
     listTransactions({ from: from.toISOString(), to: to.toISOString() }).then((rows) => setRecent(rows.slice(0, RECENT_COUNT)), () => {});
     // LED-6: entries waiting for a look, and senders waiting for their account.
     Promise.all([countPending(), captureQuestions()]).then(([pending, questions]) => setWaiting(pending + questions.senders.length), () => {});
+    owedSummary().then(setOwed, () => {});
   }, []);
 
   useEffect(() => {
@@ -97,6 +101,22 @@ export default function Home() {
           recent.map((row) => <TransactionItem key={row.tx.id} row={row} />)
         )}
 
+        {owed && (owed.owedToMe > 0 || owed.iOwe > 0 || owed.toAnswer > 0) && (
+          <Pressable accessibilityRole="button" onPress={() => router.push('/people')} style={({ pressed }) => [styles.owed, pressed && styles.pressed]}>
+            <Feather name="users" size={18} color={colors.muted} />
+            <Text style={styles.owedText} numberOfLines={2}>
+              {[
+                owed.owedToMe > 0 ? `Owed to you ${formatSummary(owed.owedToMe)}` : null,
+                owed.iOwe > 0 ? `You owe ${formatSummary(owed.iOwe)}` : null,
+                owed.toAnswer > 0 ? `${owed.toAnswer} to answer` : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </Text>
+            <Feather name="chevron-right" size={18} color={colors.muted} />
+          </Pressable>
+        )}
+
       </ScrollView>
     </SafeAreaView>
   );
@@ -112,5 +132,7 @@ const useStyles = makeStyles((colors) => ({
   link: { fontSize: 14, fontWeight: '600', color: colors.primary },
   review: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingHorizontal: 16, borderRadius: 14, backgroundColor: colors.warningSurface },
   reviewText: { flex: 1, fontSize: 15, fontWeight: '600', color: colors.text },
+  owed: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52, paddingHorizontal: 16, borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  owedText: { flex: 1, fontSize: 14, color: colors.text },
   pressed: { opacity: 0.7 },
 }));
