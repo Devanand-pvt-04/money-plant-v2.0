@@ -1,11 +1,36 @@
-import { and, eq, isNull } from 'drizzle-orm';
-import { DEFAULT_CATEGORIES, flowOfKey, type CategoryFlow, type CategoryLook, type UserCategory } from '@money-plant/categoriser';
-import { accounts } from '@money-plant/db-schema';
-import { SYSTEM_ACCOUNT_NAMES, type SystemAccountKey } from '@money-plant/matcher';
-import { getDb } from './db';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { paise, type Paise } from '@money-plant/core';
+import {
+  DEFAULT_CATEGORIES,
+  categorise,
+  flowOfKey,
+  localTime,
+  type CategoriseInput,
+  type CategoryDecision,
+  type CategoryFlow,
+  type CategoryLook,
+  type KnownMerchant,
+  type PayeeKind,
+  type Rule,
+  type UserCategory,
+} from '@money-plant/categoriser';
+import { accounts, merchantCache, rules, transactions } from '@money-plant/db-schema';
+import {
+  SYSTEM_ACCOUNT_NAMES,
+  decisionReview,
+  looksLikePerson,
+  noteFor,
+  type CategoriseRequest,
+  type LedgerTransaction,
+  type SystemAccountKey,
+} from '@money-plant/matcher';
+import type { ParsedTransaction } from '@money-plant/parser';
+import { getDb, type Database } from './db';
+import { notifyLedgerChange } from './events';
 import { currentUserId, derivedId } from './ids';
 import { kvGet, kvSet } from './kv';
-import { systemAccountId } from './ledger-store';
+import { loadTransactions, systemAccountId, writeTransaction } from './ledger-store';
+import { toRule } from './rules-store';
 
 export interface CategoryNode extends UserCategory {
   /** The icon the user picked; null lets the name and key decide (CAT-1). */
@@ -109,4 +134,141 @@ export async function categoryNames(): Promise<Map<string, string>> {
   const all = flatten(await listCategories());
   const byId = new Map(all.map((c) => [c.id, c]));
   return new Map(all.map((c) => [c.id, c.parentId && byId.get(c.parentId) ? `${byId.get(c.parentId)!.name} › ${c.name}` : c.name]));
+}
+
+// ---- Categorising entries (CAT-2) ----
+
+/** Merchant cache entries count as known for this long; unknown ones are asked about again after it. */
+export const MERCHANT_RECHECK_DAYS = 30;
+
+function merchantLookup(db: Database): (merchant: string) => KnownMerchant | null {
+  const rows = db.select().from(merchantCache).all();
+  const byName = new Map(rows.map((row) => [row.merchant, row]));
+  return (merchant) => {
+    const row = byName.get(merchant);
+    return row?.categoryKey ? { key: row.categoryKey, confidence: row.confidence, source: row.source } : null;
+  };
+}
+
+function activeRules(db: Database): Rule[] {
+  return db
+    .select()
+    .from(rules)
+    .where(and(isNull(rules.deletedAt), eq(rules.status, 'active')))
+    .all()
+    .map((row) => toRule(row));
+}
+
+/** What the categoriser reads, worked out once and shared by every entry in a run. */
+function categoriserContext(db: Database, tree: readonly CategoryNode[]) {
+  return {
+    rules: activeRules(db),
+    // The Uncategorised accounts are never a decision.
+    categories: flatten(tree).filter((c) => !c.system),
+    knownMerchant: merchantLookup(db),
+  };
+}
+
+const offset = (iso: string) => -new Date(iso).getTimezoneOffset();
+
+export function toInput(request: CategoriseRequest): CategoriseInput {
+  return { ...request, ...localTime(request.occurredAt, offset(request.occurredAt)) };
+}
+
+/** The capture pipeline's categorise step (CAT-2): the user's rules, then patterns, then the merchant cache. */
+export async function pipelineCategoriser(): Promise<(request: CategoriseRequest) => Promise<CategoryDecision | null>> {
+  await ensureDefaultCategories();
+  const db = await getDb();
+  const ctx = categoriserContext(db, await listCategories());
+  return async (request) => categorise(toInput(request), ctx);
+}
+
+/** The parts of an entry the categoriser and the learner need, read from its postings and sources. */
+export interface EntryFeatures {
+  direction: 'debit' | 'credit';
+  amount: Paise;
+  accountId: string;
+  categoryPostingIndex: number;
+  vpa: string | null;
+  payeeKind: PayeeKind;
+}
+
+export function entryFeatures(tx: LedgerTransaction, ownedIds: ReadonlySet<string>): EntryFeatures | null {
+  if ((tx.kind !== 'expense' && tx.kind !== 'income') || tx.postings.length !== 2) return null;
+  const ownIndex = tx.postings.findIndex((p) => ownedIds.has(p.accountId));
+  if (ownIndex === -1) return null;
+  const own = tx.postings[ownIndex]!;
+  const sms = tx.sources.find((s) => s.kind === 'sms')?.parsedFields as Partial<ParsedTransaction> | undefined;
+  const vpa = sms?.vpa ?? null;
+  const person = looksLikePerson({ channel: sms?.channel ?? 'upi', counterparty: tx.counterparty, vpa });
+  return {
+    direction: own.amount < 0 ? 'debit' : 'credit',
+    amount: paise(Math.abs(own.amount)),
+    accountId: own.accountId,
+    categoryPostingIndex: ownIndex === 0 ? 1 : 0,
+    vpa,
+    payeeKind: person ? 'person' : 'business',
+  };
+}
+
+/** Every account that holds the user's money, deleted ones too, so their old entries still read right. */
+export function ownedAccountIds(db: Database): Set<string> {
+  return new Set(
+    db
+      .select({ id: accounts.id, type: accounts.type })
+      .from(accounts)
+      .all()
+      .filter((a) => a.type !== 'category' && a.type !== 'person' && a.type !== 'exchange' && a.type !== 'settled')
+      .map((a) => a.id),
+  );
+}
+
+/**
+ * Runs the categoriser again over entries automation may still change: not
+ * set by the user and not decided by a rule. Used after a new rule, an
+ * accepted pattern or new AI answers. `only` limits it to some entries.
+ */
+export async function recategoriseHistory(options: { only?: (tx: LedgerTransaction) => boolean; uncategorisedOnly?: boolean } = {}): Promise<number> {
+  await ensureDefaultCategories();
+  const db = await getDb();
+  const ctx = categoriserContext(db, await listCategories());
+  const owned = ownedAccountIds(db);
+  const system = await systemIds();
+  const conditions = [isNull(transactions.deletedAt), inArray(transactions.kind, ['expense', 'income'])];
+  if (options.uncategorisedOnly) conditions.push(isNull(transactions.categoryReason));
+  const rows = db.select().from(transactions).where(and(...conditions)).all();
+  let changed = 0;
+  for (const tx of loadTransactions(db, rows)) {
+    // A refund follows the payment it reverses, not the rules (LED-5).
+    if (tx.userSetFields.includes('category') || tx.categoryReason === 'user' || tx.categoryReason === 'refund') continue;
+    if (options.only && !options.only(tx)) continue;
+    const features = entryFeatures(tx, owned);
+    if (!features) continue;
+    const decision = categorise(toInput({ ...features, counterparty: tx.counterparty, occurredAt: tx.occurredAt }), ctx);
+    if (!decision) continue;
+    const leg = tx.postings[features.categoryPostingIndex]!;
+    // A rule keeps an entry; only a different answer or a stronger layer moves it.
+    if (leg.accountId === decision.categoryId && tx.categoryReason === decision.reason) continue;
+    if (tx.categoryReason === 'rule' && decision.reason !== 'rule') continue;
+    const next: LedgerTransaction = {
+      ...tx,
+      categoryReason: decision.reason,
+      categoryRuleId: decision.ruleId,
+      note: noteFor(tx, decision),
+      postings: tx.postings.map((p, i) => (i === features.categoryPostingIndex ? { ...p, accountId: decision.categoryId } : p)),
+    };
+    const wasUncategorised = system.has(leg.accountId);
+    // Entries the user already confirmed stay confirmed; new suggestions on open or uncategorised entries wait in Review.
+    if (tx.reviewReason === null && tx.status === 'confirmed' && wasUncategorised) {
+      next.reviewReason = decisionReview(decision);
+      next.status = next.reviewReason ? 'pending' : 'confirmed';
+    } else if (tx.reviewReason === 'person' || tx.reviewReason === 'category_unsure' || tx.reviewReason === 'pattern') {
+      next.reviewReason = decisionReview(decision);
+      next.status = next.reviewReason ? 'pending' : 'confirmed';
+    }
+    writeTransaction(db, next);
+    changed++;
+  }
+  if (changed > 0) notifyLedgerChange();
+  return changed;
 }

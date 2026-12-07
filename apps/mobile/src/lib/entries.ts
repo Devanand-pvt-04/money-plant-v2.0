@@ -1,13 +1,18 @@
 import * as Crypto from 'expo-crypto';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { DEFAULT_CURRENCY, currencyInfo, paise, type AccountType, type CurrencyCode, type Paise } from '@money-plant/core';
+import { normaliseMerchant, ruleFromEntry, ruleMatches, widenedPattern, type Rule, type RuleMatch } from '@money-plant/categoriser';
 import { accounts, transactions } from '@money-plant/db-schema';
 import type { LedgerTransaction, UserSetField } from '@money-plant/matcher';
+import { entryFeatures, ownedAccountIds as ledgerAccountIds, recategoriseHistory, toInput } from './categories';
 import { getDb, type Database } from './db';
 import { notifyLedgerChange } from './events';
 import { derivedId } from './ids';
+import { kvGet, kvSet } from './kv';
 import { OWN_TYPES } from './ledger';
 import { loadTransactions, rebaseOpening, writeTransaction } from './ledger-store';
+import { countCorrection, createRule, deleteRule, getRule, learnPatterns, listRules, updateRule } from './rules-store';
+import { supabase } from './supabase';
 
 export interface ManualEntry {
   direction: 'debit' | 'credit';
@@ -278,4 +283,195 @@ export async function editEntry(id: string, edit: EntryEdit): Promise<void> {
   writeTransaction(db, next);
   for (const accountId of touched) rebaseOpening(db, accountId);
   notifyLedgerChange();
+}
+
+// ---- Review (LED-6) and category corrections (CAT-3, CAT-8) ----
+
+/** Review reasons that are about the category, so picking or accepting one settles them. */
+const CATEGORY_REVIEWS = new Set(['person', 'pattern', 'category_unsure']);
+
+export interface CategoryChange {
+  /** CAT-3: the rule to offer, "always do this for this payee", or null when there is nothing to offer. */
+  offer: RuleMatch | null;
+  /** CAT-8: how many new patterns were proposed from this and earlier corrections. */
+  proposed: number;
+}
+
+/**
+ * The user picks a category for one or more entries (CAT-3, LED-8), as bulk
+ * review does for one payee's entries. The choice is marked as user-set, so
+ * automation never changes it again, and the rule or pattern that guessed
+ * counts a correction. Patterns are learned once at the end, and the rule
+ * offer is the first entry's.
+ */
+export async function setCategoryForEntries(ids: readonly string[], categoryId: string): Promise<CategoryChange> {
+  const db = await getDb();
+  if (!liveAccount(db, categoryId, ['category'])) throw new Error('Pick a category');
+  const owned = ledgerAccountIds(db);
+  let first: { tx: LedgerTransaction; features: NonNullable<ReturnType<typeof entryFeatures>> } | null = null;
+  for (const id of ids) {
+    const tx = await load(db, id);
+    const features = entryFeatures(tx, owned);
+    if (!features) {
+      if (ids.length === 1) throw new Error("This entry can't take a category");
+      continue;
+    }
+    first ??= { tx, features };
+    const previous = tx.postings[features.categoryPostingIndex]!.accountId;
+    const guessed = tx.categoryRuleId !== null && (tx.categoryReason === 'rule' || tx.categoryReason === 'pattern');
+    // Picking the category the rule already chose keeps its guess, so it counts as right (decision 0037).
+    const kept = guessed && previous === categoryId;
+    if (guessed && !kept) await countCorrection(tx.categoryRuleId!);
+    const settles = tx.status === 'pending' && tx.reviewReason !== null && CATEGORY_REVIEWS.has(tx.reviewReason);
+    writeTransaction(db, {
+      ...tx,
+      categoryReason: kept ? tx.categoryReason : 'user',
+      categoryRuleId: kept ? tx.categoryRuleId : null,
+      userSetFields: withFields(tx.userSetFields, ['category']),
+      postings: tx.postings.map((p, i) => (i === features.categoryPostingIndex ? { ...p, accountId: categoryId } : p)),
+      ...(settles ? { status: 'confirmed' as const, reviewReason: null } : {}),
+    });
+  }
+  notifyLedgerChange();
+  if (!first) return { offer: null, proposed: 0 };
+
+  const proposed = await learnPatterns((entry) => {
+    const f = entryFeatures(entry, owned);
+    return f && { direction: f.direction, amount: f.amount, accountId: f.accountId, payeeKind: f.payeeKind };
+  });
+  const { tx, features } = first;
+  const match = ruleFromEntry({ counterparty: tx.counterparty, vpa: features.vpa, direction: features.direction });
+  const input = toInput({ ...features, counterparty: tx.counterparty, occurredAt: tx.occurredAt });
+  const covered = (await listRules()).some(
+    (rule) => rule.status === 'active' && rule.categoryId === categoryId && rule.match.kind === 'rule' && ruleMatches(rule.match, input),
+  );
+  return { offer: covered ? null : match, proposed };
+}
+
+/** CAT-3: turns a correction into a rule and applies it to earlier entries automation may still change. */
+export async function addRule(match: RuleMatch, categoryId: string): Promise<number> {
+  await createRule({ match, categoryId });
+  return recategoriseHistory();
+}
+
+/** CAT-8: the user accepts a proposed pattern; it then categorises matching entries that have no category yet. */
+export async function acceptPattern(ruleId: string, autoConfirm: boolean): Promise<number> {
+  await updateRule(ruleId, { status: 'active', autoConfirm });
+  return recategoriseHistory({ uncategorisedOnly: true });
+}
+
+/**
+ * Decision 0033: the user accepts a widening. The pattern they already have
+ * takes the wider amounts and hours (keeping its note, its confirm setting and
+ * its history), and the proposal goes. Its corrections so far no longer count
+ * toward offering to pause it.
+ */
+export async function acceptWidening(proposalId: string): Promise<number> {
+  const proposal = await getRule(proposalId);
+  if (!proposal) throw new Error('This suggestion is gone');
+  const target = widenedPattern(proposal, await listRules());
+  if (!target) {
+    // The pattern it widened was removed meanwhile: it becomes a pattern of its own.
+    await updateRule(proposalId, { status: 'active' });
+  } else {
+    await updateRule(target.id, { match: proposal.match });
+    await deleteRule(proposalId);
+    await kvSet(KEPT_KEY(target.id), String(target.misses));
+  }
+  return recategoriseHistory({ uncategorisedOnly: true });
+}
+
+const KEPT_KEY = (ruleId: string) => `patterns.keptAt.${ruleId}`;
+
+/** How many corrections a pattern had when the user last chose to keep it as it is (decision 0033). */
+export async function keptAtMisses(ruleId: string): Promise<number | null> {
+  const saved = await kvGet(KEPT_KEY(ruleId));
+  return saved !== null && /^\d+$/.test(saved) ? Number(saved) : null;
+}
+
+/** Decision 0033: a pattern the user keeps correcting stops guessing until they turn it on again in Rules. */
+export async function pausePattern(ruleId: string): Promise<void> {
+  await updateRule(ruleId, { status: 'paused' });
+}
+
+/** Decision 0033: the user keeps a much-corrected pattern; asked again only after 3 more corrections. */
+export async function keepPattern(rule: Pick<Rule, 'id' | 'misses'>): Promise<void> {
+  await kvSet(KEPT_KEY(rule.id), String(rule.misses));
+  notifyLedgerChange();
+}
+
+/**
+ * Decision 0037: a much-corrected pattern that files by itself steps down to
+ * suggesting in Review. Like keeping it, the pause question comes back only
+ * after 3 more corrections.
+ */
+export async function askFirst(rule: Pick<Rule, 'id' | 'misses'>): Promise<void> {
+  await kvSet(KEPT_KEY(rule.id), String(rule.misses));
+  await updateRule(rule.id, { autoConfirm: false });
+}
+
+const ASKED_KEY = (ruleId: string) => `patterns.askedAt.${ruleId}`;
+
+/** The kept count when the user last said "keep asking" to filing by itself (decision 0037). */
+export async function askedAtRight(ruleId: string): Promise<number | null> {
+  const saved = await kvGet(ASKED_KEY(ruleId));
+  return saved !== null && /^\d+$/.test(saved) ? Number(saved) : null;
+}
+
+/**
+ * Decision 0037: the user lets a pattern that keeps being right file by
+ * itself. Entries waiting in Review with its guess are confirmed too.
+ */
+export async function trustPattern(ruleId: string): Promise<void> {
+  await updateRule(ruleId, { autoConfirm: true });
+  const db = await getDb();
+  const waiting = db
+    .select({ id: transactions.id })
+    .from(transactions)
+    .where(and(isNull(transactions.deletedAt), eq(transactions.categoryRuleId, ruleId), eq(transactions.status, 'pending'), eq(transactions.reviewReason, 'pattern')))
+    .all();
+  if (waiting.length > 0) await confirmEntries(waiting.map((row) => row.id));
+}
+
+/** Decision 0037: the user wants a trusted pattern to keep asking; asked again after 8 more kept. */
+export async function keepAsking(rule: Pick<Rule, 'id' | 'hits'>): Promise<void> {
+  await kvSet(ASKED_KEY(rule.id), String(rule.hits));
+  notifyLedgerChange();
+}
+
+export async function declinePattern(ruleId: string): Promise<void> {
+  // Kept as declined, so the same idea is not proposed again.
+  await updateRule(ruleId, { status: 'declined' });
+}
+
+/** The user confirms an entry as it is (LED-6). */
+export async function confirmEntry(id: string): Promise<void> {
+  await confirmEntries([id]);
+}
+
+/**
+ * Confirms entries as they are (bulk review). A rule's or pattern's guess then
+ * counts as right (decision 0037: counted from the entries). An AI guess the
+ * AI was unsure about is shared as the shop's category, so the next person
+ * gets it from the dictionary: only the shop name and category key go.
+ */
+export async function confirmEntries(ids: readonly string[]): Promise<void> {
+  const db = await getDb();
+  const owned = ledgerAccountIds(db);
+  const confirmations = new Map<string, { merchant: string; key: string; name: string }>();
+  for (const id of ids) {
+    const tx = await load(db, id);
+    writeTransaction(db, { ...tx, status: 'confirmed', reviewReason: null });
+    if (tx.categoryReason === 'ai' && tx.reviewReason === 'category_unsure' && tx.counterparty) {
+      const features = entryFeatures(tx, owned);
+      const categoryId = features ? tx.postings[features.categoryPostingIndex]!.accountId : null;
+      const category = categoryId ? db.select().from(accounts).where(eq(accounts.id, categoryId)).get() : undefined;
+      if (category?.categoryKey && !category.categoryKey.endsWith('custom')) {
+        const merchant = normaliseMerchant(tx.counterparty);
+        confirmations.set(merchant, { merchant, key: category.categoryKey, name: tx.counterparty });
+      }
+    }
+  }
+  notifyLedgerChange();
+  if (confirmations.size > 0) supabase.functions.invoke('categorise', { body: { confirm: [...confirmations.values()] } }).catch(() => {});
 }
