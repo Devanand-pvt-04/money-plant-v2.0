@@ -22,7 +22,7 @@ import {
 import { FormScroll } from '@/components/keyboard';
 import { AccountPicker, accountLabel } from '@/components/account-picker';
 import { DateField } from '@/components/date-field';
-import { formatAmount, formatDay } from '@/components/format';
+import { formatAmount, formatDay, formatE4 } from '@/components/format';
 import { Button, Chip, Chips, ErrorText, Field, radius, useColors, makeStyles } from '@/components/ui';
 import { getDeposit, saveDeposit, suggestPayee } from '@/lib/deposits';
 import { toError } from '@/lib/errors';
@@ -47,8 +47,8 @@ function parseRate(text: string): number | null {
   const bp = Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0'));
   return bp <= 3000 ? bp : null;
 }
-const rateText = (bp: number) => (bp / 100).toFixed(2).replace(/\.?0+$/, '');
-const rupeeText = (amount: number) => String(amount / 100).replace(/\.0+$/, '');
+const rateText = (bp: number) => formatE4(bp * 100, 2);
+const rupeeText = (amount: number) => formatE4(amount * 100, 2);
 const tenureMonths = (start: DateKey, maturity: DateKey) => {
   for (let m = 1; m <= 600; m++) if (addMonthsToDate(start, m) === maturity) return String(m);
   return '';

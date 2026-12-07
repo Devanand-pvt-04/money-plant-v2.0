@@ -88,6 +88,7 @@ export default function RootLayout() {
           <Stack.Screen name="account/limit" options={headed('Credit limit')} />
           <Stack.Screen name="account/cycle" options={headed('Billing cycle')} />
           <Stack.Screen name="money/[group]" options={headed('')} />
+          <Stack.Screen name="holding-cost" options={{ ...headed('What you paid'), presentation: 'modal' }} />
           <Stack.Screen name="deposit" options={{ ...headed('Deposit terms'), presentation: 'modal' }} />
           <Stack.Screen name="budget/[id]" options={headed('Budget')} />
           <Stack.Screen name="month-review" options={headed('Month review')} />
