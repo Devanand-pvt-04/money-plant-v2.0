@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, RefreshControl, SectionList, Text, View } from 'react-native';
+import Feather from '@expo/vector-icons/Feather';
 import { router } from 'expo-router';
 import { accountLabel } from '@/components/account-picker';
 import { formatAmount, formatSummary } from '@/components/format';
@@ -38,10 +39,10 @@ const signedSummary = (amount: number) => (amount < 0 ? `−${formatSummary(-amo
 /**
  * NAV-1, NW-1, NW-4 (decision 0015): net worth in the home currency (NW-7)
  * with what the user owns and owes and how it moved by month, then each
- * group of accounts with its total. Every account opens its own page.
- * Money lent counts as owned and money borrowed as owed, except what the user
- * doubts will come back (NW-1). Investments and recurring payments join as
- * they move over from v1.
+ * group of accounts with its total. Every account opens its own page, and
+ * each investment group opens a page with what it's worth (NW-3). Money lent
+ * counts as owned and money borrowed as owed, except what the user doubts
+ * will come back (NW-1).
  */
 export default function Accounts() {
   const colors = useColors();
@@ -147,20 +148,40 @@ export default function Accounts() {
 }
 
 function GroupHeader({ group, total }: { group: AccountGroup; total: number }) {
+  const colors = useColors();
   const styles = useStyles();
+  if (!group.page) {
+    return (
+      <View style={styles.groupHeader}>
+        <Text style={styles.groupTitle}>{group.title}</Text>
+        <Text style={styles.groupTotal}>{signedSummary(total)}</Text>
+      </View>
+    );
+  }
   return (
-    <View style={styles.groupHeader}>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${group.title}, ${signedSummary(total)}`}
+      onPress={() => router.push(`/money/${group.key}`)}
+      style={({ pressed }) => [styles.groupHeader, pressed && styles.pressed]}
+    >
       <Text style={styles.groupTitle}>{group.title}</Text>
-      <Text style={styles.groupTotal}>{signedSummary(total)}</Text>
-    </View>
+      <View style={styles.groupEnd}>
+        <Text style={styles.groupTotal}>{signedSummary(total)}</Text>
+        <Feather name="chevron-right" size={16} color={colors.muted} />
+      </View>
+    </Pressable>
   );
 }
 
-/** One account with its balance in its own currency, the home value beside a foreign one, and any gap from the bank (LED-7). */
+/**
+ * One account with its value today in its own currency (NW-1), the home value
+ * beside a foreign one, and any gap from the bank (LED-7).
+ */
 function AccountRow({ item, first, last }: { item: AccountBalance; first: boolean; last: boolean }) {
   const colors = useColors();
   const styles = useStyles();
-  const { account, balance, reconciliation, typeLabel, homeValue } = item;
+  const { account, value, reconciliation, typeLabel, homeValue } = item;
   const foreign = account.currency !== homeCurrency();
   return (
     <Pressable
@@ -182,7 +203,7 @@ function AccountRow({ item, first, last }: { item: AccountBalance; first: boolea
         )}
       </View>
       <View style={styles.values}>
-        <Text style={[styles.amount, balance < 0 && { color: colors.danger }]}>{formatAmount(balance, account.currency)}</Text>
+        <Text style={[styles.amount, value < 0 && { color: colors.danger }]}>{formatAmount(value, account.currency)}</Text>
         {foreign && homeValue !== null && <Text style={styles.detail}>{signedSummary(homeValue)}</Text>}
       </View>
     </Pressable>
@@ -242,6 +263,7 @@ const useStyles = makeStyles((colors) => ({
   groupHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, paddingTop: 20, paddingBottom: 6 },
   groupTitle: { fontSize: 13, fontWeight: '600', color: colors.muted },
   groupTotal: { fontSize: 13, fontWeight: '600', color: colors.muted, ...figures },
+  groupEnd: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   row: {
     flexDirection: 'row',
     alignItems: 'center',

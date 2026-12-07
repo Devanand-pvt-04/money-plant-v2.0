@@ -6,14 +6,15 @@ import { ACCOUNT_TYPE_LABELS, DEFAULT_CURRENCY, LIABILITY_TYPES, currencyInfo, p
 import { CurrencyPicker, currencyLabel } from '@/components/currency-picker';
 import { FormScroll } from '@/components/keyboard';
 import { Button, Chip, Chips, ErrorText, Field, radius, useColors, makeStyles } from '@/components/ui';
-import { createAccount } from '@/lib/accounts';
+import { FOREIGN_CAPABLE_TYPES, createAccount } from '@/lib/accounts';
 import { syncNow } from '@/lib/sync';
 
 /**
- * Everyday accounts, which all take any currency (ACC-12). Deposits,
- * investments and the user's own types (ACC-6) join with their own screens.
+ * Everyday accounts, which take any currency (ACC-12), then deposits and
+ * investments, which are in rupees (decision 0017). The user's own types
+ * (ACC-6) join with their own screen.
  */
-const TYPES: readonly AccountType[] = ['bank', 'cash', 'wallet', 'credit_card', 'loan'];
+const TYPES: readonly AccountType[] = ['bank', 'cash', 'wallet', 'credit_card', 'loan', 'fd', 'rd', 'savings_scheme', 'mutual_fund', 'stock', 'nps'];
 
 export default function AddAccount() {
   const colors = useColors();
@@ -29,25 +30,31 @@ export default function AddAccount() {
   const [saving, setSaving] = useState(false);
 
   const liability = LIABILITY_TYPES.has(type);
-  const symbol = currencyInfo(currency).symbol.trim();
+  // An FD or RD's balance comes from its terms (NW-2), asked for next; so do a savings scheme's (NW-6).
+  const scheme = type === 'savings_scheme';
+  const deposit = type === 'fd' || type === 'rd' || scheme;
+  const canPickCurrency = FOREIGN_CAPABLE_TYPES.has(type);
+  const accountCurrency = canPickCurrency ? currency : DEFAULT_CURRENCY;
+  const symbol = currencyInfo(accountCurrency).symbol.trim();
 
   async function save() {
-    const parsed = parseMoney(balance.trim() === '' ? '0' : balance, currency);
+    const parsed = parseMoney(balance.trim() === '' || (deposit && !scheme) ? '0' : balance, accountCurrency);
     if (parsed === null) return setError('Enter the balance as a number, for example 12,500.50');
     if (last4 !== '' && !/^\d{4}$/.test(last4)) return setError('Last 4 digits must be exactly 4 numbers');
     const amount = paise(parsed);
 
     setSaving(true);
     setError(null);
+    let id: string;
     try {
-      await createAccount({
+      id = await createAccount({
         type,
         name: name.trim(),
         institution: institution.trim() || null,
         last4: last4 || null,
         // Balances are signed: money owed on a card or loan is stored as negative.
         openingBalance: liability ? paise(-Math.abs(amount)) : amount,
-        currency,
+        currency: accountCurrency,
       });
     } catch {
       setSaving(false);
@@ -55,7 +62,8 @@ export default function AddAccount() {
     }
     // Saved on the phone; sync in the background and go back right away.
     syncNow().catch(() => {});
-    router.back();
+    if (deposit) router.replace(`/deposit?account=${id}`);
+    else router.back();
   }
 
   return (
@@ -67,26 +75,41 @@ export default function AddAccount() {
         ))}
       </Chips>
 
-      <Text style={styles.fieldLabel}>Currency</Text>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`Currency: ${currencyLabel(currency)}`}
-        onPress={() => setPickingCurrency(true)}
-        style={({ pressed }) => [styles.row, pressed && styles.pressed]}
-      >
-        <Text style={styles.rowText}>{currencyLabel(currency)}</Text>
-        <Feather name="chevron-down" size={18} color={colors.muted} />
-      </Pressable>
+      {canPickCurrency && (
+        <>
+          <Text style={styles.fieldLabel}>Currency</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Currency: ${currencyLabel(currency)}`}
+            onPress={() => setPickingCurrency(true)}
+            style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+          >
+            <Text style={styles.rowText}>{currencyLabel(currency)}</Text>
+            <Feather name="chevron-down" size={18} color={colors.muted} />
+          </Pressable>
+        </>
+      )}
       <Field label="Name" value={name} onChangeText={setName} placeholder="Salary account" maxLength={80} />
       <Field label="Bank or provider (optional)" value={institution} onChangeText={setInstitution} placeholder="Your bank" />
       <Field label="Last 4 digits (optional)" value={last4} onChangeText={setLast4} keyboardType="number-pad" maxLength={4} placeholder="1234" />
-      <Field
-        label={liability ? `Amount you owe now (${symbol})` : `Current balance (${symbol})`}
-        value={balance}
-        onChangeText={setBalance}
-        keyboardType="decimal-pad"
-        placeholder="0"
-      />
+      {scheme ? (
+        <>
+          <Field label={`Balance today (${symbol})`} value={balance} onChangeText={setBalance} keyboardType="decimal-pad" placeholder="0" />
+          <Text style={styles.hint}>
+            For PPF, EPF or Sukanya Samriddhi, the balance in your passbook. Leave it at 0 for NSC or KVP. Next, pick the scheme and its rate.
+          </Text>
+        </>
+      ) : deposit ? (
+        <Text style={styles.hint}>Next, add the amount, rate and dates. The balance and interest are worked out from them.</Text>
+      ) : (
+        <Field
+          label={liability ? `Amount you owe now (${symbol})` : `Current balance (${symbol})`}
+          value={balance}
+          onChangeText={setBalance}
+          keyboardType="decimal-pad"
+          placeholder="0"
+        />
+      )}
 
       {error && <ErrorText>{error}</ErrorText>}
       <CurrencyPicker
@@ -100,7 +123,7 @@ export default function AddAccount() {
         }}
       />
       <View style={styles.actions}>
-        <Button title="Save" onPress={() => void save()} loading={saving} disabled={name.trim() === ''} />
+        <Button title={deposit ? 'Next' : 'Save'} onPress={() => void save()} loading={saving} disabled={name.trim() === ''} />
       </View>
     </FormScroll>
   );
@@ -109,6 +132,7 @@ export default function AddAccount() {
 const useStyles = makeStyles((colors) => ({
   container: { padding: 16, paddingBottom: 48 },
   label: { fontSize: 14, color: colors.muted, marginBottom: 6 },
+  hint: { fontSize: 14, color: colors.muted, lineHeight: 20, marginTop: 16 },
   actions: { marginTop: 24 },
   fieldLabel: { fontSize: 13, color: colors.muted, marginBottom: 6, marginTop: 16 },
   row: {

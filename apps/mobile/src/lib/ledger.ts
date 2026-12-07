@@ -16,7 +16,10 @@ import {
 import { accountTypes, accounts, balanceAnchors, balanceRefs, captureLog, postings, sources, transactions, type LocalAccount } from '@money-plant/db-schema';
 import type { LedgerTransaction } from '@money-plant/matcher';
 import { getDb } from './db';
+import { marketValues } from './demat';
+import { depositValue, listDeposits, schemeValues } from './deposits';
 import { notifyLedgerChange } from './events';
+import { fundValues } from './funds';
 import { homeConverter } from './home-money';
 import { loadTransactions, rebaseOpening, setBalanceRef, SqliteLedgerStore } from './ledger-store';
 
@@ -30,10 +33,12 @@ export interface AccountBalance {
   /** Whether the ledger matches the latest balance the bank or card reported (LED-7); null when none has. */
   reconciliation: Reconciliation | null;
   /**
-   * The balance in the home currency at today's rate (NW-7), or null while no
-   * rate is known. Deposits, funds and shares count at their balance here;
-   * interest and prices join when they move over from v1.
+   * What it is worth today, in the account's currency (NW-1): the balance,
+   * plus interest so far on a deposit or savings scheme, or funds, shares and
+   * NPS at their latest prices.
    */
+  value: Paise;
+  /** The value in the home currency at today's rate (NW-7), or null while no rate is known. */
   homeValue: Paise | null;
   /** "Credit card", or the custom type's name (ACC-6). */
   typeLabel: string;
@@ -101,11 +106,18 @@ export async function listAccountBalances(): Promise<AccountBalance[]> {
           .all();
 
   const customTypes = new Map(db.select().from(accountTypes).all().map((t) => [t.id, t]));
-  // NW-7: each balance in the home currency at today's rate; missing rates are asked for in the background.
+  // NW-1: deposits with interest so far, funds, shares and NPS at their latest prices.
+  const balances = new Map(rows.map((account) => [account.id, paise(account.openingBalancePaise + (totals.get(account.id) ?? 0))]));
+  const [depositTerms, funds, markets, schemes] = await Promise.all([listDeposits(), fundValues(balances), marketValues(balances), schemeValues()]);
+  const openDeposits = new Map(depositTerms.filter((d) => !d.closedAt).map((d) => [d.accountId, d]));
+  // NW-7: each value in the home currency at today's rate; missing rates are asked for in the background.
   const now = new Date().toISOString();
   const converter = await homeConverter(rows.map((row) => ({ currency: row.currency, occurredAt: now })));
   return rows.map((account) => {
-    const balance = paise(account.openingBalancePaise + (totals.get(account.id) ?? 0));
+    const balance = balances.get(account.id)!;
+    const deposit = openDeposits.get(account.id);
+    const valued = funds.get(account.id) ?? markets.get(account.id) ?? schemes.get(account.id);
+    const value = valued ? valued.value : deposit ? paise(balance + depositValue(deposit).interest) : balance;
     const anchors = anchorsOf.get(account.id);
     const reconciliation = anchors
       ? reconcile(
@@ -115,10 +127,11 @@ export async function listAccountBalances(): Promise<AccountBalance[]> {
         )
       : null;
     const custom = account.accountTypeId ? customTypes.get(account.accountTypeId) : undefined;
-    const home = converter.toHome(balance, account.currency, now);
+    const home = converter.toHome(value, account.currency, now);
     return {
       account,
       balance,
+      value,
       reconciliation,
       homeValue: home === null ? null : paise(home),
       typeLabel: custom?.name ?? ACCOUNT_TYPE_LABELS[account.type],
@@ -132,7 +145,8 @@ export async function listAccountBalances(): Promise<AccountBalance[]> {
 export const homeValueOf = (b: AccountBalance): number => b.homeValue ?? 0;
 
 /**
- * NW-1: balances are signed, so cards and loans already count as negative.
+ * NW-1: balances are signed, so cards and loans already count as negative;
+ * deposits and investments count at their value today.
  * NW-7: in the home currency; an account with no known rate yet counts as 0
  * (see `missingRates`).
  */
@@ -142,7 +156,7 @@ export function netWorth(balances: readonly AccountBalance[]): Paise {
 
 /** Accounts left out of totals because their currency has no rate yet. */
 export function missingRates(balances: readonly AccountBalance[]): AccountBalance[] {
-  return balances.filter((b) => b.inNetWorth && b.homeValue === null && b.balance !== 0);
+  return balances.filter((b) => b.inNetWorth && b.homeValue === null && b.value !== 0);
 }
 
 export interface TransactionRow {

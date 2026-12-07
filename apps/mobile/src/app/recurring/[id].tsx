@@ -3,7 +3,6 @@ import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import {
-  ACCOUNT_TYPE_LABELS,
   CADENCES,
   CADENCE_LABELS,
   dateOf,
@@ -26,7 +25,7 @@ import { Button, Card, Chip, Chips, ErrorText, Field, MoneyCard, figures, useCol
 import { categoryNames, listCategories, type CategoryNode } from '@/lib/categories';
 import { homeCurrency } from '@/lib/home-currency';
 import { getTransaction, listAccountBalances, type AccountBalance } from '@/lib/ledger';
-import { closeOccurrence, deleteRecurring, dueLabel, getRecurring, recurringAmount, saveRecurring, setRecurringStatus, today } from '@/lib/recurring';
+import { PAYS_INTO_TYPES, closeOccurrence, deleteRecurring, dueLabel, getRecurring, recurringAmount, saveRecurring, setRecurringStatus, today } from '@/lib/recurring';
 import { toError } from '@/lib/errors';
 
 const ORIGIN_LABELS: Record<RecurringPayment['origin'], string> = {
@@ -109,14 +108,14 @@ export default function RecurringDetail() {
     })();
   }, [id, from, isNew]);
 
-  // Decision 0042: what the payment goes into, a spending category or (synced from elsewhere) an investment.
-  // Picking an investment here comes with the investments piece.
+  // Decision 0042: what the payment goes into, an investment or a spending category.
+  const investments = accounts.filter((b) => (PAYS_INTO_TYPES as readonly string[]).includes(b.account.type));
+  const investment = investments.find((b) => b.account.id === categoryId) ?? null;
   const goesInto = (id: string | null) => {
     if (!id) return 'Not set';
     const into = accounts.find((b) => b.account.id === id);
-    return into ? `${into.account.name} · ${ACCOUNT_TYPE_LABELS[into.account.type]}` : (names.get(id) ?? 'Category');
+    return into ? `${into.account.name} · ${into.typeLabel}` : (names.get(id) ?? 'Category');
   };
-  const investment = accounts.find((b) => b.account.id === categoryId) ?? null;
 
   // In the paying account's currency; with no account, the payment's own, else the home currency (decision 0017).
   const currency = accounts.find((b) => b.account.id === accountId)?.account.currency ?? (accountId === null ? item?.currency : undefined) ?? homeCurrency();
@@ -247,6 +246,17 @@ export default function RecurringDetail() {
       <Text style={styles.hint}>A debit to this payee within 3 days of the due date, and within 10% of the amount, marks it paid.</Text>
 
       <Text style={styles.label}>Goes into</Text>
+      {investments.length > 0 && (
+        <>
+          <Text style={styles.subLabel}>Investments and savings</Text>
+          <Chips>
+            {investments.map((b) => (
+              <Chip key={b.account.id} label={b.account.name} selected={categoryId === b.account.id} onPress={() => setCategoryId(b.account.id)} />
+            ))}
+          </Chips>
+          <Text style={styles.subLabel}>Spending category</Text>
+        </>
+      )}
       <Chips>
         <Chip
           label={categoryId && !investment ? (names.get(categoryId) ?? 'Category') : 'Pick a category'}
@@ -255,7 +265,11 @@ export default function RecurringDetail() {
         />
         {categoryId && <Chip label="Clear" selected={false} onPress={() => setCategoryId(null)} />}
       </Chips>
-      {investment ? <Text style={styles.hint}>{`Each payment goes into ${investment.account.name}.`}</Text> : null}
+      <Text style={styles.hint}>
+        {investment
+          ? `Each payment counts as money moved into ${investment.account.name}, not spending.`
+          : 'An RD, PPF or fund SIP you track is linked by itself when its payee and amount fit. Not listed? Add it first, then pick it here.'}
+      </Text>
 
       {error && <ErrorText>{error}</ErrorText>}
       <View style={styles.actions}>
@@ -330,6 +344,7 @@ const useStyles = makeStyles((colors) => ({
   label: { fontSize: 13, color: colors.muted, marginBottom: 6, marginTop: 16 },
   date: { marginTop: 16 },
   hint: { fontSize: 12, color: colors.muted, marginTop: 6, lineHeight: 17 },
+  subLabel: { fontSize: 12, color: colors.muted, marginBottom: 6, marginTop: 4 },
   actions: { marginTop: 24, gap: 10 },
   remove: { alignSelf: 'center', minHeight: 44, justifyContent: 'center', paddingHorizontal: 16 },
   removeText: { fontSize: 14, fontWeight: '600', color: colors.danger },
