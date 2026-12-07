@@ -2,14 +2,21 @@ import { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
-import { startOfDate, type CurrencyCode } from '@money-plant/core';
+import { isBalanceScheme, startOfDate, type AccountType, type CurrencyCode } from '@money-plant/core';
+import type { LocalDeposit, LocalHolding } from '@money-plant/db-schema';
 import { accountLabel } from '@/components/account-picker';
 import { formatAmount, formatDate, formatDay, formatSummary, formatTime } from '@/components/format';
+import { FundView } from '@/components/fund-view';
+import { DepositCard, HoldingsCard } from '@/components/investment-cards';
 import { TransactionItem } from '@/components/transaction-item';
 import { Button, ErrorText, MoneyCard, figures, makeStyles, radius, useColors } from '@/components/ui';
 import { deleteAccount } from '@/lib/accounts';
 import { cardCycle, type CardCycle } from '@/lib/cards';
+import { marketValues, type MarketAccountValue } from '@/lib/demat';
+import { getDeposit } from '@/lib/deposits';
 import { onLedgerChange } from '@/lib/events';
+import { fundPage, type FundPage } from '@/lib/fund-chart';
+import { fundValues, listHoldings, type FundValue } from '@/lib/funds';
 import { homeCurrency } from '@/lib/home-currency';
 import { accountHistory, adoptBankBalance, listAccountBalances, listAccountTransactions, type AccountBalance, type TransactionRow } from '@/lib/ledger';
 import { statementTargets } from '@/lib/statements';
@@ -28,6 +35,31 @@ interface Loaded {
   monthEnd: number;
   firstEntryAt: string | null;
   cycle: CardCycle | null;
+  /** An FD, RD or savings scheme's terms (NW-2, NW-6). */
+  deposit: LocalDeposit | null;
+  /** A mutual fund from a CAS, with its value and page (NW-3). */
+  fund: { holding: LocalHolding; value: FundValue; page: FundPage } | null;
+  /** A demat or NPS account's holdings at their latest prices (NW-5, NW-6). */
+  market: MarketAccountValue | null;
+}
+
+const DEPOSIT_TYPES: readonly AccountType[] = ['fd', 'rd', 'savings_scheme'];
+const INVESTMENT_TYPES: readonly AccountType[] = [...DEPOSIT_TYPES, 'mutual_fund', 'stock', 'nps'];
+
+/** The investment parts of an account's page, read only for the types that have them. */
+async function loadInvestment(balance: AccountBalance | null): Promise<Pick<Loaded, 'deposit' | 'fund' | 'market'>> {
+  const none = { deposit: null, fund: null, market: null };
+  if (!balance) return none;
+  const { id, type } = balance.account;
+  const own = new Map([[id, balance.balance]]);
+  if (DEPOSIT_TYPES.includes(type)) return { ...none, deposit: await getDeposit(id) };
+  if (type === 'stock' || type === 'nps') return { ...none, market: (await marketValues(own)).get(id) ?? null };
+  if (type !== 'mutual_fund') return none;
+  const holding = (await listHoldings()).find((h) => h.accountId === id);
+  if (!holding) return none;
+  const [values, page] = await Promise.all([fundValues(own), fundPage(id, balance.balance)]);
+  const value = values.get(id);
+  return { ...none, fund: value && page ? { holding, value, page } : null };
 }
 
 /** Only the month shown is read from the database. */
@@ -36,8 +68,8 @@ async function load(id: string, month: Date): Promise<Loaded> {
   const to = monthStart(month, 1).toISOString();
   const [balances, rows, history] = await Promise.all([listAccountBalances(), listAccountTransactions(id, { from, to }), accountHistory(id, to)]);
   const balance = balances.find((b) => b.account.id === id) ?? null;
-  const cycle = balance?.account.type === 'credit_card' ? await cardCycle(id) : null;
-  return { balance, rows, monthEnd: history.balanceBefore, firstEntryAt: history.firstEntryAt, cycle };
+  const [cycle, investment] = await Promise.all([balance?.account.type === 'credit_card' ? cardCycle(id) : null, loadInvestment(balance)]);
+  return { balance, rows, monthEnd: history.balanceBefore, firstEntryAt: history.firstEntryAt, cycle, ...investment };
 }
 
 const legOf = (row: TransactionRow, id: string) => row.legs.find((l) => l.accountId === id)?.amount ?? 0;
@@ -46,7 +78,8 @@ const legOf = (row: TransactionRow, id: string) => row.legs.find((l) => l.accoun
  * NW-4, LED-7, LED-12 (decision 0015): one account. Its balance and whether
  * it matches the bank, a card's bill and cycle, the month's money in and out,
  * and its entries by day with the balance after each day, a month at a time.
- * Deposits, funds and shares get pages of their own when they move over.
+ * NW-2, NW-5, NW-6: deposits show their terms and interest, demat and NPS
+ * accounts their holdings. NW-3: a fund from a CAS has a page of its own.
  */
 export default function AccountPage() {
   const colors = useColors();
@@ -74,8 +107,10 @@ export default function AccountPage() {
       </View>
     );
   }
-  const { account, balance, reconciliation, typeLabel, liability, homeValue } = data.balance;
+  const { account, balance, value, reconciliation, typeLabel, liability, homeValue } = data.balance;
   const currency = account.currency;
+  const investment = INVESTMENT_TYPES.includes(account.type);
+  const passbook = !!data.deposit && isBalanceScheme(data.deposit.kind);
   const isCard = account.type === 'credit_card';
   const canImport = statementTargets([data.balance]).length > 0;
   const owed = liability && balance <= 0;
@@ -103,6 +138,12 @@ export default function AccountPage() {
     running -= legOf(row, account.id);
   }
 
+  const footer = (
+    <View style={styles.footer}>
+      <Button title="Delete account" variant="secondary" onPress={confirmDelete} />
+    </View>
+  );
+
   function confirmDelete() {
     Alert.alert('Delete account?', `${account.name} will be removed from all your devices. Its entries stay in Activity.`, [
       { text: 'Cancel', style: 'cancel' },
@@ -115,6 +156,8 @@ export default function AccountPage() {
       },
     ]);
   }
+
+  if (data.fund) return <FundView balance={data.balance} fund={data.fund} page={data.fund.page} footer={footer} />;
 
   return (
     <SectionList
@@ -131,9 +174,9 @@ export default function AccountPage() {
               <Text style={styles.heroMuted}>
                 {[typeLabel, account.institution, account.last4 ? `••${account.last4}` : null].filter(Boolean).join(' · ')}
               </Text>
-              <Text style={styles.heroLabel}>{owed ? 'You owe' : liability ? 'In credit' : 'Balance'}</Text>
+              <Text style={styles.heroLabel}>{owed ? 'You owe' : liability ? 'In credit' : investment ? 'Worth today' : 'Balance'}</Text>
               <Text style={styles.heroAmount} numberOfLines={1} adjustsFontSizeToFit>
-                {formatAmount(owed ? -balance : balance, currency)}
+                {formatAmount(owed ? -balance : investment ? value : balance, currency)}
               </Text>
               {currency !== homeCurrency() && homeValue !== null && <Text style={styles.heroMuted}>About {formatSummary(Math.abs(homeValue))} today</Text>}
               {reconciliation && <Reconciled reconciliation={reconciliation} currency={currency} card={isCard} />}
@@ -150,8 +193,13 @@ export default function AccountPage() {
             </View>
           </MoneyCard>
 
+          {DEPOSIT_TYPES.includes(account.type) && <DepositCard accountId={account.id} deposit={data.deposit} balance={balance} value={value} />}
+          {data.market && <HoldingsCard market={data.market} />}
           <View style={styles.actions}>
-            <PillButton title="Set balance" onPress={() => router.push(`/account/balance?id=${account.id}`)} />
+            {/* A deposit's balance follows its terms, and holdings' from their statement; a passbook scheme's is typed in. */}
+            {((!data.deposit && !data.market) || passbook) && (
+              <PillButton title={passbook ? 'Update from passbook' : 'Set balance'} onPress={() => router.push(`/account/balance?id=${account.id}`)} />
+            )}
             <PillButton title="Edit details" onPress={() => router.push(`/account/details?id=${account.id}`)} />
           </View>
           {(isCard || canImport || reconciliation?.flagged) && (
@@ -222,11 +270,7 @@ export default function AccountPage() {
         </View>
       )}
       ListEmptyComponent={<Text style={styles.meta}>No entries this month.</Text>}
-      ListFooterComponent={
-        <View style={styles.footer}>
-          <Button title="Delete account" variant="secondary" onPress={confirmDelete} />
-        </View>
-      }
+      ListFooterComponent={footer}
     />
   );
 }

@@ -9,17 +9,21 @@ import {
   balanceAnchors,
   budgetCarries,
   budgets,
+  deposits,
   fromRemoteAccount,
   fromRemoteAccountType,
   fromRemoteAnchor,
   fromRemoteBudget,
   fromRemoteBudgetCarry,
+  fromRemoteDeposit,
+  fromRemoteHolding,
   fromRemoteItemLink,
   fromRemotePersonIdentifier,
   fromRemoteRecurring,
   fromRemoteRule,
   fromRemoteSharedItem,
   fromRemoteTransaction,
+  holdings,
   itemLinks,
   newSince,
   nextCursor,
@@ -34,6 +38,8 @@ import {
   toRemoteAnchor,
   toRemoteBudget,
   toRemoteBudgetCarry,
+  toRemoteDeposit,
+  toRemoteHolding,
   toRemoteItemLink,
   toRemotePersonIdentifier,
   toRemoteRecurring,
@@ -46,6 +52,8 @@ import {
   type RemoteBalanceAnchor,
   type RemoteBudget,
   type RemoteBudgetCarry,
+  type RemoteDeposit,
+  type RemoteHolding,
   type RemoteItemLink,
   type RemotePersonIdentifier,
   type RemoteRecurring,
@@ -72,6 +80,8 @@ const BUDGETS_CURSOR = 'sync.budgets.cursor';
 const BUDGET_CARRIES_CURSOR = 'sync.budget_carries.cursor';
 const RECURRING_CURSOR = 'sync.recurring.cursor';
 const RULES_CURSOR = 'sync.rules.cursor';
+const DEPOSITS_CURSOR = 'sync.deposits.cursor';
+const HOLDINGS_CURSOR = 'sync.holdings.cursor';
 const PERSON_IDENTIFIERS_CURSOR = 'sync.person_identifiers.cursor';
 const SHARED_ITEMS_CURSOR = 'sync.shared_items.cursor';
 const ITEM_LINKS_CURSOR = 'sync.item_links.cursor';
@@ -408,6 +418,34 @@ async function pullRecurring(): Promise<number> {
   });
 }
 
+/** NW-2, NW-6: the terms of FDs, RDs and savings schemes, one row per account. */
+async function pushDeposits(): Promise<number> {
+  const db = await getDb();
+  return pushSimple('deposits', db.select().from(deposits).where(eq(deposits.dirty, 1)).all(), toRemoteDeposit, (row) =>
+    db.update(deposits).set({ dirty: 0 }).where(and(eq(deposits.id, row.id), eq(deposits.rev, row.rev))).run(),
+  );
+}
+
+/** NW-3, NW-5, NW-6: what a fund, demat or NPS account holds, from its statement. */
+async function pushHoldings(): Promise<number> {
+  const db = await getDb();
+  return pushSimple('holdings', db.select().from(holdings).where(eq(holdings.dirty, 1)).all(), toRemoteHolding, (row) =>
+    db.update(holdings).set({ dirty: 0 }).where(and(eq(holdings.id, row.id), eq(holdings.rev, row.rev))).run(),
+  );
+}
+
+async function pullDeposits(): Promise<number> {
+  const db = await getDb();
+  return pullTable<RemoteDeposit>('deposits', '*', DEPOSITS_CURSOR, (rows) => {
+    for (const row of rows) {
+      const local = db.select({ dirty: deposits.dirty }).from(deposits).where(eq(deposits.id, row.id)).get();
+      if (local?.dirty === 1) continue;
+      const incoming = fromRemoteDeposit(row);
+      db.insert(deposits).values(incoming).onConflictDoUpdate({ target: deposits.id, set: incoming }).run();
+    }
+  });
+}
+
 async function pushPersonIdentifiers(): Promise<number> {
   const db = await getDb();
   return pushSimple('person_identifiers', db.select().from(personIdentifiers).where(eq(personIdentifiers.dirty, 1)).all(), toRemotePersonIdentifier, (row) =>
@@ -458,6 +496,18 @@ async function pullPersonIdentifiers(): Promise<number> {
       if (local?.dirty === 1) continue;
       const incoming = fromRemotePersonIdentifier(row);
       db.insert(personIdentifiers).values(incoming).onConflictDoUpdate({ target: personIdentifiers.id, set: incoming }).run();
+    }
+  });
+}
+
+async function pullHoldings(): Promise<number> {
+  const db = await getDb();
+  return pullTable<RemoteHolding>('holdings', '*', HOLDINGS_CURSOR, (rows) => {
+    for (const row of rows) {
+      const local = db.select({ dirty: holdings.dirty }).from(holdings).where(eq(holdings.id, row.id)).get();
+      if (local?.dirty === 1) continue;
+      const incoming = fromRemoteHolding(row);
+      db.insert(holdings).values(incoming).onConflictDoUpdate({ target: holdings.id, set: incoming }).run();
     }
   });
 }
@@ -535,7 +585,9 @@ export async function countWaiting(): Promise<number> {
     dirtyIn(recurring, eq(recurring.dirty, 1)) +
     dirtyIn(personIdentifiers, eq(personIdentifiers.dirty, 1)) +
     dirtyIn(sharedItems, or(eq(sharedItems.dirty, 1), isNotNull(sharedItems.myAnswer))) +
-    dirtyIn(itemLinks, eq(itemLinks.dirty, 1))
+    dirtyIn(itemLinks, eq(itemLinks.dirty, 1)) +
+    dirtyIn(deposits, eq(deposits.dirty, 1)) +
+    dirtyIn(holdings, eq(holdings.dirty, 1))
   );
 }
 
@@ -586,8 +638,8 @@ async function wipeIfClearedElsewhere(clearedAt: unknown): Promise<void> {
 /**
  * Pushes this phone's changes, then pulls everyone else's (ACC-3). Account
  * types, accounts, category rules, entries, balance checks, budgets,
- * recurring payments, people's identifiers, shared items and item links for
- * now; the other tables join in reference order as they move over from v1.
+ * recurring payments, deposits, holdings, people's identifiers, shared items
+ * and item links for now; the other tables join in reference order as they move over from v1.
  * Concurrent calls share one run. A failure still reaches the caller;
  * offline, a retry is also scheduled.
  */
@@ -601,8 +653,8 @@ export function syncNow(): Promise<SyncResult> {
       const me = data.session.user.id;
       await wipeIfClearedElsewhere(data.session.user.user_metadata?.data_cleared_at);
       await ensureDefaultCategories();
-      // Reference order: accounts point at account types; rules, entries, budgets, recurring payments and
-      // identifiers at accounts; balance checks at entries' sources; item links at items, people and entries.
+      // Reference order: accounts point at account types; rules, entries, budgets, recurring payments, deposits,
+      // holdings and identifiers at accounts; balance checks at entries' sources; item links at items, people and entries.
       const pushed =
         (await pushAccountTypes()) +
         (await pushAccounts()) +
@@ -612,6 +664,8 @@ export function syncNow(): Promise<SyncResult> {
         (await pushBudgets()) +
         (await pushBudgetCarries()) +
         (await pushRecurring()) +
+        (await pushDeposits()) +
+        (await pushHoldings()) +
         (await pushPersonIdentifiers()) +
         (await pushSharedItems(me)) +
         (await pushItemLinks());
@@ -624,6 +678,8 @@ export function syncNow(): Promise<SyncResult> {
         (await pullBudgets()) +
         (await pullBudgetCarries()) +
         (await pullRecurring()) +
+        (await pullDeposits()) +
+        (await pullHoldings()) +
         (await pullPersonIdentifiers()) +
         (await pullSharedItems()) +
         (await dropHiddenItems(me)) +
