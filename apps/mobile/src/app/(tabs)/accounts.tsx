@@ -141,6 +141,7 @@ export default function Accounts() {
       ListFooterComponent={
         <View style={styles.actions}>
           <Button title="Add account" variant="secondary" onPress={() => router.push('/add-account')} />
+          <Button title="Import investments" variant="secondary" onPress={() => router.push('/cas-import')} />
         </View>
       }
     />
