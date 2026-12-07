@@ -69,6 +69,22 @@ export function formatSummary(amount: number, currency: CurrencyCode = homeCurre
   return formatWhole(amount, currency);
 }
 
+/**
+ * A number kept as an integer scaled by 10^4 (fund units, NAVs, prices), as
+ * "1,234.5678", rounded half up to `maxDecimals` and padded to `minDecimals`,
+ * without floating point.
+ */
+export function formatE4(e4: number, maxDecimals: number, minDecimals = 0): string {
+  const drop = 10 ** (4 - maxDecimals);
+  const sign = e4 < 0 ? '-' : '';
+  const rounded = Math.floor((Math.abs(e4) + drop / 2) / drop);
+  const scale = 10 ** maxDecimals;
+  const whole = Math.floor(rounded / scale).toLocaleString('en-IN');
+  let fraction = maxDecimals > 0 ? String(rounded % scale).padStart(maxDecimals, '0') : '';
+  while (fraction.length > minDecimals && fraction.endsWith('0')) fraction = fraction.slice(0, -1);
+  return `${sign}${whole}${fraction ? `.${fraction}` : ''}`;
+}
+
 /** About how long checking `count` entries in Review takes, at a few seconds each. */
 export function reviewTime(count: number): string {
   const minutes = Math.round((count * 8) / 60);
