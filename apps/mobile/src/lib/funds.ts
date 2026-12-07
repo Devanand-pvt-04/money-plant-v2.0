@@ -1,32 +1,46 @@
 import * as Crypto from 'expo-crypto';
-import { and, eq, gte, inArray, isNull, lt } from 'drizzle-orm';
+import { and, eq, gte, inArray, isNull, lt, sql } from 'drizzle-orm';
 import {
   addDays,
+  casDate,
+  casHoldings as casHoldingsOf,
   dateKey,
   dateOf,
   paise,
+  pairFlows,
   scaleDecimal,
+  shortSchemeName,
   startOfDate,
   holdingValue,
   sipFundFor,
   firstWeekday,
   navFrom,
   DEFAULT_NAV_LAG,
+  learnNavLag,
+  FLOW_DAYS_AFTER,
+  FLOW_DAYS_BEFORE,
+  type CasStatement,
+  type CasTransaction,
+  type DematStatement,
+  type FlowCandidate,
   type FundValue,
   type DateKey,
   type NavLag,
   type NavPoint,
   type Paise,
 } from '@money-plant/core';
-import { accounts, holdings, navAfter, navs, postings, transactions, type LocalHolding } from '@money-plant/db-schema';
+import { accounts, fundTransactions, holdings, navAfter, navs, postings, transactions, type LocalHolding } from '@money-plant/db-schema';
 import type { LedgerPosting, LedgerTransaction } from '@money-plant/matcher';
 import { getDb } from './db';
 import { notifyLedgerChange } from './events';
+import { derivedId } from './ids';
 import { kvGet, kvSet } from './kv';
-import { loadTransactions, writeTransaction } from './ledger-store';
+import { loadTransactions, rebaseOpening, setBalanceRef, writeTransaction } from './ledger-store';
+import { PdfError, sendPdf, type PdfFile } from './pdf-service';
 import { supabase } from './supabase';
 
 const today = () => dateKey(new Date());
+const now = () => new Date().toISOString();
 const NAV_FETCHED_KEY = 'funds.nav.fetched';
 const NAV_EVERY_MS = 6 * 60 * 60_000;
 const ORDERS_FETCHED_KEY = 'funds.nav_after.fetched';
@@ -36,7 +50,22 @@ const lagKey = (accountId: string) => `funds.nav_lag.${accountId}`;
 /** The key a holding's NAVs are kept under: its AMFI code, or its ISIN. */
 const schemeKey = (h: { amfiCode: string | null; isin: string | null }) => h.amfiCode ?? h.isin;
 
-export type { FundValue } from '@money-plant/core';
+/** NW-3, NW-5: reads a CAS PDF through the parse-cas edge function: funds from CAMS or KFinTech, or a demat statement from NSDL or CDSL. */
+export async function readCas(file: PdfFile, password: string): Promise<CasStatement | DematStatement> {
+  const data = await sendPdf<CasStatement | DematStatement>('parse-cas', file, password);
+  if ('kind' in data && data.kind === 'demat') {
+    if (!Array.isArray(data.accounts)) throw new PdfError('not_a_cas');
+    return data;
+  }
+  if (!Array.isArray((data as CasStatement).folios)) throw new PdfError('not_a_cas');
+  return data as CasStatement;
+}
+
+export type { CasHolding, FundValue } from '@money-plant/core';
+export { shortSchemeName };
+
+/** The schemes still held, as of the statement's end (casHoldings in core). */
+export const casHoldings = (statement: CasStatement) => casHoldingsOf(statement, today());
 
 /**
  * Accounts that hold the user's money and can pay into a fund, so not funds,
@@ -96,7 +125,146 @@ export function toTransfer(db: Awaited<ReturnType<typeof getDb>>, tx: LedgerTran
   });
 }
 
-// CAS import (NW-3) hooks in here once statement import brings the PDF picker and parser service.
+const candidateOf = ({ tx, leg }: { tx: LedgerTransaction; leg: LedgerPosting }): FlowCandidate => ({
+  id: tx.id,
+  on: dateOf(tx.occurredAt),
+  amount: paise(Math.abs(leg.amount)),
+  direction: leg.amount < 0 ? 'in' : 'out',
+  counterparty: tx.counterparty,
+});
+
+export interface CasImportResult {
+  funds: number;
+  added: number;
+  matched: number;
+}
+
+/**
+ * NW-3: saves a CAS's holdings, one mutual fund account per scheme and folio
+ * (ids both phones derive alike, so importing again updates them).
+ * - Each fund's balance is its cost on the statement's end date, so later
+ *   SIPs add to it.
+ * - Purchases and redemptions in the statement are matched to bank debits
+ *   and credits already in the ledger and become transfers, so investing
+ *   stops counting as spending.
+ */
+export async function importCas(statement: CasStatement): Promise<CasImportResult> {
+  const db = await getDb();
+  const items = casHoldings(statement);
+  const accountOf = new Map<string, string>();
+  let added = 0;
+
+  for (const item of items) {
+    const accountId = await derivedId(`fund-account:${item.key}`);
+    const id = await derivedId(`fund:${item.key}`);
+    accountOf.set(item.key, accountId);
+    const existing = db.select().from(accounts).where(eq(accounts.id, accountId)).get();
+    if (!existing || existing.deletedAt) {
+      // Funds are in rupees (decision 0017).
+      const values = { type: 'mutual_fund' as const, name: shortSchemeName(item.scheme), institution: item.amc, currency: 'INR', deletedAt: null, dirty: 1 };
+      db.insert(accounts)
+        .values({ id: accountId, ...values, openingBalancePaise: 0, createdAt: now() })
+        .onConflictDoUpdate({ target: accounts.id, set: { ...values, rev: sql`${accounts.rev} + 1` } })
+        .run();
+      added++;
+    }
+    const values = {
+      accountId,
+      scheme: item.scheme,
+      isin: item.isin,
+      amfiCode: item.amfiCode,
+      folio: item.folio,
+      amc: item.amc,
+      unitsE4: item.unitsE4,
+      costPaise: item.cost,
+      navE4: item.navE4,
+      navDate: item.navDate,
+      asOf: item.asOf,
+      sipPaise: item.sip?.amount ?? null,
+      sipDay: item.sip?.day ?? null,
+      deletedAt: null,
+      dirty: 1,
+    };
+    db.insert(holdings)
+      .values({ id, ...values, createdAt: now() })
+      .onConflictDoUpdate({ target: holdings.id, set: { ...values, rev: sql`${holdings.rev} + 1` } })
+      .run();
+    // Decision 0015: the statement's transactions, for the fund's chart and history. A newer statement replaces them.
+    const kept = item.transactions
+      .map((t) => ({ ...t, on: casDate(t.date) }))
+      .filter((t): t is CasTransaction & { on: DateKey; type: string } => t.on !== null && !!t.type);
+    db.transaction((t) => {
+      t.delete(fundTransactions).where(eq(fundTransactions.accountId, accountId)).run();
+      for (const row of kept) {
+        t.insert(fundTransactions)
+          .values({ id: Crypto.randomUUID(), accountId, date: row.on, type: row.type.slice(0, 40), amount: row.amount, units: row.units, nav: row.nav })
+          .run();
+      }
+    });
+  }
+
+  // A scheme in a folio this statement covers, but no longer listed with units, was sold in full.
+  const folios = new Set(statement.folios.map((f) => f.folio).filter((f): f is string => !!f));
+  const end = items.map((i) => i.asOf).sort().pop();
+  const imported = new Set(accountOf.values());
+  for (const old of await listHoldings()) {
+    if (!end || !old.folio || !folios.has(old.folio) || old.asOf >= end || imported.has(old.accountId)) continue;
+    db.update(holdings).set({ unitsE4: 0, costPaise: 0, asOf: end, sipPaise: null, sipDay: null, dirty: 1, rev: sql`${holdings.rev} + 1` }).where(eq(holdings.id, old.id)).run();
+    setBalanceRef(db, old.accountId, { kind: 'user', balance: paise(0), at: startOfDate(addDays(end, 1)).toISOString() });
+    rebaseOpening(db, old.accountId);
+  }
+
+  // Purchases and redemptions on the statement, matched to entries already in the ledger.
+  const flows = items.flatMap((item) => item.flows.map((flow) => ({ ...flow, key: item.key, amc: item.amc })));
+  let matched = 0;
+  if (flows.length > 0) {
+    const dates = flows.map((f) => f.date).sort();
+    const entries = bankEntries(db, addDays(dates[0]!, -FLOW_DAYS_BEFORE), addDays(dates[dates.length - 1]!, FLOW_DAYS_AFTER));
+    const byId = new Map(entries.map((entry) => [entry.tx.id, entry]));
+    for (const pair of pairFlows(flows, entries.map(candidateOf))) {
+      const entry = byId.get(pair.candidateId)!;
+      toTransfer(db, entry.tx, entry.leg, pair.parts.map((part) => ({ accountId: accountOf.get(part.key)!, amount: part.amount })));
+      matched++;
+    }
+  }
+
+  // Decision 0031: which day's NAV each fund gave its SIPs, from the purchases matched to payments into it.
+  for (const item of items) {
+    const accountId = accountOf.get(item.key)!;
+    const purchases = item.flows.filter((f) => f.direction === 'in').map((f) => ({ date: f.date, amount: f.amount }));
+    if (purchases.length === 0) continue;
+    const dates = purchases.map((p) => p.date).sort();
+    const payments = db
+      .select({ occurredAt: transactions.occurredAt, amount: postings.amountPaise })
+      .from(postings)
+      .innerJoin(transactions, eq(transactions.id, postings.transactionId))
+      .where(
+        and(
+          isNull(transactions.deletedAt),
+          eq(postings.accountId, accountId),
+          gte(transactions.occurredAt, startOfDate(addDays(dates[0]!, -FLOW_DAYS_BEFORE)).toISOString()),
+          lt(transactions.occurredAt, startOfDate(addDays(dates[dates.length - 1]!, 1)).toISOString()),
+        ),
+      )
+      .all()
+      .filter((row) => row.amount > 0)
+      .map((row) => ({ on: dateOf(row.occurredAt), amount: paise(row.amount) }));
+    const lag = learnNavLag(purchases, payments);
+    if (lag !== null) await kvSet(lagKey(accountId), String(lag));
+  }
+
+  // The balance on the statement's end date is the cost of the units held then.
+  for (const item of items) {
+    const accountId = accountOf.get(item.key)!;
+    setBalanceRef(db, accountId, { kind: 'user', balance: item.cost, at: startOfDate(addDays(item.asOf, 1)).toISOString() });
+    rebaseOpening(db, accountId);
+  }
+
+  await kvSet(NAV_FETCHED_KEY, '');
+  await refreshFunds();
+  notifyLedgerChange();
+  return { funds: items.length, added, matched };
+}
 
 /** Mutual fund holdings whose account still exists: one per mutual_fund account (NW-3). */
 export async function listHoldings(): Promise<LocalHolding[]> {
