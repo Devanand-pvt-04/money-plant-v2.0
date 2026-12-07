@@ -66,6 +66,7 @@ export default function Settings() {
           </View>
         </View>
         <Link icon="tag" title="Categories" href="/categories" />
+        <Link icon="repeat" title="Recurring payments" href="/recurring" />
       </Card>
 
       <SectionTitle>Your data</SectionTitle>
