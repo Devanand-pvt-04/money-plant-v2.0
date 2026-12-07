@@ -11,7 +11,7 @@ How Money Plant keeps each person's money data private, what is checked before e
 | Secrets | The service role key, AI keys (Groq, Cloudflare), CAS token and SMTP password live only in Supabase. The anon key in the app is public by design |
 | Phone | SQLCipher-encrypted database, app lock, window hidden in recent apps, raw SMS never leaves the phone, Android's cloud backup of app data turned off (`allowBackup: false`) |
 | Sign-in | Email OTP that expires in 10 minutes, at most one code a minute per address. v1 lets only invited emails sign up (decision 0016); v2 opens sign-up to anyone behind a captcha and per-user rate limits (decision 0045, ACC-8) |
-| Rate limits | Required on every edge function (decision 0045). Not built yet: none of the functions moved from v1 limits calls per user |
+| Rate limits | Required on every edge function (decision 0045). The PDF functions (parse-statement, parse-cas) allow 20 PDFs an hour per person between them, counted in `pdf_usage`. The other functions don't limit calls per user yet |
 
 ## Checked before every PR
 
