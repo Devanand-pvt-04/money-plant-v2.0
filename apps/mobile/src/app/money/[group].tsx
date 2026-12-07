@@ -117,8 +117,16 @@ function Funds({ rows, holdings, values }: { rows: AccountBalance[]; holdings: L
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
-      {/* An "Import CAS" header button hooks in here with CAS import, after statement import. */}
-      <Stack.Screen options={{ title: 'Mutual funds' }} />
+      <Stack.Screen
+        options={{
+          title: 'Mutual funds',
+          headerRight: () => (
+            <Pressable accessibilityRole="button" onPress={() => router.push('/cas-import')} style={styles.headerButton}>
+              <Text style={styles.headerButtonText}>Import CAS</Text>
+            </Pressable>
+          ),
+        }}
+      />
       <MoneyCard>
         <Text style={styles.heroMuted}>Current value</Text>
         <Text style={styles.heroAmount}>{formatSummary(worth, 'INR')}</Text>
@@ -230,4 +238,6 @@ const useStyles = makeStyles((colors) => ({
   amount: { fontSize: 15, fontWeight: '600', color: colors.text, ...figures },
   values: { alignItems: 'flex-end' },
   footnote: { fontSize: 12, color: colors.muted, textAlign: 'center' },
+  headerButton: { height: 36, paddingHorizontal: 12, borderRadius: 18, borderWidth: 1, borderColor: colors.border, justifyContent: 'center' },
+  headerButtonText: { fontSize: 13, fontWeight: '600', color: colors.text },
 }));
