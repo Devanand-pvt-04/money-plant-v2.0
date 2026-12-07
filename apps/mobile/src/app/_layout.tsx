@@ -110,6 +110,7 @@ export default function RootLayout() {
           <Stack.Screen name="item/[id]" options={headed('')} />
           <Stack.Screen name="split" options={{ ...headed('Split a bill'), presentation: 'modal' }} />
           <Stack.Screen name="settle" options={{ ...headed('Settle up'), presentation: 'modal' }} />
+          <Stack.Screen name="friends" options={headed('Friends')} />
         </Stack.Protected>
         <Stack.Protected guard={signedIn && !ready}>
           <Stack.Screen name="consent" />
