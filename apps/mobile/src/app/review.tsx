@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
 import { Alert, FlatList, Pressable, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Feather from '@expo/vector-icons/Feather';
 import { REVIEW_REASON_LABELS } from '@money-plant/matcher';
 import { describePattern, shouldOfferAutoConfirm, shouldOfferPause, widenedPattern, type PatternMatch, type Rule } from '@money-plant/categoriser';
+import { SwipeRow } from '@/components/swipe-row';
 import { Button, Initial, MoneyCard, ProgressBar, figures, radius, useColors, makeStyles } from '@/components/ui';
 import { formatDate, formatDay, formatHome, formatTime, reviewTime } from '@/components/format';
 import { displayAmount, transactionTitle } from '@/components/transaction-item';
@@ -238,14 +240,15 @@ export default function Review() {
   const showBar = active === 'all' && ready.length >= 2;
 
   return (
-    <>
+    // The swipeable rows need the gesture handler around them.
+    <GestureHandlerRootView style={styles.screen}>
       {picker}
       <FlatList
         data={items}
         keyExtractor={(item) => item.key}
         contentContainerStyle={[styles.list, showBar && { paddingBottom: 96 + insets.bottom }]}
         ListHeaderComponent={header}
-        ListFooterComponent={items.length > 0 ? <Text style={styles.hint}>Tap the tick when an entry looks right · hold one that wasn't a real payment</Text> : undefined}
+        ListFooterComponent={items.length > 0 ? <Text style={styles.hint}>Swipe right to confirm · swipe left if it wasn&apos;t a real payment</Text> : undefined}
         ListEmptyComponent={
           nothing ? (
             <View style={styles.done}>
@@ -270,7 +273,7 @@ export default function Review() {
           <Button title={`Confirm the ${ready.length} with a category`} onPress={confirmReady} />
         </View>
       )}
-    </>
+    </GestureHandlerRootView>
   );
 }
 
@@ -306,45 +309,53 @@ function ReviewRow({
   const meta = [!isTransfer && legs[0] ? legs[0].accountName : null, formatTime(tx.occurredAt), why ?? reason].filter(Boolean).join(' · ');
   return (
     <View style={[styles.rowWrap, first && styles.rowFirst, last && styles.rowLast]}>
-      <View style={[styles.row, !first && styles.divided]}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityHint="Opens the entry"
-          onPress={() => router.push(`/transaction/${tx.id}`)}
-          onLongPress={isTransfer ? undefined : confirmRemove}
-          style={styles.main}
-        >
-          <Initial name={title} />
-          <View style={styles.grow}>
-            <View style={styles.titleLine}>
-              <Text style={styles.title} numberOfLines={1}>
-                {title}
-              </Text>
-              <Text style={[styles.amount, { color: amount.color }]}>{amount.text}</Text>
-            </View>
-            <Text style={styles.meta} numberOfLines={1}>
-              {meta}
-            </Text>
-          </View>
-        </Pressable>
-        <View style={styles.chips}>
-          {isTransfer ? null : row.category ? (
-            <Chip label={row.category.name} caret onPress={change} />
-          ) : (
-            <Chip label="Pick category" caret tone="warning" onPress={change} />
-          )}
-          <View style={styles.grow} />
+      <SwipeRow
+        acceptLabel={isTransfer ? 'Transfer' : 'Looks right'}
+        onAccept={() => void accept()}
+        otherLabel={isTransfer ? undefined : 'Remove'}
+        onOther={isTransfer ? undefined : confirmRemove}
+        otherDestructive
+      >
+        <View style={[styles.row, !first && styles.divided]}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={isTransfer ? 'Yes, a transfer' : 'Looks right'}
-            hitSlop={4}
-            onPress={() => void accept()}
-            style={({ pressed }) => [styles.check, (row.category || isTransfer) && styles.checkReady, pressed && styles.checkPressed]}
+            accessibilityHint="Opens the entry"
+            onPress={() => router.push(`/transaction/${tx.id}`)}
+            onLongPress={isTransfer ? undefined : confirmRemove}
+            style={styles.main}
           >
-            <Feather name="check" size={18} color={row.category || isTransfer ? colors.primary : colors.muted} />
+            <Initial name={title} />
+            <View style={styles.grow}>
+              <View style={styles.titleLine}>
+                <Text style={styles.title} numberOfLines={1}>
+                  {title}
+                </Text>
+                <Text style={[styles.amount, { color: amount.color }]}>{amount.text}</Text>
+              </View>
+              <Text style={styles.meta} numberOfLines={1}>
+                {meta}
+              </Text>
+            </View>
           </Pressable>
+          <View style={styles.chips}>
+            {isTransfer ? null : row.category ? (
+              <Chip label={row.category.name} caret onPress={change} />
+            ) : (
+              <Chip label="Pick category" caret tone="warning" onPress={change} />
+            )}
+            <View style={styles.grow} />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={isTransfer ? 'Yes, a transfer' : 'Looks right'}
+              hitSlop={4}
+              onPress={() => void accept()}
+              style={({ pressed }) => [styles.check, (row.category || isTransfer) && styles.checkReady, pressed && styles.checkPressed]}
+            >
+              <Feather name="check" size={18} color={row.category || isTransfer ? colors.primary : colors.muted} />
+            </Pressable>
+          </View>
         </View>
-      </View>
+      </SwipeRow>
     </View>
   );
 }
@@ -427,6 +438,7 @@ function PayeeGroups({
 }
 
 const useStyles = makeStyles((colors) => ({
+  screen: { flex: 1 },
   list: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 32 },
   header: { gap: 12, marginBottom: 4 },
   heroTop: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' },
