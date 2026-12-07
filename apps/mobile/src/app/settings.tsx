@@ -70,7 +70,7 @@ export default function Settings() {
 
       <SectionTitle>Your data</SectionTitle>
       <Card style={styles.card}>
-        <Link icon="user-x" title="Delete my account" href="/data" first />
+        <Link icon="database" title="Export, clear or delete" href="/data" first />
       </Card>
 
       <SectionTitle>Version</SectionTitle>

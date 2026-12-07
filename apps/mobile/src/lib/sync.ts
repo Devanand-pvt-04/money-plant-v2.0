@@ -22,9 +22,12 @@ import { isOffline } from './errors';
 import { notifyLedgerChange } from './events';
 import { kvGet, kvSet } from './kv';
 import { supabase } from './supabase';
+import { wipeLocal } from './wipe';
 
 const ACCOUNTS_CURSOR = 'sync.accounts.cursor';
 const TRANSACTIONS_CURSOR = 'sync.transactions.cursor';
+/** When this phone's copy was last emptied by Clear my data, here or on another phone. */
+const CLEARED_KEY = 'account.cleared_at';
 /** Entries the server refused, by id, with the version refused. They wait until edited, so they don't hold back the rest. */
 const SET_ASIDE_KEY = 'sync.transactions.set_aside';
 const PUSH_BATCH = 200;
@@ -257,6 +260,27 @@ export async function holdSync<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
+/** Notes that this phone's copy is from after the clear at `at`, so it is not emptied again. */
+export async function recordClear(at: string): Promise<void> {
+  await kvSet(CLEARED_KEY, at);
+}
+
+/**
+ * ACC-7 on the user's other phones: Clear my data stamps the user's
+ * metadata, and a phone whose copy is older than the stamp empties itself
+ * before it could push old rows back. A phone that has never synced has
+ * nothing old to empty.
+ */
+async function wipeIfClearedElsewhere(clearedAt: unknown): Promise<void> {
+  if (typeof clearedAt !== 'string') return;
+  const local = await kvGet(CLEARED_KEY);
+  if (local !== null && local >= clearedAt) return;
+  if (local === null && (await kvGet(ACCOUNTS_CURSOR)) === null) return recordClear(clearedAt);
+  await wipeLocal({ keepSession: true });
+  await recordClear(clearedAt);
+  notifyLedgerChange();
+}
+
 /**
  * Pushes this phone's changes, then pulls everyone else's (ACC-3). Accounts
  * and entries for now; the other tables join in reference order as they move over
@@ -270,6 +294,7 @@ export function syncNow(): Promise<SyncResult> {
       // Offline with an expired token: the session can't be refreshed yet, which is being offline, not signed out.
       if (!data.session && sessionError && isOffline(sessionError)) throw sessionError;
       if (!data.session || held) return { pushed: 0, pulled: 0 };
+      await wipeIfClearedElsewhere(data.session.user.user_metadata?.data_cleared_at);
       await ensureDefaultCategories();
       // Reference order: entries point at accounts, so accounts go first both ways.
       const pushed = (await pushAccounts()) + (await pushTransactions());

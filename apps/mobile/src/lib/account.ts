@@ -1,6 +1,26 @@
 import { supabase } from './supabase';
-import { holdSync } from './sync';
+import { notifyLedgerChange } from './events';
+import { holdSync, recordClear, syncNow } from './sync';
 import { wipeLocal } from './wipe';
+
+/**
+ * ACC-7: deletes every entry, account and category on the server and on
+ * this phone, and keeps the sign-in, name and UPI ID. The app starts again
+ * from first run, with the default categories back. Needs the network,
+ * since the server copy goes first. The user's other phones empty
+ * themselves at their next sync.
+ */
+export async function clearMyData(): Promise<void> {
+  await holdSync(async () => {
+    const { data: clearedAt, error } = await supabase.rpc('clear_my_data');
+    if (error) throw error;
+    await wipeLocal({ keepSession: true });
+    await recordClear(clearedAt as string);
+    await supabase.auth.updateUser({ data: { data_cleared_at: clearedAt } }).catch(() => {});
+  });
+  notifyLedgerChange();
+  await syncNow().catch(() => {});
+}
 
 /**
  * ACC-4: deletes the sign-in and everything stored with it on the server
