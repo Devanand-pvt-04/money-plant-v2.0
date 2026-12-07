@@ -19,10 +19,12 @@ import {
   identifyBankSender,
   parseAnySms,
   parseBankText,
+  parseCardStatement,
   parsePreDebit,
   UPI_APP_PACKAGES,
   type ParsedTransaction,
 } from '@money-plant/parser';
+import { applyCardStatement } from './cards';
 import { readInbox, type CaptureTaskData } from '../../modules/sms-reader';
 import { categoriseWithAi } from './ai-categorise';
 import { checkPaceAlerts } from './budgets';
@@ -233,7 +235,15 @@ async function captureSmsNow(message: SmsMessage): Promise<IngestResult | null> 
   if (logged) return null;
 
   const receivedAt = new Date(message.receivedAt).toISOString();
-  // Card statement messages (decision 0024) come with the accounts and cards piece.
+  // Decision 0024: a card's statement or bill-due message is the bill, not a payment.
+  const statement = parseCardStatement({ sender: message.sender, body: message.body }, new Date(receivedAt));
+  if (statement && (await applyCardStatement(statement, receivedAt))) {
+    db.insert(captureLog)
+      .values({ fingerprint, channel: 'sms', sender, receivedAt, status: 'ignored', reason: 'card_statement', rawText: null })
+      .onConflictDoNothing()
+      .run();
+    return null;
+  }
   // REC-1: an autopay notice is not a payment, but it says one is coming.
   const notice = parsePreDebit({ sender: message.sender, body: message.body }, new Date());
   if (notice) {
