@@ -4,16 +4,24 @@ import { and, count, eq, inArray, notInArray } from 'drizzle-orm';
 import { isRejection, pushWithFallback } from '@money-plant/core';
 import {
   accounts,
+  budgetCarries,
+  budgets,
   fromRemoteAccount,
+  fromRemoteBudget,
+  fromRemoteBudgetCarry,
   fromRemoteTransaction,
   newSince,
   nextCursor,
   postings,
   sources,
   toRemoteAccount,
+  toRemoteBudget,
+  toRemoteBudgetCarry,
   toTransactionPush,
   transactions,
   type RemoteAccount,
+  type RemoteBudget,
+  type RemoteBudgetCarry,
   type RemoteTransaction,
 } from '@money-plant/db-schema';
 import { ensureDefaultCategories } from './categories';
@@ -26,6 +34,8 @@ import { wipeLocal } from './wipe';
 
 const ACCOUNTS_CURSOR = 'sync.accounts.cursor';
 const TRANSACTIONS_CURSOR = 'sync.transactions.cursor';
+const BUDGETS_CURSOR = 'sync.budgets.cursor';
+const BUDGET_CARRIES_CURSOR = 'sync.budget_carries.cursor';
 /** When this phone's copy was last emptied by Clear my data, here or on another phone. */
 const CLEARED_KEY = 'account.cleared_at';
 /** Entries the server refused, by id, with the version refused. They wait until edited, so they don't hold back the rest. */
@@ -230,11 +240,64 @@ export function useSyncOffline(): boolean {
   );
 }
 
+/** Pushes rows of a simple synced table (one row, no children), clearing dirty only for the version sent. */
+async function pushSimple<Row extends { id: string; rev: number }>(
+  table: string,
+  rows: Row[],
+  toRemote: (row: Row) => object,
+  clear: (row: Row) => void,
+): Promise<number> {
+  if (rows.length === 0) return 0;
+  const { error } = await supabase.from(table).upsert(rows.map(toRemote));
+  if (error) throw error;
+  rows.forEach(clear);
+  return rows.length;
+}
+
+async function pushBudgets(): Promise<number> {
+  const db = await getDb();
+  return pushSimple('budgets', db.select().from(budgets).where(eq(budgets.dirty, 1)).all(), toRemoteBudget, (row) =>
+    db.update(budgets).set({ dirty: 0 }).where(and(eq(budgets.id, row.id), eq(budgets.rev, row.rev))).run(),
+  );
+}
+
+async function pushBudgetCarries(): Promise<number> {
+  const db = await getDb();
+  return pushSimple('budget_carries', db.select().from(budgetCarries).where(eq(budgetCarries.dirty, 1)).all(), toRemoteBudgetCarry, (row) =>
+    db.update(budgetCarries).set({ dirty: 0 }).where(and(eq(budgetCarries.id, row.id), eq(budgetCarries.rev, row.rev))).run(),
+  );
+}
+
+async function pullBudgets(): Promise<number> {
+  const db = await getDb();
+  return pullTable<RemoteBudget>('budgets', '*', BUDGETS_CURSOR, (rows) => {
+    for (const row of rows) {
+      const local = db.select({ dirty: budgets.dirty }).from(budgets).where(eq(budgets.id, row.id)).get();
+      if (local?.dirty === 1) continue;
+      const incoming = fromRemoteBudget(row);
+      db.insert(budgets).values(incoming).onConflictDoUpdate({ target: budgets.id, set: incoming }).run();
+    }
+  });
+}
+
+async function pullBudgetCarries(): Promise<number> {
+  const db = await getDb();
+  return pullTable<RemoteBudgetCarry>('budget_carries', '*', BUDGET_CARRIES_CURSOR, (rows) => {
+    for (const row of rows) {
+      const local = db.select({ dirty: budgetCarries.dirty }).from(budgetCarries).where(eq(budgetCarries.id, row.id)).get();
+      if (local?.dirty === 1) continue;
+      const incoming = fromRemoteBudgetCarry(row);
+      db.insert(budgetCarries).values(incoming).onConflictDoUpdate({ target: budgetCarries.id, set: incoming }).run();
+    }
+  });
+}
+
 /** Changes on this phone not yet sent: dirty rows in every synced table. */
 export async function countWaiting(): Promise<number> {
   const db = await getDb();
-  const dirtyIn = (table: typeof accounts | typeof transactions) => db.select({ n: count() }).from(table).where(eq(table.dirty, 1)).get()?.n ?? 0;
-  return dirtyIn(accounts) + dirtyIn(transactions);
+  const dirtyIn = (table: typeof accounts | typeof transactions | typeof budgets | typeof budgetCarries) =>
+    db.select({ n: count() }).from(table).where(eq(table.dirty, 1)).get()?.n ?? 0;
+  return dirtyIn(accounts) + dirtyIn(transactions) + dirtyIn(budgets) + dirtyIn(budgetCarries);
 }
 
 export interface SyncResult {
@@ -282,8 +345,8 @@ async function wipeIfClearedElsewhere(clearedAt: unknown): Promise<void> {
 }
 
 /**
- * Pushes this phone's changes, then pulls everyone else's (ACC-3). Accounts
- * and entries for now; the other tables join in reference order as they move over
+ * Pushes this phone's changes, then pulls everyone else's (ACC-3). Accounts,
+ * entries and budgets for now; the other tables join in reference order as they move over
  * from v1. Concurrent calls share one run. A failure still reaches the
  * caller; offline, a retry is also scheduled.
  */
@@ -296,9 +359,9 @@ export function syncNow(): Promise<SyncResult> {
       if (!data.session || held) return { pushed: 0, pulled: 0 };
       await wipeIfClearedElsewhere(data.session.user.user_metadata?.data_cleared_at);
       await ensureDefaultCategories();
-      // Reference order: entries point at accounts, so accounts go first both ways.
-      const pushed = (await pushAccounts()) + (await pushTransactions());
-      const pulled = (await pullAccounts()) + (await pullTransactions());
+      // Reference order: entries and budgets point at accounts, so accounts go first both ways.
+      const pushed = (await pushAccounts()) + (await pushTransactions()) + (await pushBudgets()) + (await pushBudgetCarries());
+      const pulled = (await pullAccounts()) + (await pullTransactions()) + (await pullBudgets()) + (await pullBudgetCarries());
       // Screens out of view reload on their next focus only after a change, so say when one came in.
       if (pulled > 0) notifyLedgerChange();
       clearRetry();
