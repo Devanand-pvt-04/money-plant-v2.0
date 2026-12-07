@@ -3,6 +3,7 @@ import { hasSmsPermission, isSmsReaderAvailable } from '../../modules/sms-reader
 import { categoriseWithAi } from './ai-categorise';
 import { checkPaceAlerts, settleReviewChoices } from './budgets';
 import { hasImportedInbox, importInbox } from './capture';
+import { refreshDemat } from './demat';
 import { refreshDeposits } from './deposits';
 import { isOffline } from './errors';
 import { refreshFunds } from './funds';
@@ -44,6 +45,8 @@ export function useSync() {
     void refreshDeposits().catch(() => {});
     // NW-3: SIP debits become transfers into their funds; NAVs every 6 hours, SIP orders' NAVs as they come out.
     void refreshFunds().catch(() => {});
+    // NW-5, NW-6: money to brokers and NPS becomes transfers into those accounts; closing prices and NPS NAVs every 6 hours.
+    void refreshDemat().catch(() => {});
     // BUD-5, BUD-6 (decision 0043): answered carries and review covers follow the month's synced numbers.
     if (synced) await settleReviewChoices().catch(() => {});
     // CAT-2: only shops that rules, patterns and the dictionary couldn't place.
