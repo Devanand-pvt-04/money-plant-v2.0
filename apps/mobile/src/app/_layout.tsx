@@ -105,6 +105,7 @@ export default function RootLayout() {
           <Stack.Screen name="recurring/[id]" options={headed('Recurring payment')} />
           <Stack.Screen name="person/[id]" options={headed('Person')} />
           <Stack.Screen name="person/details" options={headed('Details')} />
+          <Stack.Screen name="person/pay" options={{ ...headed('Pay'), presentation: 'modal' }} />
         </Stack.Protected>
         <Stack.Protected guard={signedIn && !ready}>
           <Stack.Screen name="consent" />
