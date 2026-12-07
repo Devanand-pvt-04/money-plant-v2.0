@@ -8,14 +8,18 @@ import {
   balanceAnchors,
   budgetCarries,
   budgets,
+  deposits,
   fromRemoteAccount,
   fromRemoteAccountType,
   fromRemoteAnchor,
   fromRemoteBudget,
   fromRemoteBudgetCarry,
+  fromRemoteDeposit,
+  fromRemoteHolding,
   fromRemoteRecurring,
   fromRemoteRule,
   fromRemoteTransaction,
+  holdings,
   newSince,
   nextCursor,
   postings,
@@ -27,6 +31,8 @@ import {
   toRemoteAnchor,
   toRemoteBudget,
   toRemoteBudgetCarry,
+  toRemoteDeposit,
+  toRemoteHolding,
   toRemoteRecurring,
   toRemoteRule,
   toTransactionPush,
@@ -36,6 +42,8 @@ import {
   type RemoteBalanceAnchor,
   type RemoteBudget,
   type RemoteBudgetCarry,
+  type RemoteDeposit,
+  type RemoteHolding,
   type RemoteRecurring,
   type RemoteRule,
   type RemoteTransaction,
@@ -56,6 +64,8 @@ const BUDGETS_CURSOR = 'sync.budgets.cursor';
 const BUDGET_CARRIES_CURSOR = 'sync.budget_carries.cursor';
 const RECURRING_CURSOR = 'sync.recurring.cursor';
 const RULES_CURSOR = 'sync.rules.cursor';
+const DEPOSITS_CURSOR = 'sync.deposits.cursor';
+const HOLDINGS_CURSOR = 'sync.holdings.cursor';
 /** When this phone's copy was last emptied by Clear my data, here or on another phone. */
 const CLEARED_KEY = 'account.cleared_at';
 /** Entries the server refused, by id, with the version refused. They wait until edited, so they don't hold back the rest. */
@@ -389,6 +399,46 @@ async function pullRecurring(): Promise<number> {
   });
 }
 
+/** NW-2, NW-6: the terms of FDs, RDs and savings schemes, one row per account. */
+async function pushDeposits(): Promise<number> {
+  const db = await getDb();
+  return pushSimple('deposits', db.select().from(deposits).where(eq(deposits.dirty, 1)).all(), toRemoteDeposit, (row) =>
+    db.update(deposits).set({ dirty: 0 }).where(and(eq(deposits.id, row.id), eq(deposits.rev, row.rev))).run(),
+  );
+}
+
+/** NW-3, NW-5, NW-6: what a fund, demat or NPS account holds, from its statement. */
+async function pushHoldings(): Promise<number> {
+  const db = await getDb();
+  return pushSimple('holdings', db.select().from(holdings).where(eq(holdings.dirty, 1)).all(), toRemoteHolding, (row) =>
+    db.update(holdings).set({ dirty: 0 }).where(and(eq(holdings.id, row.id), eq(holdings.rev, row.rev))).run(),
+  );
+}
+
+async function pullDeposits(): Promise<number> {
+  const db = await getDb();
+  return pullTable<RemoteDeposit>('deposits', '*', DEPOSITS_CURSOR, (rows) => {
+    for (const row of rows) {
+      const local = db.select({ dirty: deposits.dirty }).from(deposits).where(eq(deposits.id, row.id)).get();
+      if (local?.dirty === 1) continue;
+      const incoming = fromRemoteDeposit(row);
+      db.insert(deposits).values(incoming).onConflictDoUpdate({ target: deposits.id, set: incoming }).run();
+    }
+  });
+}
+
+async function pullHoldings(): Promise<number> {
+  const db = await getDb();
+  return pullTable<RemoteHolding>('holdings', '*', HOLDINGS_CURSOR, (rows) => {
+    for (const row of rows) {
+      const local = db.select({ dirty: holdings.dirty }).from(holdings).where(eq(holdings.id, row.id)).get();
+      if (local?.dirty === 1) continue;
+      const incoming = fromRemoteHolding(row);
+      db.insert(holdings).values(incoming).onConflictDoUpdate({ target: holdings.id, set: incoming }).run();
+    }
+  });
+}
+
 /** Changes on this phone not yet sent: dirty rows in every synced table. */
 export async function countWaiting(): Promise<number> {
   const db = await getDb();
@@ -401,7 +451,9 @@ export async function countWaiting(): Promise<number> {
       | typeof budgets
       | typeof budgetCarries
       | typeof rules
-      | typeof recurring,
+      | typeof recurring
+      | typeof deposits
+      | typeof holdings,
   ) => db.select({ n: count() }).from(table).where(eq(table.dirty, 1)).get()?.n ?? 0;
   return (
     dirtyIn(accountTypes) +
@@ -411,7 +463,9 @@ export async function countWaiting(): Promise<number> {
     dirtyIn(balanceAnchors) +
     dirtyIn(budgets) +
     dirtyIn(budgetCarries) +
-    dirtyIn(recurring)
+    dirtyIn(recurring) +
+    dirtyIn(deposits) +
+    dirtyIn(holdings)
   );
 }
 
@@ -461,8 +515,8 @@ async function wipeIfClearedElsewhere(clearedAt: unknown): Promise<void> {
 
 /**
  * Pushes this phone's changes, then pulls everyone else's (ACC-3). Account
- * types, accounts, category rules, entries, balance checks, budgets and
- * recurring payments for now; the other tables join in reference order as they move over from v1.
+ * types, accounts, category rules, entries, balance checks, budgets,
+ * recurring payments, deposits and holdings for now; the other tables join in reference order as they move over from v1.
  * Concurrent calls share one run. A failure still reaches the caller;
  * offline, a retry is also scheduled.
  */
@@ -475,7 +529,7 @@ export function syncNow(): Promise<SyncResult> {
       if (!data.session || held) return { pushed: 0, pulled: 0 };
       await wipeIfClearedElsewhere(data.session.user.user_metadata?.data_cleared_at);
       await ensureDefaultCategories();
-      // Reference order: accounts point at account types; rules, entries, budgets and recurring payments at accounts; balance checks at entries' sources.
+      // Reference order: accounts point at account types; rules, entries, budgets, recurring payments, deposits and holdings at accounts; balance checks at entries' sources.
       const pushed =
         (await pushAccountTypes()) +
         (await pushAccounts()) +
@@ -484,7 +538,9 @@ export function syncNow(): Promise<SyncResult> {
         (await pushAnchors()) +
         (await pushBudgets()) +
         (await pushBudgetCarries()) +
-        (await pushRecurring());
+        (await pushRecurring()) +
+        (await pushDeposits()) +
+        (await pushHoldings());
       const pulled =
         (await pullAccountTypes()) +
         (await pullAccounts()) +
@@ -493,7 +549,9 @@ export function syncNow(): Promise<SyncResult> {
         (await pullAnchors()) +
         (await pullBudgets()) +
         (await pullBudgetCarries()) +
-        (await pullRecurring());
+        (await pullRecurring()) +
+        (await pullDeposits()) +
+        (await pullHoldings());
       // Screens out of view reload on their next focus only after a change, so say when one came in.
       if (pulled > 0) notifyLedgerChange();
       clearRetry();
