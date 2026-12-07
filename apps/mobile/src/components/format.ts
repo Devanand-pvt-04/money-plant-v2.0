@@ -1,4 +1,5 @@
 import { currencyInfo, formatMoney, type CurrencyCode } from '@money-plant/core';
+import { homeCurrency } from '@/lib/home-currency';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -56,4 +57,14 @@ export function formatMonth(month: string): string {
 export function formatDate(iso: string): string {
   const d = new Date(iso);
   return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+/** Like formatAmount, in the home currency unless another is given: budgets and totals are kept in it. */
+export function formatHome(amount: number, currency: CurrencyCode = homeCurrency()): string {
+  return formatAmount(amount, currency);
+}
+
+/** A total or chart figure in whole units, in the home currency unless another is given. */
+export function formatSummary(amount: number, currency: CurrencyCode = homeCurrency()): string {
+  return formatWhole(amount, currency);
 }

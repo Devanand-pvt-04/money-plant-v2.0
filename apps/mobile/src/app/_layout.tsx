@@ -49,74 +49,29 @@ export default function RootLayout() {
     );
   }
 
+  // Screens opened over the tabs share one plain header.
+  const headed = (title: string) => ({
+    headerShown: true,
+    title,
+    headerShadowVisible: false,
+    headerStyle: { backgroundColor: colors.background },
+    headerTintColor: colors.text,
+  });
+
   return (
     <ThemeProvider value={navigationTheme}>
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
         <Stack.Protected guard={ready}>
           <Stack.Screen name="(tabs)" />
-          <Stack.Screen
-            name="add-account"
-            options={{
-              headerShown: true,
-              title: 'Add account',
-              presentation: 'modal',
-              headerShadowVisible: false,
-              headerStyle: { backgroundColor: colors.background },
-              headerTintColor: colors.text,
-            }}
-          />
+          <Stack.Screen name="add-account" options={{ ...headed('Add account'), presentation: 'modal' }} />
           <Stack.Screen name="quick-add" options={{ presentation: 'modal' }} />
-          <Stack.Screen
-            name="transaction/[id]"
-            options={{
-              headerShown: true,
-              title: 'Entry',
-              headerShadowVisible: false,
-              headerStyle: { backgroundColor: colors.background },
-              headerTintColor: colors.text,
-            }}
-          />
-          <Stack.Screen
-            name="settings"
-            options={{
-              headerShown: true,
-              title: 'Settings',
-              headerShadowVisible: false,
-              headerStyle: { backgroundColor: colors.background },
-              headerTintColor: colors.text,
-            }}
-          />
-          <Stack.Screen
-            name="profile"
-            options={{
-              headerShown: true,
-              title: 'Profile',
-              headerShadowVisible: false,
-              headerStyle: { backgroundColor: colors.background },
-              headerTintColor: colors.text,
-            }}
-          />
-          <Stack.Screen
-            name="data"
-            options={{
-              headerShown: true,
-              title: 'Your data',
-              headerShadowVisible: false,
-              headerStyle: { backgroundColor: colors.background },
-              headerTintColor: colors.text,
-            }}
-          />
-          <Stack.Screen
-            name="categories"
-            options={{
-              headerShown: true,
-              title: 'Categories',
-              headerShadowVisible: false,
-              headerStyle: { backgroundColor: colors.background },
-              headerTintColor: colors.text,
-            }}
-          />
+          <Stack.Screen name="transaction/[id]" options={headed('Entry')} />
+          <Stack.Screen name="budget/[id]" options={headed('Budget')} />
+          <Stack.Screen name="settings" options={headed('Settings')} />
+          <Stack.Screen name="profile" options={headed('Profile')} />
+          <Stack.Screen name="data" options={headed('Your data')} />
+          <Stack.Screen name="categories" options={headed('Categories')} />
         </Stack.Protected>
         <Stack.Protected guard={signedIn && !ready}>
           <Stack.Screen name="consent" />
