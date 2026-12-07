@@ -1,11 +1,25 @@
 import { and, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { ANY_CURRENCY_TYPES, DEFAULT_CURRENCY, paise } from '@money-plant/core';
 import { accounts, balanceRefs, postings, sources, transactions } from '@money-plant/db-schema';
-import { checkTransaction, type LedgerSource, type LedgerTransaction, type ReviewReason, type SourceKind, type UserSetField } from '@money-plant/matcher';
+import {
+  checkTransaction,
+  type LedgerSource,
+  type LedgerTransaction,
+  type ReviewReason,
+  type SourceKind,
+  type SystemAccountKey,
+  type UserSetField,
+} from '@money-plant/matcher';
 import type { CategoryReason } from '@money-plant/categoriser';
 import type { Database } from './db';
+import { derivedId } from './ids';
 
 const now = () => new Date().toISOString();
+
+/** The Uncategorised accounts the pipeline falls back to have ids derived from the user id, like the default categories. */
+export function systemAccountId(key: SystemAccountKey): Promise<string> {
+  return derivedId(`system:${key}`);
+}
 
 function groupBy<T>(items: readonly T[], key: (item: T) => string): Map<string, T[]> {
   const out = new Map<string, T[]>();

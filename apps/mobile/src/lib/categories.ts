@@ -1,9 +1,11 @@
 import { and, eq, isNull } from 'drizzle-orm';
 import { DEFAULT_CATEGORIES, flowOfKey, type CategoryFlow, type CategoryLook, type UserCategory } from '@money-plant/categoriser';
 import { accounts } from '@money-plant/db-schema';
+import { SYSTEM_ACCOUNT_NAMES, type SystemAccountKey } from '@money-plant/matcher';
 import { getDb } from './db';
 import { currentUserId, derivedId } from './ids';
 import { kvGet, kvSet } from './kv';
+import { systemAccountId } from './ledger-store';
 
 export interface CategoryNode extends UserCategory {
   /** The icon the user picked; null lets the name and key decide (CAT-1). */
@@ -11,6 +13,8 @@ export interface CategoryNode extends UserCategory {
   /** For a sub-category: its parent, so it can share the parent's look. */
   parent: CategoryLook | null;
   flow: CategoryFlow;
+  /** The pipeline's Uncategorised accounts. They can't be renamed, moved or deleted. */
+  system: boolean;
   children: CategoryNode[];
 }
 
@@ -50,26 +54,37 @@ export async function ensureDefaultCategories(): Promise<void> {
   await kvSet(SEEDED_KEY, userId);
 }
 
-/** All live categories as a two-level tree, sorted by name (CAT-1, CAT-5). */
+/** The Uncategorised accounts by id, for telling them apart from the user's categories. */
+export async function systemIds(): Promise<Map<string, SystemAccountKey>> {
+  const keys = Object.keys(SYSTEM_ACCOUNT_NAMES) as SystemAccountKey[];
+  return new Map(await Promise.all(keys.map(async (key) => [await systemAccountId(key), key] as const)));
+}
+
+/** All live categories as a two-level tree, sorted by name, with the Uncategorised accounts last (CAT-1, CAT-5). */
 export async function listCategories(): Promise<CategoryNode[]> {
   const db = await getDb();
+  const system = await systemIds();
   const rows = db
     .select()
     .from(accounts)
     .where(and(eq(accounts.type, 'category'), isNull(accounts.deletedAt)))
     .all();
-  const nodes = rows.map(
-    (row): CategoryNode => ({
-      id: row.id,
-      name: row.name,
-      parentId: row.parentId,
-      key: row.categoryKey,
-      icon: row.icon,
-      parent: null,
-      flow: flowOfKey(row.categoryKey),
-      children: [],
-    }),
-  );
+  const nodes = rows
+    // Adjustments balance corrections; they are never a category anyone picks.
+    .filter((row) => system.get(row.id) !== 'adjustments')
+    .map(
+      (row): CategoryNode => ({
+        id: row.id,
+        name: row.name,
+        parentId: row.parentId,
+        key: row.categoryKey,
+        icon: row.icon,
+        parent: null,
+        flow: system.get(row.id) === 'uncategorised_income' ? 'income' : flowOfKey(row.categoryKey),
+        system: system.has(row.id),
+        children: [],
+      }),
+    );
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const roots: CategoryNode[] = [];
   for (const node of nodes) {
@@ -79,7 +94,7 @@ export async function listCategories(): Promise<CategoryNode[]> {
       node.parent = { key: parent.key, name: parent.name, icon: parent.icon };
     } else roots.push(node);
   }
-  const order = (a: CategoryNode, b: CategoryNode) => a.name.localeCompare(b.name);
+  const order = (a: CategoryNode, b: CategoryNode) => Number(a.system) - Number(b.system) || a.name.localeCompare(b.name);
   for (const node of roots) node.children.sort(order);
   return roots.sort(order);
 }

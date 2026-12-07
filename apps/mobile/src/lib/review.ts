@@ -118,6 +118,7 @@ export async function monthReview(month: MonthKey): Promise<MonthReview> {
   const tagged = items.flatMap((month, monthIndex) => month.map((item) => ({ ...item, monthIndex })));
   const inLine = (id: string) => tagged.filter((i) => i.categoryId === id || byId.get(i.categoryId)?.parentId === id);
   const reviewLines: ReviewLine[] = overview.lines
+    .filter((l) => !l.category!.system)
     .map((l) => ({
       categoryId: l.category!.id,
       spent: l.spent,
@@ -144,8 +145,13 @@ export async function monthReview(month: MonthKey): Promise<MonthReview> {
   }
   const habits = spendingHabits(items[2]!.map(habitItem), countedDays(month), home === 'INR' ? {} : { smallUnder: 3 * suggestionStep(home) / 5 });
 
-  // Entries waiting for a category arrive with SMS capture, which brings the Uncategorised category.
-  const uncategorised: MonthReview['uncategorised'] = null;
+  const uncategorisedLine = overview.lines.find((l) => l.category!.system && l.spent > 0);
+  let uncategorised: MonthReview['uncategorised'] = null;
+  if (uncategorisedLine) {
+    const detail = await categoryBreakdown(month, uncategorisedLine.category!.id);
+    const count = detail.byMerchant.reduce((sum, m) => sum + m.count, 0);
+    uncategorised = { category: uncategorisedLine.category!, count, amount: uncategorisedLine.spent };
+  }
 
   const budget = overview.overall.limit;
   const carries = await carryChoices(month, { from: overview });
