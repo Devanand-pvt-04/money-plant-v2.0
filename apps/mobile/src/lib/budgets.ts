@@ -360,7 +360,7 @@ export async function carryChoices(from: MonthKey, loaded: { from?: MonthOvervie
   // Decision 0043: also for this month in its last hours, when the user chose to start the review early.
   if (into !== currentMonth() && !(from === currentMonth() && reviewWindowOpen(from, new Date(), reviewEarly()))) return [];
   const [before, after] = await Promise.all([loaded.from ?? monthOverview(from), loaded.into ?? monthOverview(into)]);
-  const counted = (o: MonthOverview) => o.lines.filter((l) => l.limit !== null);
+  const counted = (o: MonthOverview) => o.lines.filter((l) => l.limit !== null && !l.category!.system);
   const limits = new Map(counted(before).map((l) => [l.category!.id, l.limit!]));
   const spent = new Map(before.lines.map((l) => [l.category!.id, l.spent]));
   const next = new Set(counted(after).map((l) => l.category!.id));
@@ -606,6 +606,7 @@ export async function suggestBudgets(month: MonthKey): Promise<Map<string, Paise
   const step = suggestionStep(homeCurrency());
   const result = new Map<string, Paise>();
   for (const category of tree) {
+    if (category.system) continue;
     const suggestion = suggestBudget(totals.map((t) => t.get(category.id) ?? paise(0)), step);
     if (suggestion !== null) result.set(category.id, suggestion);
   }

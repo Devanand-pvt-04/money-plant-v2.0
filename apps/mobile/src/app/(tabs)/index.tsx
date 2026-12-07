@@ -2,12 +2,14 @@ import { useCallback, useEffect, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
+import Feather from '@expo/vector-icons/Feather';
 import { Avatar, useMe } from '@/components/avatar';
 import { OfflineNote } from '@/components/offline-note';
 import { TransactionItem } from '@/components/transaction-item';
 import { Button, SectionTitle, makeStyles, useColors } from '@/components/ui';
 import { onLedgerChange } from '@/lib/events';
-import { listTransactions, type TransactionRow } from '@/lib/ledger';
+import { countPending, listTransactions, type TransactionRow } from '@/lib/ledger';
+import { captureQuestions } from '@/lib/senders';
 import { useSync } from '@/lib/use-sync';
 
 /** How far back Home looks for the latest entries. */
@@ -20,14 +22,15 @@ function greeting(now: Date): string {
 }
 
 /**
- * HOME-1, a first version: a quick way to add an entry and the latest ones.
- * The month's budget, what needs a look and the week ahead join as budgets,
- * capture and recurring payments move over from v1. The avatar opens Settings.
+ * HOME-1, a first version: a quick way to add an entry, what needs a look in
+ * Review, and the latest entries. The month's budget and the week ahead join
+ * as budgets and recurring payments move over from v1. The avatar opens Settings.
  */
 export default function Home() {
   const colors = useColors();
   const styles = useStyles();
   const [recent, setRecent] = useState<TransactionRow[]>([]);
+  const [waiting, setWaiting] = useState(0);
   const { sync, refresh, refreshing, syncError } = useSync();
   const me = useMe();
 
@@ -37,6 +40,8 @@ export default function Home() {
     // A minute ahead, so an entry saved just now is in range.
     const to = new Date(now.getTime() + 60_000);
     listTransactions({ from: from.toISOString(), to: to.toISOString() }).then((rows) => setRecent(rows.slice(0, RECENT_COUNT)), () => {});
+    // LED-6: entries waiting for a look, and senders waiting for their account.
+    Promise.all([countPending(), captureQuestions()]).then(([pending, questions]) => setWaiting(pending + questions.senders.length), () => {});
   }, []);
 
   useEffect(() => {
@@ -62,6 +67,21 @@ export default function Home() {
         {syncError && <Text style={styles.note}>{syncError}</Text>}
 
         <Button title="Add entry" onPress={() => router.push('/quick-add')} />
+
+        {waiting > 0 && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Review, ${waiting} waiting`}
+            onPress={() => router.push('/review')}
+            style={({ pressed }) => [styles.review, pressed && styles.pressed]}
+          >
+            <Feather name="check-square" size={20} color={colors.warning} />
+            <Text style={styles.reviewText}>
+              {waiting} {waiting === 1 ? 'thing needs' : 'things need'} a look
+            </Text>
+            <Feather name="chevron-right" size={18} color={colors.muted} />
+          </Pressable>
+        )}
 
         <View style={styles.sectionRow}>
           <SectionTitle>Latest</SectionTitle>
@@ -90,4 +110,7 @@ const useStyles = makeStyles((colors) => ({
   note: { fontSize: 14, color: colors.muted, lineHeight: 20 },
   sectionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12 },
   link: { fontSize: 14, fontWeight: '600', color: colors.primary },
+  review: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingHorizontal: 16, borderRadius: 14, backgroundColor: colors.warningSurface },
+  reviewText: { flex: 1, fontSize: 15, fontWeight: '600', color: colors.text },
+  pressed: { opacity: 0.7 },
 }));

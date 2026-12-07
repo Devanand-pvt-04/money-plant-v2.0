@@ -68,3 +68,11 @@ export function formatHome(amount: number, currency: CurrencyCode = homeCurrency
 export function formatSummary(amount: number, currency: CurrencyCode = homeCurrency()): string {
   return formatWhole(amount, currency);
 }
+
+/** About how long checking `count` entries in Review takes, at a few seconds each. */
+export function reviewTime(count: number): string {
+  const minutes = Math.round((count * 8) / 60);
+  if (minutes < 1) return 'under a minute';
+  if (minutes < 90) return `about ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
+  return `about ${Math.round(minutes / 60)} hours`;
+}

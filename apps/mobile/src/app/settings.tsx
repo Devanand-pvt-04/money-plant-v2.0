@@ -1,5 +1,5 @@
 import type { ComponentProps } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { router, type Href } from 'expo-router';
 import * as Updates from 'expo-updates';
 import Feather from '@expo/vector-icons/Feather';
@@ -66,7 +66,17 @@ export default function Settings() {
           </View>
         </View>
         <Link icon="tag" title="Categories" href="/categories" />
+        <Link icon="zap" title="Rules and patterns" href="/rules" />
       </Card>
+
+      {Platform.OS === 'android' && (
+        <>
+          <SectionTitle>Capture</SectionTitle>
+          <Card style={styles.card}>
+            <Link icon="message-square" title="Bank SMS" href="/capture" first />
+          </Card>
+        </>
+      )}
 
       <SectionTitle>Your data</SectionTitle>
       <Card style={styles.card}>
