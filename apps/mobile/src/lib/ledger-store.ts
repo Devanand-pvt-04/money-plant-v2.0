@@ -156,6 +156,22 @@ export function writeTransaction(db: Database, written: LedgerTransaction): void
 }
 
 /**
+ * Sets what an account's opening balance is worked out from: a balance the
+ * user typed (`user`) or the earliest one the bank reported (`anchor`), true
+ * at `at`. Call rebaseOpening after it.
+ */
+export function setBalanceRef(db: Database, accountId: string, ref: { kind: 'user' | 'anchor'; balance: Paise; at: string }): void {
+  const values = { kind: ref.kind, balancePaise: ref.balance, at: ref.at };
+  db.insert(balanceRefs).values({ accountId, ...values }).onConflictDoUpdate({ target: balanceRefs.accountId, set: values }).run();
+}
+
+/** The account's balance reference, or null when it has none yet. */
+export function getBalanceRef(db: Database, accountId: string): { kind: 'user' | 'anchor'; balance: Paise; at: string } | null {
+  const row = db.select().from(balanceRefs).where(eq(balanceRefs.accountId, accountId)).get();
+  return row ? { kind: row.kind, balance: paise(row.balancePaise), at: row.at } : null;
+}
+
+/**
  * Keeps the balance the user typed for an account true at the moment they
  * typed it: an entry dated before that moment moves the opening balance the
  * other way, so today's balance is still the opening balance plus every

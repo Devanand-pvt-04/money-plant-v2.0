@@ -82,6 +82,11 @@ export default function RootLayout() {
           <Stack.Screen name="add-account" options={{ ...headed('Add account'), presentation: 'modal' }} />
           <Stack.Screen name="quick-add" options={{ presentation: 'modal' }} />
           <Stack.Screen name="transaction/[id]" options={headed('Entry')} />
+          <Stack.Screen name="account/[id]" options={headed('Account')} />
+          <Stack.Screen name="account/balance" options={headed('Set balance')} />
+          <Stack.Screen name="account/details" options={headed('Account details')} />
+          <Stack.Screen name="account/limit" options={headed('Credit limit')} />
+          <Stack.Screen name="account/cycle" options={headed('Billing cycle')} />
           <Stack.Screen name="budget/[id]" options={headed('Budget')} />
           <Stack.Screen name="month-review" options={headed('Month review')} />
           <Stack.Screen name="settings" options={headed('Settings')} />

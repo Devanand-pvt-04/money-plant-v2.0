@@ -1,11 +1,24 @@
 import { and, asc, desc, eq, gte, inArray, isNull, lt, notInArray, sql } from 'drizzle-orm';
 import type { CategoryLook } from '@money-plant/categoriser';
-import { DEFAULT_CURRENCY, paise, type AccountType, type CurrencyCode, type Paise } from '@money-plant/core';
-import { accounts, balanceRefs, captureLog, postings, transactions, type LocalAccount } from '@money-plant/db-schema';
+import {
+  ACCOUNT_TYPE_LABELS,
+  DEFAULT_CURRENCY,
+  LIABILITY_TYPES,
+  paise,
+  reconcile,
+  statementEnd,
+  type AccountType,
+  type BalanceAnchorPoint,
+  type CurrencyCode,
+  type Paise,
+  type Reconciliation,
+} from '@money-plant/core';
+import { accountTypes, accounts, balanceAnchors, balanceRefs, captureLog, postings, sources, transactions, type LocalAccount } from '@money-plant/db-schema';
 import type { LedgerTransaction } from '@money-plant/matcher';
 import { getDb } from './db';
 import { notifyLedgerChange } from './events';
-import { loadTransactions, rebaseOpening, SqliteLedgerStore } from './ledger-store';
+import { homeConverter } from './home-money';
+import { loadTransactions, rebaseOpening, setBalanceRef, SqliteLedgerStore } from './ledger-store';
 
 /** Accounts the user owns, as opposed to categories and people, which are accounts too. */
 export const OWN_TYPES: AccountType[] = ['bank', 'cash', 'wallet', 'credit_card', 'loan', 'fd', 'rd', 'mutual_fund', 'stock', 'nps', 'savings_scheme', 'custom'];
@@ -14,9 +27,27 @@ export interface AccountBalance {
   account: LocalAccount;
   /** Opening balance plus every posting, never a stored total, in the account's currency. */
   balance: Paise;
+  /** Whether the ledger matches the latest balance the bank or card reported (LED-7); null when none has. */
+  reconciliation: Reconciliation | null;
+  /**
+   * The balance in the home currency at today's rate (NW-7), or null while no
+   * rate is known. Deposits, funds and shares count at their balance here;
+   * interest and prices join when they move over from v1.
+   */
+  homeValue: Paise | null;
+  /** "Credit card", or the custom type's name (ACC-6). */
+  typeLabel: string;
+  /** Money owed rather than held: cards, loans and liability types. */
+  liability: boolean;
+  /** Whether it counts toward net worth; a custom type can leave it out (ACC-6). */
+  inNetWorth: boolean;
 }
 
-/** The user's own accounts with their balances, worked out in one query (NW-1). */
+/**
+ * The user's own accounts with their balances (NW-1). Balances come from one
+ * summing query; only accounts with a balance from the bank or card read
+ * their dated postings, to check the ledger against it (LED-7).
+ */
 export async function listAccountBalances(): Promise<AccountBalance[]> {
   const db = await getDb();
   const rows = db
@@ -26,15 +57,92 @@ export async function listAccountBalances(): Promise<AccountBalance[]> {
     .orderBy(asc(accounts.name))
     .all();
   if (rows.length === 0) return [];
+  const ids = rows.map((row) => row.id);
   const sums = db
     .select({ accountId: postings.accountId, total: sql<number>`coalesce(sum(${postings.amountPaise}), 0)` })
     .from(postings)
     .innerJoin(transactions, eq(transactions.id, postings.transactionId))
-    .where(and(inArray(postings.accountId, rows.map((row) => row.id)), isNull(transactions.deletedAt)))
+    .where(and(inArray(postings.accountId, ids), isNull(transactions.deletedAt)))
     .groupBy(postings.accountId)
     .all();
   const totals = new Map(sums.map((s) => [s.accountId, Number(s.total)]));
-  return rows.map((account) => ({ account, balance: paise(account.openingBalancePaise + (totals.get(account.id) ?? 0)) }));
+
+  // LED-7: balances the bank reported by SMS or statement.
+  const anchorsOf = new Map<string, BalanceAnchorPoint[]>();
+  const anchorRows = db
+    .select({ accountId: balanceAnchors.accountId, observedAt: balanceAnchors.observedAt, balancePaise: balanceAnchors.balancePaise, sourceKind: sources.kind })
+    .from(balanceAnchors)
+    .leftJoin(sources, eq(sources.id, balanceAnchors.sourceId))
+    .where(and(inArray(balanceAnchors.accountId, ids), isNull(balanceAnchors.deletedAt)))
+    // Two readings of one moment (a statement imported again): the newer is the latest.
+    .orderBy(asc(balanceAnchors.observedAt), asc(balanceAnchors.createdAt))
+    .all();
+  for (const a of anchorRows) {
+    const list = anchorsOf.get(a.accountId) ?? [];
+    list.push({ observedAt: a.observedAt, balance: paise(a.balancePaise), from: a.sourceKind === 'statement' ? 'statement' : 'sms' });
+    anchorsOf.set(a.accountId, list);
+  }
+  // Decision 0024: a card without a credit limit is checked against its latest bill, at the end of the statement day.
+  for (const account of rows) {
+    if (account.type !== 'credit_card' || account.creditLimitPaise !== null || !account.billStatementOn || account.billTotalPaise === null) continue;
+    const list = anchorsOf.get(account.id) ?? [];
+    list.push({ observedAt: statementEnd(account.billStatementOn), balance: paise(-account.billTotalPaise), from: 'statement' });
+    anchorsOf.set(account.id, list);
+  }
+  const checked = [...anchorsOf.keys()];
+  const dated =
+    checked.length === 0
+      ? []
+      : db
+          .select({ accountId: postings.accountId, occurredAt: transactions.occurredAt, amount: postings.amountPaise })
+          .from(postings)
+          .innerJoin(transactions, eq(transactions.id, postings.transactionId))
+          .where(and(inArray(postings.accountId, checked), isNull(transactions.deletedAt)))
+          .all();
+
+  const customTypes = new Map(db.select().from(accountTypes).all().map((t) => [t.id, t]));
+  // NW-7: each balance in the home currency at today's rate; missing rates are asked for in the background.
+  const now = new Date().toISOString();
+  const converter = await homeConverter(rows.map((row) => ({ currency: row.currency, occurredAt: now })));
+  return rows.map((account) => {
+    const balance = paise(account.openingBalancePaise + (totals.get(account.id) ?? 0));
+    const anchors = anchorsOf.get(account.id);
+    const reconciliation = anchors
+      ? reconcile(
+          paise(account.openingBalancePaise),
+          dated.filter((p) => p.accountId === account.id).map((p) => ({ occurredAt: p.occurredAt, amount: paise(p.amount) })),
+          anchors,
+        )
+      : null;
+    const custom = account.accountTypeId ? customTypes.get(account.accountTypeId) : undefined;
+    const home = converter.toHome(balance, account.currency, now);
+    return {
+      account,
+      balance,
+      reconciliation,
+      homeValue: home === null ? null : paise(home),
+      typeLabel: custom?.name ?? ACCOUNT_TYPE_LABELS[account.type],
+      liability: custom ? custom.class === 'liability' : LIABILITY_TYPES.has(account.type),
+      inNetWorth: custom ? custom.inNetWorth === 1 : true,
+    };
+  });
+}
+
+/** The value counted in totals: in the home currency, or 0 while no rate is known. */
+export const homeValueOf = (b: AccountBalance): number => b.homeValue ?? 0;
+
+/**
+ * NW-1: balances are signed, so cards and loans already count as negative.
+ * NW-7: in the home currency; an account with no known rate yet counts as 0
+ * (see `missingRates`).
+ */
+export function netWorth(balances: readonly AccountBalance[]): Paise {
+  return paise(balances.filter((b) => b.inNetWorth).reduce((sum, b) => sum + homeValueOf(b), 0));
+}
+
+/** Accounts left out of totals because their currency has no rate yet. */
+export function missingRates(balances: readonly AccountBalance[]): AccountBalance[] {
+  return balances.filter((b) => b.inNetWorth && b.homeValue === null && b.balance !== 0);
 }
 
 export interface TransactionRow {
@@ -100,6 +208,52 @@ export async function listTransactions(range: { from: string; to: string }): Pro
   return withLegs(loadTransactions(db, rows));
 }
 
+/**
+ * One account's entries newest first between `from` (inclusive) and `to`
+ * (exclusive), as ISO times, for its page (LED-7).
+ */
+export async function listAccountTransactions(accountId: string, range: { from: string; to: string }): Promise<TransactionRow[]> {
+  const db = await getDb();
+  const rows = db
+    .select()
+    .from(transactions)
+    .where(
+      and(
+        isNull(transactions.deletedAt),
+        gte(transactions.occurredAt, range.from),
+        lt(transactions.occurredAt, range.to),
+        inArray(transactions.id, db.select({ id: postings.transactionId }).from(postings).where(eq(postings.accountId, accountId))),
+      ),
+    )
+    .orderBy(desc(transactions.occurredAt))
+    .all();
+  return withLegs(loadTransactions(db, rows));
+}
+
+/**
+ * The account's balance just before `at`: its opening balance plus every
+ * posting before then, so a page can show the balance after each day.
+ * Also the time of its oldest entry, so the page knows how far back to offer.
+ */
+export async function accountHistory(accountId: string, at: string): Promise<{ balanceBefore: Paise; firstEntryAt: string | null }> {
+  const db = await getDb();
+  const account = db.select({ opening: accounts.openingBalancePaise }).from(accounts).where(eq(accounts.id, accountId)).get();
+  const live = and(eq(postings.accountId, accountId), isNull(transactions.deletedAt));
+  const before = db
+    .select({ total: sql<number>`coalesce(sum(${postings.amountPaise}), 0)` })
+    .from(postings)
+    .innerJoin(transactions, eq(transactions.id, postings.transactionId))
+    .where(and(live, lt(transactions.occurredAt, at)))
+    .get();
+  const first = db
+    .select({ at: sql<string | null>`min(${transactions.occurredAt})` })
+    .from(postings)
+    .innerJoin(transactions, eq(transactions.id, postings.transactionId))
+    .where(live)
+    .get();
+  return { balanceBefore: paise((account?.opening ?? 0) + Number(before?.total ?? 0)), firstEntryAt: first?.at ?? null };
+}
+
 export async function getTransaction(id: string): Promise<TransactionRow | null> {
   const db = await getDb();
   const row = db.select().from(transactions).where(and(eq(transactions.id, id), isNull(transactions.deletedAt))).get();
@@ -117,6 +271,25 @@ export async function deleteTransaction(id: string): Promise<void> {
     .where(eq(transactions.id, id))
     .run();
   for (const { id: accountId } of accountIds) rebaseOpening(db, accountId);
+  notifyLedgerChange();
+}
+
+/** NW-1: the user says what the balance is now. Earlier entries keep their effect on history only. */
+export async function setCurrentBalance(accountId: string, balance: Paise): Promise<void> {
+  const db = await getDb();
+  setBalanceRef(db, accountId, { kind: 'user', balance, at: new Date().toISOString() });
+  rebaseOpening(db, accountId);
+  notifyLedgerChange();
+}
+
+/**
+ * LED-7: one-tap fix for a gap. Trusts the balance the bank reported, the one
+ * the gap was shown for, as the balance at that moment.
+ */
+export async function adoptBankBalance(accountId: string, anchor: { balance: Paise; observedAt: string }): Promise<void> {
+  const db = await getDb();
+  setBalanceRef(db, accountId, { kind: 'user', balance: anchor.balance, at: anchor.observedAt });
+  rebaseOpening(db, accountId);
   notifyLedgerChange();
 }
 
