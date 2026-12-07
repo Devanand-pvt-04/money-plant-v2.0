@@ -1,13 +1,33 @@
 import { and, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
-import { convertOn, DEFAULT_CURRENCY, paise, type CurrencyCode, type Paise } from '@money-plant/core';
+import { convertOn, countedPeople, DEFAULT_CURRENCY, lentBorrowed, paise, type CurrencyCode, type LentBorrowed, type Paise } from '@money-plant/core';
 import { postings, transactions } from '@money-plant/db-schema';
 import { getDb } from './db';
+import { doubtfulPeople } from './doubtful';
 import { loadRates, requestRates } from './fx';
 import { homeCurrency } from './home-currency';
 import { kvGet, kvSet } from './kv';
 import { netWorth, type AccountBalance } from './ledger';
+import { listPeople, type Person } from './people';
 
-// Money lent and borrowed (person balances, NW-1) joins net worth when people and IOUs move over from v1.
+export interface Owed extends LentBorrowed {
+  /** The person accounts that count: everyone but doubtful people who owe the user. */
+  counted: Person[];
+}
+
+/** Nothing lent or borrowed, before people load. */
+export const NO_OWED: Owed = { ...lentBorrowed([]), counted: [] };
+
+/** NW-1: money lent and borrowed, from person balances in the home currency, without loans the user doubts. */
+export async function owedWorth(): Promise<Owed> {
+  const people = await listPeople();
+  const doubtful = doubtfulPeople();
+  const worths = people.map((p) => ({ id: p.account.id, balance: p.balance }));
+  const ids = new Set(countedPeople(worths, doubtful));
+  return { ...lentBorrowed(worths, doubtful), counted: people.filter((p) => ids.has(p.account.id)) };
+}
+
+/** Net worth today: the user's accounts plus what IOUs add (NW-1). */
+export const totalNetWorth = (balances: readonly AccountBalance[], owed: Pick<Owed, 'net'>): Paise => paise(netWorth(balances) + owed.net);
 
 export interface NetWorthPoint {
   /** "2026-10". */
@@ -28,22 +48,24 @@ function readSnapshot(saved: string | null, home: CurrencyCode): Paise | null {
 
 /**
  * NW-4: net worth at the end of each of the last `months` months, this month
- * as it stands now. Each month's last value seen on this phone is kept, so
+ * as it stands now, with money lent and borrowed (NW-1) except what the
+ * user doubts will come back. Each month's last value seen on this phone is kept, so
  * funds and deposits count at what they were worth then; months before that
  * are rebuilt from the ledger, with funds and deposits at what was paid in. NW-7: a rebuilt month adds
  * up each currency at that month's last rate, and a month whose rates never
  * loaded is left out rather than shown wrong. Months before the first entry
  * are left out too.
  */
-export async function netWorthHistory(balances: readonly AccountBalance[], months = 6): Promise<NetWorthPoint[]> {
+export async function netWorthHistory(balances: readonly AccountBalance[], owed: Owed, months = 6): Promise<NetWorthPoint[]> {
   const now = new Date();
   const current = monthKey(now);
   const home = homeCurrency();
-  const value = netWorth(balances);
+  const value = totalNetWorth(balances, owed);
   await kvSet(`${SNAPSHOT_PREFIX}${current}`, `${value}|${home}`);
 
-  const counted = balances.filter((b) => b.inNetWorth);
-  const ids = counted.map((b) => b.account.id);
+  // Person accounts count too, so a month's lending and borrowing shows in it (NW-1).
+  const counted = [...balances.filter((b) => b.inNetWorth).map((b) => b.account), ...owed.counted.map((p) => p.account)];
+  const ids = counted.map((a) => a.id);
   if (ids.length === 0) return [{ month: current, value }];
   const db = await getDb();
   const first = db
@@ -54,7 +76,7 @@ export async function netWorthHistory(balances: readonly AccountBalance[], month
     .get()?.at;
 
   const openingBy = new Map<CurrencyCode, number>();
-  for (const b of counted) openingBy.set(b.account.currency, (openingBy.get(b.account.currency) ?? 0) + b.account.openingBalancePaise);
+  for (const a of counted) openingBy.set(a.currency, (openingBy.get(a.currency) ?? 0) + a.openingBalancePaise);
   const currencies = [...new Set([...openingBy.keys(), home])];
   const foreign = currencies.some((c) => c !== DEFAULT_CURRENCY);
   let rates = foreign ? await loadRates(currencies) : [];

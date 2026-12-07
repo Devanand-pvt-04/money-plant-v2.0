@@ -3,15 +3,7 @@ import * as Updates from 'expo-updates';
 import { and, asc, eq, isNotNull, isNull, lt, notInArray, sql } from 'drizzle-orm';
 import { addDays, addMonthsToDate, convertOn, dateKey, DEFAULT_CURRENCY, paise, startOfDate, type CurrencyCode, type DateKey } from '@money-plant/core';
 import { accounts, captureLog, pendingNotifications, sources } from '@money-plant/db-schema';
-import {
-  digitsMatch,
-  ingestNotification,
-  ingestSms,
-  isSelfPayee,
-  normaliseIdentifier,
-  type IngestResult,
-  type PipelineContext,
-} from '@money-plant/matcher';
+import { digitsMatch, ingestNotification, ingestSms, type IngestResult, type PipelineContext } from '@money-plant/matcher';
 import {
   BANK_SENDER_TOKENS,
   normaliseSender,
@@ -35,10 +27,11 @@ import { notifyLedgerChange } from './events';
 import { ensureBalanceRefs } from './ledger';
 import { loadRates, requestRates } from './fx';
 import { localDay } from './home-money';
+import { selfCheck } from './identity';
 import { kvGet, kvSet } from './kv';
-import { getMe } from './me';
 import { senderChoices, setSenderReplay, syncCaptureFilters } from './senders';
 import { SqliteLedgerStore } from './ledger-store';
+import { reconcileItems } from './shared';
 import { supabase } from './supabase';
 import { syncNow } from './sync';
 
@@ -64,17 +57,6 @@ function serial<T>(work: () => Promise<T>): Promise<T> {
   const run = queue.then(work, work);
   queue = run.catch(() => {});
   return run;
-}
-
-/**
- * For the pipeline: a payment to or from the user's own UPI ID is a move
- * between their own accounts, not a payment to a person. Only the UPI ID on
- * the profile counts for now; the user's other identifiers come with People.
- */
-async function selfCheck(): Promise<(payee: { vpa: string | null; name: string | null }) => boolean> {
-  const vpa = (await getMe().catch(() => null))?.vpa;
-  const mine = vpa ? [normaliseIdentifier('upi', vpa)].filter((id) => id !== null) : [];
-  return (payee) => mine.length > 0 && isSelfPayee(mine, payee);
 }
 
 async function context(): Promise<PipelineContext> {
@@ -418,9 +400,10 @@ function runImport(
     }
     // After the first import, catch-up starts where the picked range ends, even when it found nothing.
     if (stored === null) await kvSet(INBOX_CURSOR_KEY, String(Math.max(newest, Math.min(until ?? Date.now(), Date.now()))));
-    // Shared items, when they come over, refresh here too.
     if (progress.read > 0) {
       await refreshRecurring().catch(quietly);
+      // IOU-4: a payment just read may be someone's side of a shared item.
+      await reconcileItems().catch(quietly);
       notifyLedgerChange();
     }
     return progress;
@@ -524,7 +507,7 @@ export async function runCaptureTask(data: CaptureTaskData): Promise<void> {
     notifyLedgerChange();
     await checkPaceAlerts().catch(quietly);
     await refreshRecurring().catch(quietly);
-    // Shared items (IOU-4) refresh here once their piece comes over.
+    await reconcileItems().catch(quietly);
     await syncNow();
     await categoriseWithAi();
   } catch (e) {
