@@ -1,7 +1,7 @@
 import * as Crypto from 'expo-crypto';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { DEFAULT_CURRENCY, type AccountType, type CurrencyCode, type Paise } from '@money-plant/core';
-import { accounts, balanceRefs } from '@money-plant/db-schema';
+import { accounts, balanceRefs, type LocalAccount } from '@money-plant/db-schema';
 import { getDb } from './db';
 import { notifyLedgerChange } from './events';
 
@@ -47,12 +47,18 @@ export async function createAccount(input: AccountInput): Promise<string> {
   return id;
 }
 
+/** One account that hasn't been deleted, or null. */
+export async function getAccount(id: string): Promise<LocalAccount | null> {
+  const db = await getDb();
+  return db.select().from(accounts).where(and(eq(accounts.id, id), isNull(accounts.deletedAt))).get() ?? null;
+}
+
 /** NW-4: the details the user can change on an account's page. The type and currency stay. */
 export async function updateAccount(id: string, changes: { name?: string; institution?: string | null; last4?: string | null }): Promise<void> {
   const name = changes.name?.trim();
   if (name !== undefined && name === '') throw new Error('Give the account a name');
   const last4 = changes.last4 === undefined ? undefined : changes.last4?.trim() || null;
-  if (last4 && !/^\d{2,6}$/.test(last4)) throw new Error('The last digits are 2 to 6 numbers');
+  if (last4 && !/^\d{4}$/.test(last4)) throw new Error('Last 4 digits must be exactly 4 numbers');
   const db = await getDb();
   await db
     .update(accounts)

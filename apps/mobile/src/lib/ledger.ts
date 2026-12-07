@@ -230,16 +230,28 @@ export async function listAccountTransactions(accountId: string, range: { from: 
   return withLegs(loadTransactions(db, rows));
 }
 
-/** The time of the account's oldest entry, so its page knows how far back to offer. */
-export async function firstEntryAt(accountId: string): Promise<string | null> {
+/**
+ * The account's balance just before `at`: its opening balance plus every
+ * posting before then, so a page can show the balance after each day.
+ * Also the time of its oldest entry, so the page knows how far back to offer.
+ */
+export async function accountHistory(accountId: string, at: string): Promise<{ balanceBefore: Paise; firstEntryAt: string | null }> {
   const db = await getDb();
-  const row = db
+  const account = db.select({ opening: accounts.openingBalancePaise }).from(accounts).where(eq(accounts.id, accountId)).get();
+  const live = and(eq(postings.accountId, accountId), isNull(transactions.deletedAt));
+  const before = db
+    .select({ total: sql<number>`coalesce(sum(${postings.amountPaise}), 0)` })
+    .from(postings)
+    .innerJoin(transactions, eq(transactions.id, postings.transactionId))
+    .where(and(live, lt(transactions.occurredAt, at)))
+    .get();
+  const first = db
     .select({ at: sql<string | null>`min(${transactions.occurredAt})` })
     .from(postings)
     .innerJoin(transactions, eq(transactions.id, postings.transactionId))
-    .where(and(eq(postings.accountId, accountId), isNull(transactions.deletedAt)))
+    .where(live)
     .get();
-  return row?.at ?? null;
+  return { balanceBefore: paise((account?.opening ?? 0) + Number(before?.total ?? 0)), firstEntryAt: first?.at ?? null };
 }
 
 export async function getTransaction(id: string): Promise<TransactionRow | null> {
