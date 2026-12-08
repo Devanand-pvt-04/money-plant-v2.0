@@ -76,6 +76,7 @@ export default function Settings() {
           <Switch value={rounded} onValueChange={setRoundSummaries} accessibilityLabel="Round off totals" />
         </View>
         <Link icon="tag" title="Categories" href="/categories" />
+        <Link icon="layers" title="Account types" href="/account-types" />
         <Link icon="repeat" title="Recurring payments" href="/recurring" />
         <Link icon="zap" title="Rules and patterns" href="/rules" />
       </Card>
