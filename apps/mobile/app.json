@@ -50,6 +50,21 @@
         }
       ],
       [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Money Plant to use the camera to scan UPI QR codes.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow Money Plant to open a photo of a UPI QR code.",
+          "microphonePermission": false
+        }
+      ],
+      [
         "expo-splash-screen",
         {
           "image": "./assets/splash-icon.png",
