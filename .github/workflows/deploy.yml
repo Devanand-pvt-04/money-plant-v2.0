@@ -190,7 +190,7 @@ jobs:
             "Merge pull request "*) msg="${first%% from *}: $title" ;;
             *) msg="$first" ;;
           esac
-          eas update --channel production --platform android --message "$msg" --non-interactive
+          eas update --channel production --environment production --platform android --message "$msg" --non-interactive
 
   # The iPhone web app (decision 0039): the same app built for the web and
   # published to Cloudflare Pages, at https://<project>.pages.dev. Needs
