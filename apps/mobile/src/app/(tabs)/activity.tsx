@@ -6,7 +6,7 @@ import { FilterSheet, NO_FILTERS, activeChips, passes, type ActivityFilters, typ
 import { formatAmount, formatDay, formatMonth, formatSummary } from '@/components/format';
 import { OfflineNote } from '@/components/offline-note';
 import { TransactionItem, transactionTitle } from '@/components/transaction-item';
-import { Card, figures, makeStyles, radius, useColors } from '@/components/ui';
+import { Card, Chip, Chips, figures, makeStyles, radius, useColors } from '@/components/ui';
 import { flatten, listCategories, type CategoryNode } from '@/lib/categories';
 import { homeConverter } from '@/lib/home-money';
 import { listAccountBalances, listTransactions, type AccountBalance, type TransactionRow } from '@/lib/ledger';
@@ -142,6 +142,14 @@ function byDay(rows: readonly TransactionRow[], data: Pick<Loaded, 'homes' | 'no
   return sections.map((section) => ({ ...section, ...flows(section.data, data) }));
 }
 
+type Quick = 'all' | 'expense' | 'income' | 'review';
+
+const QUICK: { key: Quick; label: string }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'expense', label: 'Spends' },
+  { key: 'income', label: 'Money in' },
+];
+
 /**
  * HOME-2: one month of entries, newest first and grouped by day, with the
  * month picked by arrows, and a filter sheet for dates, type, account,
@@ -190,15 +198,29 @@ export default function Activity() {
   const count = (f: ActivityFilters) =>
     data.range && sameRange(rangeOf(month, f), data.range) ? data.rows.filter((row) => passes(row, f, data.context)).length : null;
 
-  const { sections, totals, sources } = useMemo(() => {
+  const { sections, totals, sources, toReview } = useMemo(() => {
     const q = query.trim().toLowerCase();
     const shown = data.rows.filter((row) => passes(row, filters, data.context) && matchesQuery(row, q));
     // The totals leave out the type filter: picking Spends narrows the list,
     // but money in keeps its total instead of reading zero.
     const counted = filters.kind === 'all' ? shown : data.rows.filter((row) => passes(row, { ...filters, kind: 'all' }, data.context) && matchesQuery(row, q));
-    return { sections: byDay(shown, data), totals: flows(counted, data), sources: incomeSources(counted, data.homes) };
+    return {
+      sections: byDay(shown, data),
+      totals: flows(counted, data),
+      sources: incomeSources(counted, data.homes),
+      toReview: data.rows.filter((row) => row.tx.status === 'pending').length,
+    };
   }, [data, filters, query]);
-  const chips = activeChips(filters);
+  const filterCount = activeChips(filters).length;
+  // Spends, money in and to review have quick chips of their own; the other filters show as removable chips.
+  const chips = activeChips(filters).filter((chip) => !('reviewOnly' in chip.clear) && !('kind' in chip.clear && (filters.kind === 'expense' || filters.kind === 'income')));
+  const quick: Quick = filters.reviewOnly ? 'review' : filters.kind === 'expense' || filters.kind === 'income' ? filters.kind : 'all';
+  const pickQuick = (q: Quick) =>
+    setFilters({
+      ...filters,
+      kind: q === 'expense' || q === 'income' ? q : q === 'all' ? 'all' : filters.kind,
+      reviewOnly: q === 'review' ? !filters.reviewOnly : false,
+    });
   const perDay = custom ? null : Math.round(totals.moneyOut / daysSoFar(month, thisMonth));
 
   return (
@@ -252,11 +274,11 @@ export default function Activity() {
               </Pressable>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={chips.length > 0 ? `Filters, ${chips.length} on` : 'Filters'}
+                accessibilityLabel={filterCount > 0 ? `Filters, ${filterCount} on` : 'Filters'}
                 onPress={() => setFiltering(true)}
-                style={[styles.filterButton, chips.length > 0 && styles.filterOn]}
+                style={[styles.filterButton, filterCount > 0 && styles.filterOn]}
               >
-                <Feather name="sliders" size={18} color={chips.length > 0 ? colors.onInk : colors.text} />
+                <Feather name="sliders" size={18} color={filterCount > 0 ? colors.onInk : colors.text} />
               </Pressable>
             </View>
             {searching && (
@@ -275,6 +297,25 @@ export default function Activity() {
                 />
               </View>
             )}
+            <OfflineNote />
+            {syncError && <Text style={styles.note}>{syncError}</Text>}
+            <View style={styles.summary}>
+              <Total label="Spent" value={formatSummary(totals.moneyOut)} note={perDay !== null && totals.moneyOut > 0 ? `${formatSummary(perDay)} a day` : null} />
+              <Total label="Money in" value={formatSummary(totals.moneyIn)} color={totals.moneyIn > 0 ? colors.primary : undefined} note={sources} />
+            </View>
+            {totals.unpriced > 0 && (
+              <Text style={styles.note}>
+                {totals.unpriced} {totals.unpriced === 1 ? 'entry' : 'entries'} in another currency left out until the exchange rate loads.
+              </Text>
+            )}
+            <View style={styles.quick}>
+              <Chips>
+                {QUICK.map((chip) => (
+                  <Chip key={chip.key} label={chip.label} selected={quick === chip.key} onPress={() => pickQuick(chip.key)} />
+                ))}
+                {(toReview > 0 || quick === 'review') && <Chip label={`To review · ${toReview}`} selected={quick === 'review'} onPress={() => pickQuick('review')} warning />}
+              </Chips>
+            </View>
             {chips.length > 0 && (
               <View style={styles.chips}>
                 {chips.map((chip) => (
@@ -291,17 +332,6 @@ export default function Activity() {
                 ))}
               </View>
             )}
-            <OfflineNote />
-            {syncError && <Text style={styles.note}>{syncError}</Text>}
-            <View style={styles.summary}>
-              <Total label="Spent" value={formatSummary(totals.moneyOut)} note={perDay !== null && totals.moneyOut > 0 ? `${formatSummary(perDay)} a day` : null} />
-              <Total label="Money in" value={formatSummary(totals.moneyIn)} color={totals.moneyIn > 0 ? colors.primary : undefined} note={sources} />
-            </View>
-            {totals.unpriced > 0 && (
-              <Text style={styles.note}>
-                {totals.unpriced} {totals.unpriced === 1 ? 'entry' : 'entries'} in another currency left out until the exchange rate loads.
-              </Text>
-            )}
           </View>
         }
         renderSectionHeader={({ section }) => (
@@ -316,7 +346,7 @@ export default function Activity() {
         )}
         renderItem={({ item }) => <TransactionItem row={item} showTime />}
         ListEmptyComponent={
-          <Text style={styles.empty}>{query.trim() ? 'Nothing matches your search.' : chips.length > 0 ? 'Nothing matches these filters.' : 'No entries this month.'}</Text>
+          <Text style={styles.empty}>{query.trim() ? 'Nothing matches your search.' : filterCount > 0 ? 'Nothing matches these filters.' : 'No entries this month.'}</Text>
         }
       />
       <FilterSheet
@@ -393,6 +423,7 @@ const useStyles = makeStyles((colors) => ({
     backgroundColor: colors.surface,
   },
   searchInput: { flex: 1, fontSize: 15, color: colors.text, paddingVertical: 10 },
+  quick: { marginBottom: 8 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 8 },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 32, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: colors.primarySurface },
   chipText: { fontSize: 13, fontWeight: '600', color: colors.primary },
