@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react';
 import { and, inArray, isNull } from 'drizzle-orm';
 import {
   amountBand,
@@ -37,6 +38,31 @@ export interface AiRunResult {
 
 let running: Promise<AiRunResult> | null = null;
 
+/** Merchants waiting for the AI after the last run, for the line in Activity. */
+let waitingNow = 0;
+const waitingListeners = new Set<() => void>();
+
+function setWaiting(count: number) {
+  if (count === waitingNow) return;
+  waitingNow = count;
+  for (const listener of waitingListeners) listener();
+}
+
+/**
+ * How many merchants are waiting for the AI to answer, so a slow or capped
+ * AI reads as waiting, not as a bug. Always 0 while the AI is off.
+ */
+export function useAiWaiting(): number {
+  const count = useSyncExternalStore(
+    (listener) => {
+      waitingListeners.add(listener);
+      return () => waitingListeners.delete(listener);
+    },
+    () => waitingNow,
+  );
+  return AI_ON ? count : 0;
+}
+
 /**
  * The last layer of CAT-2. Collects merchants on uncategorised business
  * entries that the phone hasn't asked about recently, asks the categorise
@@ -49,9 +75,14 @@ let running: Promise<AiRunResult> | null = null;
  * calls share one run.
  */
 export function categoriseWithAi(): Promise<AiRunResult> {
-  running ??= run().finally(() => {
-    running = null;
-  });
+  running ??= run()
+    .then((result) => {
+      setWaiting(AI_ON ? result.waiting : 0);
+      return result;
+    })
+    .finally(() => {
+      running = null;
+    });
   return running;
 }
 

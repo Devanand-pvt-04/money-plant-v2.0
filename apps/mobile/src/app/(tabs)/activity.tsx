@@ -7,6 +7,7 @@ import { formatAmount, formatDay, formatMonth, formatSummary } from '@/component
 import { OfflineNote } from '@/components/offline-note';
 import { TransactionItem, transactionTitle } from '@/components/transaction-item';
 import { Card, Chip, Chips, figures, makeStyles, radius, useColors } from '@/components/ui';
+import { useAiWaiting } from '@/lib/ai-categorise';
 import { flatten, listCategories, type CategoryNode } from '@/lib/categories';
 import { homeConverter } from '@/lib/home-money';
 import { listAccountBalances, listTransactions, type AccountBalance, type TransactionRow } from '@/lib/ledger';
@@ -152,11 +153,12 @@ const QUICK: { key: Quick; label: string }[] = [
 
 /**
  * HOME-2: one month of entries, newest first and grouped by day, with the
- * month picked by arrows, and a filter sheet for dates, type, account,
- * category, amount, source and entries to review. Only the month, or the
- * filter's dates, is read from the database, and search looks only within
- * it. The month's money spent and in, and each day's, are in the home
- * currency.
+ * month picked by arrows, quick chips for spends, money in and entries to
+ * review, and a filter sheet for dates, type, account, category, amount and
+ * source. Only the month, or the filter's dates, is read from the database,
+ * and search looks only within it. The month's money spent and in, and each
+ * day's, are in the home currency. While the AI is on, a line says how many
+ * shops wait for it.
  */
 export default function Activity() {
   const colors = useColors();
@@ -166,6 +168,7 @@ export default function Activity() {
   const [filtering, setFiltering] = useState(false);
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState('');
+  const waiting = useAiWaiting();
   const [accounts, setAccounts] = useState<AccountBalance[]>([]);
   const range = rangeOf(month, filters);
   const { data, reload } = useLedger(
@@ -299,6 +302,14 @@ export default function Activity() {
             )}
             <OfflineNote />
             {syncError && <Text style={styles.note}>{syncError}</Text>}
+            {waiting > 0 && (
+              <View style={styles.waiting} accessibilityRole="text">
+                <Feather name="cpu" size={14} color={colors.muted} />
+                <Text style={styles.waitingText}>
+                  {waiting} {waiting === 1 ? 'shop' : 'shops'} waiting for AI to suggest a category
+                </Text>
+              </View>
+            )}
             <View style={styles.summary}>
               <Total label="Spent" value={formatSummary(totals.moneyOut)} note={perDay !== null && totals.moneyOut > 0 ? `${formatSummary(perDay)} a day` : null} />
               <Total label="Money in" value={formatSummary(totals.moneyIn)} color={totals.moneyIn > 0 ? colors.primary : undefined} note={sources} />
@@ -428,6 +439,8 @@ const useStyles = makeStyles((colors) => ({
   chip: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 32, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: colors.primarySurface },
   chipText: { fontSize: 13, fontWeight: '600', color: colors.primary },
   note: { fontSize: 13, color: colors.muted, marginBottom: 8 },
+  waiting: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 },
+  waitingText: { fontSize: 13, color: colors.muted },
   summary: { flexDirection: 'row', gap: 10, marginBottom: 8 },
   total: { flex: 1, gap: 4, padding: 14 },
   totalLabel: { fontSize: 12, color: colors.muted },
