@@ -153,18 +153,18 @@ export function ErrorText({ children }: { children: ReactNode }) {
   return <Text style={styles.error}>{children}</Text>;
 }
 
-/** A selectable pill, for picking one of a few options. */
-export function Chip(props: { label: string; selected: boolean; onPress: () => void }) {
+/** A selectable pill, for picking one of a few options. `warning` tints it amber, for things that want a look. */
+export function Chip(props: { label: string; selected: boolean; onPress: () => void; warning?: boolean }) {
   const styles = useStyles();
-  const { label, selected, onPress } = props;
+  const { label, selected, onPress, warning } = props;
   return (
     <Pressable
       accessibilityRole="radio"
       accessibilityState={{ selected }}
       onPress={onPress}
-      style={[styles.chip, selected && styles.chipSelected]}
+      style={[styles.chip, warning && styles.chipWarning, selected && (warning ? styles.chipWarningSelected : styles.chipSelected)]}
     >
-      <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{label}</Text>
+      <Text style={[styles.chipText, warning && styles.chipWarningText, selected && styles.chipTextSelected]}>{label}</Text>
     </Pressable>
   );
 }
@@ -272,6 +272,9 @@ const useStyles = makeStyles((colors) => ({
   chipSelected: { borderColor: colors.ink, backgroundColor: colors.ink },
   chipText: { color: colors.text, fontSize: 14, fontWeight: '500' },
   chipTextSelected: { color: colors.onInk, fontWeight: '600' },
+  chipWarning: { borderColor: colors.warningSurface, backgroundColor: colors.warningSurface },
+  chipWarningSelected: { borderColor: colors.warning, backgroundColor: colors.warning },
+  chipWarningText: { color: colors.warning, fontWeight: '600' },
   track: { height: 8, borderRadius: 4, backgroundColor: colors.track },
   fill: { height: 8, borderRadius: 4 },
   marker: { position: 'absolute', top: -4, width: 2, height: 16, marginLeft: -1, borderRadius: 1, backgroundColor: colors.ink },

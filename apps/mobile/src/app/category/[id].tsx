@@ -138,6 +138,7 @@ export default function CategoryDetail() {
       <CategoryPicker
         visible={picking !== null}
         categories={targets}
+        allowCreate={false}
         onPick={(target) => {
           const mode = picking;
           setPicking(null);

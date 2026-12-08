@@ -246,6 +246,7 @@ export function FilterSheet(props: {
       <CategoryPicker
         visible={picking === 'category'}
         categories={props.categories}
+        allowCreate={false}
         onPick={(c) => {
           set({ category: { id: c.id, name: c.parent ? `${c.parent.name} › ${c.name}` : c.name } });
           setPicking(null);
