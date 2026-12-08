@@ -1,17 +1,20 @@
 import { type ComponentProps, useEffect, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { PermissionsAndroid, Platform, Pressable, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Feather from '@expo/vector-icons/Feather';
-import type { CurrencyCode } from '@money-plant/core';
+import { addMonthsToDate, dateKey, type CurrencyCode } from '@money-plant/core';
 import { CurrencyPicker, currencyLabel } from '@/components/currency-picker';
 import { FormScroll } from '@/components/keyboard';
-import { Button, ErrorText, Field, makeStyles, radius, useColors } from '@/components/ui';
+import { Button, Chip, Chips, ErrorText, Field, makeStyles, radius, useColors } from '@/components/ui';
+import { importRange, type ImportProgress } from '@/lib/capture';
 import { giveConsent } from '@/lib/consent';
 import { isOffline, toError } from '@/lib/errors';
 import { setHomeCurrency, useHomeCurrency } from '@/lib/home-currency';
 import { getMe, updateMe } from '@/lib/me';
 import { signOut } from '@/lib/session';
 import { startSetup } from '@/lib/setup';
+import { syncNow } from '@/lib/sync';
+import { hasSmsPermission, isSmsReaderAvailable } from '../../modules/sms-reader';
 
 type Icon = ComponentProps<typeof Feather>['name'];
 
@@ -52,17 +55,21 @@ const WELCOME: { icon: Icon; text: string }[] = [
   { icon: 'users', text: 'Costs shared with friends settle through your own UPI app' },
 ];
 
-type Step = 'welcome' | 'consent' | 'profile';
+const RANGES = [1, 3, 6, 12] as const;
+
+type Step = 'welcome' | 'consent' | 'profile' | 'sms';
 
 /**
  * ACC-5 and ACC-10: the first run. A new user sees a welcome, what happens to
- * their data, then their name, UPI ID and home currency. Nothing of the app
- * shows until the last step; Home then has a card for the optional steps.
+ * their data, their name, UPI ID and home currency, then, on Android, SMS
+ * access and how far back to read. Nothing of the app shows until the last
+ * step; Home then has a card for the optional steps.
  */
 export default function FirstRun() {
   const styles = useStyles();
   const [step, setStep] = useState<Step>('welcome');
-  const total = 2;
+  const smsStep = Platform.OS === 'android' && isSmsReaderAvailable;
+  const total = smsStep ? 3 : 2;
 
   async function finish() {
     await startSetup();
@@ -74,7 +81,8 @@ export default function FirstRun() {
     <SafeAreaView style={styles.safe}>
       {step === 'welcome' && <Welcome onNext={() => setStep('consent')} />}
       {step === 'consent' && <Consent stepLabel={`Step 1 of ${total}`} onAgree={() => setStep('profile')} />}
-      {step === 'profile' && <Profile stepLabel={`Step 2 of ${total}`} onNext={finish} />}
+      {step === 'profile' && <Profile stepLabel={`Step 2 of ${total}`} onNext={async () => (smsStep ? setStep('sms') : finish())} />}
+      {step === 'sms' && <Sms stepLabel={`Step 3 of ${total}`} onDone={finish} />}
     </SafeAreaView>
   );
 }
@@ -199,6 +207,89 @@ function Profile({ stepLabel, onNext }: { stepLabel: string; onNext: () => Promi
       <View style={styles.actions}>
         <Button title="Continue" onPress={() => void next(true)} loading={busy} disabled={!name.trim()} />
         <Button title="Skip for now" variant="secondary" onPress={() => void next(false)} disabled={busy} />
+      </View>
+    </FormScroll>
+  );
+}
+
+function Sms({ stepLabel, onDone }: { stepLabel: string; onDone: () => Promise<void> }) {
+  const styles = useStyles();
+  const [allowed, setAllowed] = useState(hasSmsPermission());
+  const [months, setMonths] = useState<(typeof RANGES)[number]>(6);
+  const [progress, setProgress] = useState<ImportProgress | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [imported, setImported] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function allow() {
+    setError(null);
+    const result = await PermissionsAndroid.requestMultiple([
+      PermissionsAndroid.PERMISSIONS.READ_SMS,
+      PermissionsAndroid.PERMISSIONS.RECEIVE_SMS,
+    ]);
+    const ok = Object.values(result).every((r) => r === PermissionsAndroid.RESULTS.GRANTED);
+    setAllowed(ok);
+    if (!ok) setError('Money Plant needs both SMS permissions. You can allow them later in Android Settings → Apps → Money Plant → Permissions.');
+  }
+
+  async function read() {
+    setBusy(true);
+    setError(null);
+    try {
+      // Entries already on the server (from another phone) come down first, so the messages match them instead of adding them twice.
+      await syncNow().catch(() => {});
+      const day = dateKey(new Date());
+      setProgress(await importRange(addMonthsToDate(day, -months), day, setProgress));
+      setImported(true);
+    } catch (e) {
+      setError(`Couldn't read the messages: ${toError(e).message}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function done() {
+    setBusy(true);
+    setError(null);
+    try {
+      await onDone();
+    } catch (e) {
+      setError(`Couldn't save that on this phone: ${toError(e).message}`);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <FormScroll contentContainerStyle={styles.container}>
+      <Text style={styles.step}>{stepLabel}</Text>
+      <Text style={styles.title}>Read your bank SMS</Text>
+      <Text style={styles.subtitle}>
+        Money Plant checks messages from banks and other businesses, never from people, and reads only the ones about money. It finds your accounts and cards in them, and asks you about a sender it doesn't know yet. The text never leaves this phone.
+      </Text>
+      {!allowed ? (
+        <Button title="Allow reading SMS" onPress={() => void allow()} />
+      ) : (
+        <>
+          <Text style={styles.pointTitle}>How far back?</Text>
+          <Chips>
+            {RANGES.map((m) => (
+              <Chip key={m} label={m === 1 ? '1 month' : `${m} months`} selected={months === m} onPress={() => setMonths(m)} />
+            ))}
+          </Chips>
+          {progress && (
+            <Text style={styles.body}>
+              Read {progress.read} messages · {progress.created} new entries
+            </Text>
+          )}
+          {!imported && <Button title="Read my messages" onPress={() => void read()} loading={busy} />}
+        </>
+      )}
+      {error && <ErrorText>{error}</ErrorText>}
+      <Text style={styles.body}>
+        Some messages are written in ways the app hasn't learnt yet. Those are listed in Settings → Bank SMS instead of being guessed into wrong entries, and you can share an anonymised copy so it learns.
+      </Text>
+      <View style={styles.actions}>
+        <Button title={imported ? 'Open Money Plant' : 'Skip for now'} variant={imported ? 'primary' : 'secondary'} onPress={() => void done()} disabled={busy} />
       </View>
     </FormScroll>
   );
