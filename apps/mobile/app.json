@@ -3,7 +3,7 @@
     "name": "Money Plant",
     "slug": "money-plant-v2",
     "scheme": "moneyplant",
-    "version": "2.0.4",
+    "version": "2.0.5",
     "runtimeVersion": {
       "policy": "appVersion"
     },
@@ -52,6 +52,49 @@
             "image": "./assets/splash-icon.png",
             "backgroundColor": "#1D1F1E"
           }
+        }
+      ],
+      [
+        "react-native-android-widget",
+        {
+          "widgets": [
+            {
+              "name": "ThisMonth",
+              "previewImage": "./assets/widget-preview/this-month.png",
+              "label": "This month",
+              "description": "Left to spend this month against your budget",
+              "minWidth": "250dp",
+              "minHeight": "110dp",
+              "targetCellWidth": 4,
+              "targetCellHeight": 2,
+              "resizeMode": "horizontal|vertical",
+              "updatePeriodMillis": 1800000
+            },
+            {
+              "name": "QuickAdd",
+              "previewImage": "./assets/widget-preview/quick-add.png",
+              "label": "Quick add",
+              "description": "Add a spend or money in, or review new entries",
+              "minWidth": "250dp",
+              "minHeight": "50dp",
+              "targetCellWidth": 4,
+              "targetCellHeight": 1,
+              "resizeMode": "horizontal",
+              "updatePeriodMillis": 1800000
+            },
+            {
+              "name": "ComingUp",
+              "previewImage": "./assets/widget-preview/coming-up.png",
+              "label": "Coming up",
+              "description": "Bills, EMIs and card bills due this week",
+              "minWidth": "250dp",
+              "minHeight": "110dp",
+              "targetCellWidth": 4,
+              "targetCellHeight": 2,
+              "resizeMode": "horizontal|vertical",
+              "updatePeriodMillis": 1800000
+            }
+          ]
         }
       ]
     ],
