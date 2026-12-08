@@ -15,7 +15,10 @@ async function getOrCreateKey(): Promise<string> {
   return key;
 }
 
-/** The phone's database file, unlocked with SQLCipher. The key is made once and kept in the keychain. */
+/**
+ * The phone's database file, unlocked with SQLCipher. The key is made once and
+ * kept in the keychain. The web build uses db-connection.web.ts.
+ */
 export async function openConnection(name: string): Promise<SQLiteDatabase> {
   const key = await getOrCreateKey();
   const sqlite = openDatabaseSync(name);
