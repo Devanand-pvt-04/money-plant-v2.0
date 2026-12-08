@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState, type ComponentProps } from 'react';
-import { Pressable, Share, Text, View } from 'react-native';
+import { Platform, Pressable, Share, Text, View } from 'react-native';
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { currencyInfo, dateKey, paise, type CurrencyCode } from '@money-plant/core';
+import { mobileDigits } from '@money-plant/matcher';
 import { FormScroll } from '@/components/keyboard';
 import { formatAmount, formatSummary } from '@/components/format';
 import { ItemRow } from '@/components/people-rows';
-import { Button, Card, ErrorText, Field, Initial, MoneyCard, SectionTitle, figures, useColors, makeStyles } from '@/components/ui';
+import { Button, Card, Chip, Chips, ErrorText, Field, Initial, MoneyCard, SectionTitle, figures, useColors, makeStyles } from '@/components/ui';
+import { pickContact } from '@/lib/contacts';
 import { toError } from '@/lib/errors';
 import { linkForEmail } from '@/lib/friends';
 import { getMe } from '@/lib/me';
@@ -220,11 +222,13 @@ function PersonOverview({ id }: { id: string }) {
   );
 }
 
-/** Adding someone by name. The rest is on their details once they exist. */
+/** Adding someone: a name, or a phone contact. The rest is on their details once they exist. */
 function NewPerson() {
   const styles = useStyles();
   const navigation = useNavigation();
   const [name, setName] = useState('');
+  const [contact, setContact] = useState<{ id: string; name: string } | null>(null);
+  const [phone, setPhone] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -232,11 +236,24 @@ function NewPerson() {
     navigation.setOptions({ title: 'Add a person' });
   }, [navigation]);
 
+  async function linkContact() {
+    try {
+      const picked = await pickContact();
+      if (!picked) return;
+      setContact(picked);
+      if (!name.trim()) setName(picked.name);
+      // Decision 0021: the contact's mobile number recognises their number-based UPI IDs.
+      setPhone(picked.phones.map(mobileDigits).find((m): m is string => m !== null) ?? null);
+    } catch (e) {
+      setError(toError(e).message);
+    }
+  }
+
   async function add() {
     setSaving(true);
     setError(null);
     try {
-      const created = await createPerson({ name });
+      const created = await createPerson({ name, contactId: contact?.id ?? null, phone });
       router.replace(`/person/${created}`);
     } catch (e) {
       setSaving(false);
@@ -247,6 +264,24 @@ function NewPerson() {
   return (
     <FormScroll contentContainerStyle={styles.container}>
       <Field label="Name" value={name} onChangeText={setName} maxLength={80} autoFocus />
+      {Platform.OS === 'android' && (
+        <>
+          <Text style={styles.label}>Phone contact</Text>
+          <Chips>
+            <Chip label={contact ? contact.name : 'Pick from contacts'} selected={contact !== null} onPress={linkContact} />
+            {contact && (
+              <Chip
+                label="Unlink"
+                selected={false}
+                onPress={() => {
+                  setContact(null);
+                  setPhone(null);
+                }}
+              />
+            )}
+          </Chips>
+        </>
+      )}
       <Text style={styles.hint}>Add their UPI ID, email and bank accounts later from the pencil on their page.</Text>
       {error && <ErrorText>{error}</ErrorText>}
       <View style={styles.actions}>
@@ -270,6 +305,7 @@ const useStyles = makeStyles((colors) => ({
   heroButton: { alignItems: 'center', justifyContent: 'center', minHeight: 46, borderRadius: 14, backgroundColor: colors.heroAccent },
   heroButtonText: { fontSize: 15, fontWeight: '700', color: colors.hero },
   hint: { fontSize: 12, color: colors.muted, lineHeight: 17 },
+  label: { fontSize: 13, color: colors.muted, marginBottom: 6, marginTop: 4 },
   shortcuts: { flexDirection: 'row', justifyContent: 'space-around', marginTop: 8 },
   shortcut: { flex: 1, alignItems: 'center', gap: 6 },
   shortcutIcon: {
