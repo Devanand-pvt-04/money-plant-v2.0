@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, RefreshControl, SectionList, Text, View } from 'react-native';
+import { Pressable, RefreshControl, SectionList, Text, TextInput, View } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
-import { addDays, addMonths, monthBounds, monthOf, startOfDate, type DateKey, type MonthKey } from '@money-plant/core';
+import { addDays, addMonths, currencyInfo, monthBounds, monthOf, startOfDate, type CurrencyCode, type DateKey, type MonthKey } from '@money-plant/core';
 import { FilterSheet, NO_FILTERS, activeChips, passes, type ActivityFilters, type FilterContext } from '@/components/activity-filters';
-import { formatDay, formatMonth, formatSummary } from '@/components/format';
+import { formatAmount, formatDay, formatMonth, formatSummary } from '@/components/format';
 import { OfflineNote } from '@/components/offline-note';
 import { TransactionItem, transactionTitle } from '@/components/transaction-item';
 import { Card, figures, makeStyles, radius, useColors } from '@/components/ui';
@@ -61,6 +61,28 @@ async function load(range: Range) {
 }
 
 type Loaded = Awaited<ReturnType<typeof load>>;
+
+/** Minor units as the number a person types, "1250.5", without floating point. */
+function plainAmount(amount: number, currency: CurrencyCode): string {
+  const { decimals } = currencyInfo(currency);
+  if (decimals === 0) return String(amount);
+  const unit = 10 ** decimals;
+  const fraction = String(amount % unit).padStart(decimals, '0').replace(/0+$/, '');
+  return `${Math.floor(amount / unit)}${fraction ? `.${fraction}` : ''}`;
+}
+
+/**
+ * Whether an entry matches the search: its payee, category, note or amount,
+ * typed plainly ("1250") or as shown ("₹1,250"). Only the loaded month or
+ * dates are searched, so a search never reads the whole ledger.
+ */
+function matchesQuery(row: TransactionRow, query: string): boolean {
+  if (!query) return true;
+  const leg = row.legs[0];
+  const amount = Math.abs(leg?.amount ?? 0);
+  const amounts = leg ? [plainAmount(amount, leg.currency), formatAmount(amount, leg.currency)] : [];
+  return [transactionTitle(row), row.category?.name ?? '', row.tx.note ?? '', ...amounts].join(' ').toLowerCase().includes(query);
+}
 
 /**
  * Money spent and money in, in the home currency: spends and income only,
@@ -124,8 +146,9 @@ function byDay(rows: readonly TransactionRow[], data: Pick<Loaded, 'homes' | 'no
  * HOME-2: one month of entries, newest first and grouped by day, with the
  * month picked by arrows, and a filter sheet for dates, type, account,
  * category, amount, source and entries to review. Only the month, or the
- * filter's dates, is read from the database. The month's money spent and in,
- * and each day's, are in the home currency.
+ * filter's dates, is read from the database, and search looks only within
+ * it. The month's money spent and in, and each day's, are in the home
+ * currency.
  */
 export default function Activity() {
   const colors = useColors();
@@ -133,6 +156,8 @@ export default function Activity() {
   const [month, setMonth] = useState<MonthKey>(() => monthOf(new Date()));
   const [filters, setFilters] = useState<ActivityFilters>(NO_FILTERS);
   const [filtering, setFiltering] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [query, setQuery] = useState('');
   const [accounts, setAccounts] = useState<AccountBalance[]>([]);
   const range = rangeOf(month, filters);
   const { data, reload } = useLedger(
@@ -166,12 +191,13 @@ export default function Activity() {
     data.range && sameRange(rangeOf(month, f), data.range) ? data.rows.filter((row) => passes(row, f, data.context)).length : null;
 
   const { sections, totals, sources } = useMemo(() => {
-    const shown = data.rows.filter((row) => passes(row, filters, data.context));
+    const q = query.trim().toLowerCase();
+    const shown = data.rows.filter((row) => passes(row, filters, data.context) && matchesQuery(row, q));
     // The totals leave out the type filter: picking Spends narrows the list,
     // but money in keeps its total instead of reading zero.
-    const counted = filters.kind === 'all' ? shown : data.rows.filter((row) => passes(row, { ...filters, kind: 'all' }, data.context));
+    const counted = filters.kind === 'all' ? shown : data.rows.filter((row) => passes(row, { ...filters, kind: 'all' }, data.context) && matchesQuery(row, q));
     return { sections: byDay(shown, data), totals: flows(counted, data), sources: incomeSources(counted, data.homes) };
-  }, [data, filters]);
+  }, [data, filters, query]);
   const chips = activeChips(filters);
   const perDay = custom ? null : Math.round(totals.moneyOut / daysSoFar(month, thisMonth));
 
@@ -182,6 +208,7 @@ export default function Activity() {
         keyExtractor={(row) => row.tx.id}
         contentContainerStyle={styles.list}
         stickySectionHeadersEnabled={false}
+        keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} colors={[colors.primary]} />}
         ListHeaderComponent={
           <View>
@@ -213,6 +240,18 @@ export default function Activity() {
               )}
               <Pressable
                 accessibilityRole="button"
+                accessibilityLabel={searching ? 'Close search' : 'Search'}
+                accessibilityState={{ expanded: searching }}
+                onPress={() => {
+                  if (searching) setQuery('');
+                  setSearching(!searching);
+                }}
+                style={[styles.filterButton, searching && styles.filterOn]}
+              >
+                <Feather name={searching ? 'x' : 'search'} size={18} color={searching ? colors.onInk : colors.text} />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
                 accessibilityLabel={chips.length > 0 ? `Filters, ${chips.length} on` : 'Filters'}
                 onPress={() => setFiltering(true)}
                 style={[styles.filterButton, chips.length > 0 && styles.filterOn]}
@@ -220,6 +259,22 @@ export default function Activity() {
                 <Feather name="sliders" size={18} color={chips.length > 0 ? colors.onInk : colors.text} />
               </Pressable>
             </View>
+            {searching && (
+              <View style={styles.search}>
+                <Feather name="search" size={18} color={colors.muted} />
+                <TextInput
+                  value={query}
+                  onChangeText={setQuery}
+                  placeholder="Search payee, category or amount"
+                  placeholderTextColor={colors.placeholder}
+                  accessibilityLabel="Search"
+                  style={styles.searchInput}
+                  autoFocus
+                  autoCorrect={false}
+                  returnKeyType="search"
+                />
+              </View>
+            )}
             {chips.length > 0 && (
               <View style={styles.chips}>
                 {chips.map((chip) => (
@@ -260,7 +315,9 @@ export default function Activity() {
           </View>
         )}
         renderItem={({ item }) => <TransactionItem row={item} showTime />}
-        ListEmptyComponent={<Text style={styles.empty}>{chips.length > 0 ? 'Nothing matches these filters.' : 'No entries this month.'}</Text>}
+        ListEmptyComponent={
+          <Text style={styles.empty}>{query.trim() ? 'Nothing matches your search.' : chips.length > 0 ? 'Nothing matches these filters.' : 'No entries this month.'}</Text>
+        }
       />
       <FilterSheet
         visible={filtering}
@@ -323,6 +380,19 @@ const useStyles = makeStyles((colors) => ({
     marginLeft: 4,
   },
   filterOn: { borderColor: colors.ink, backgroundColor: colors.ink },
+  search: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    minHeight: 46,
+    paddingHorizontal: 14,
+    marginBottom: 8,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  searchInput: { flex: 1, fontSize: 15, color: colors.text, paddingVertical: 10 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 8 },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 32, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: colors.primarySurface },
   chipText: { fontSize: 13, fontWeight: '600', color: colors.primary },
