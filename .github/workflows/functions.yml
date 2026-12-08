@@ -1,0 +1,92 @@
+name: Edge functions
+
+# Deploys supabase/functions to the hosted project, the same as
+# `npx supabase functions deploy <name>` from a PC. It runs:
+# - as the second step of Deploy (deploy.yml), after migrations, when a merge
+#   to main changes a function: only the functions whose folder changed, or all
+#   of them when supabase/config.toml, a shared folder (one starting with _) or
+#   this file changed. A Deploy run by hand deploys all of them. Either way the
+#   phones never get code that calls a function the server doesn't have yet;
+# - by hand from Actions → Edge functions → Run workflow, for one function or all.
+# Function secrets (parser service URL and token, AI keys) stay in the Supabase
+# dashboard; this only uploads code. Needs the repository secret
+# SUPABASE_ACCESS_TOKEN (docs/setup.md, section 7).
+
+on:
+  workflow_dispatch:
+    inputs:
+      function:
+        description: One function's folder name, or leave empty for all
+        type: string
+        required: false
+  workflow_call:
+    secrets:
+      SUPABASE_ACCESS_TOKEN:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    # One deploy at a time, never cancelled halfway.
+    concurrency:
+      group: supabase-functions
+      cancel-in-progress: false
+    env:
+      # v2's Supabase project (decision 0046): Settings → Secrets and variables → Actions → Variables.
+      PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+    steps:
+      - name: Check the secret is set
+        run: |
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ] || [ -z "$PROJECT_REF" ]; then
+            echo "::error::Add the repository secret SUPABASE_ACCESS_TOKEN and the variable SUPABASE_PROJECT_REF (docs/setup.md, section 7)."
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # Which functions to deploy, one folder name per line. Inputs go through env, never into the script text.
+      - name: Pick functions
+        id: pick
+        env:
+          ASKED: ${{ inputs.function }}
+          BEFORE: ${{ github.event.before }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          all=$(find supabase/functions -mindepth 1 -maxdepth 1 -type d ! -name '_*' -printf '%f\n' | sort)
+          if [ "$EVENT" = "workflow_dispatch" ] && [ -n "$ASKED" ]; then
+            if ! printf '%s\n' "$all" | grep -qxF -- "$ASKED"; then
+              echo "::error::No function named '$ASKED'. Functions: $(echo $all)"
+              exit 1
+            fi
+            names="$ASKED"
+          elif [ "$EVENT" = "push" ] && [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            changed=$(git diff --name-only "$BEFORE" HEAD)
+            if printf '%s\n' "$changed" | grep -qE '^(supabase/config\.toml|supabase/functions/_[^/]*/|\.github/workflows/functions\.yml)'; then
+              names="$all"
+            else
+              names=$(printf '%s\n' "$changed" | sed -nE 's#^supabase/functions/([^_/][^/]*)/.*#\1#p' | sort -u | grep -xF -f <(printf '%s\n' "$all") || true)
+            fi
+          else
+            names="$all"
+          fi
+          echo "Deploying: $(echo $names)"
+          { echo 'names<<EOF'; printf '%s\n' "$names"; echo 'EOF'; } >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/setup-supabase
+        if: steps.pick.outputs.names != ''
+      # Each function's settings (verify_jwt) come from supabase/config.toml.
+      # No terminal to confirm on: the step above lists what --yes deploys.
+      - name: Deploy
+        if: steps.pick.outputs.names != ''
+        env:
+          NAMES: ${{ steps.pick.outputs.names }}
+        run: |
+          printf '%s\n' "$NAMES" | while read -r name; do
+            [ -z "$name" ] && continue
+            echo "::group::$name"
+            supabase functions deploy "$name" --remote="$PROJECT_REF" --yes
+            echo "::endgroup::"
+          done
