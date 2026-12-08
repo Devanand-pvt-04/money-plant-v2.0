@@ -1,4 +1,5 @@
 import * as Updates from 'expo-updates';
+import { noteRestart } from './restart-log';
 import { restartScreenColor } from './theme';
 
 /** Over-the-air updates only run in release builds that have expo-updates turned on. */
@@ -39,6 +40,7 @@ export function fetchLatestUpdate(force = false): Promise<UpdateCheck> {
 
 /** Restarts the app on the downloaded update. */
 export function restartToUpdate(): Promise<void> {
+  noteRestart('update');
   // The reload screen is white unless told otherwise.
   return Updates.reloadAsync({ reloadScreenOptions: { backgroundColor: restartScreenColor(), fade: true, spinner: { enabled: false } } });
 }
