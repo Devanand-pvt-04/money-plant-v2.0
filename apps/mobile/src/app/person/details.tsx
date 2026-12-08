@@ -25,6 +25,7 @@ import {
   type Person,
   type PersonInput,
 } from '@/lib/people';
+import { markInvited } from '@/lib/setup';
 import { useLedger } from '@/lib/use-ledger';
 
 /** UPI IDs typed into one field, separated by commas, spaces or new lines (decision 0021). */
@@ -152,6 +153,7 @@ export default function PersonDetails() {
     setError(null);
     try {
       const result = await inviteFriend(savedEmail);
+      void markInvited().catch(() => {});
       if (result === 'invited') await Share.share({ message: inviteMessage(savedEmail, await getMe()) });
       setLink(await linkForEmail(savedEmail));
     } catch (e) {

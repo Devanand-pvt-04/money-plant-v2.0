@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { AppState, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { Avatar, useMe } from '@/components/avatar';
 import { formatSummary } from '@/components/format';
 import { OfflineNote } from '@/components/offline-note';
+import { SetupCard } from '@/components/setup-card';
 import { TransactionItem } from '@/components/transaction-item';
 import { Button, SectionTitle, makeStyles, useColors } from '@/components/ui';
 import { onLedgerChange } from '@/lib/events';
 import { countPending, listTransactions, type TransactionRow } from '@/lib/ledger';
 import { captureQuestions } from '@/lib/senders';
+import { setupState, type SetupState } from '@/lib/setup';
 import { owedSummary, type OwedSummary } from '@/lib/shared';
 import { useSync } from '@/lib/use-sync';
 
@@ -25,8 +27,9 @@ function greeting(now: Date): string {
 
 /**
  * HOME-1, a first version: a quick way to add an entry, what needs a look in
- * Review, the latest entries, and what is owed with people. The month's budget and the week ahead join
- * as budgets and recurring payments move over from v1. The avatar opens Settings.
+ * Review, the optional setup steps (ACC-10), the latest entries, and what is
+ * owed with people. The month's budget and the week ahead join as budgets and
+ * recurring payments move over from v1. The avatar opens Settings.
  */
 export default function Home() {
   const colors = useColors();
@@ -34,6 +37,7 @@ export default function Home() {
   const [recent, setRecent] = useState<TransactionRow[]>([]);
   const [waiting, setWaiting] = useState(0);
   const [owed, setOwed] = useState<OwedSummary | null>(null);
+  const [setup, setSetup] = useState<SetupState | null>(null);
   const { sync, refresh, refreshing, syncError } = useSync();
   const me = useMe();
 
@@ -47,6 +51,22 @@ export default function Home() {
     Promise.all([countPending(), captureQuestions()]).then(([pending, questions]) => setWaiting(pending + questions.senders.length), () => {});
     owedSummary().then(setOwed, () => {});
   }, []);
+
+  const loadSetup = useCallback(() => {
+    setupState().then(setSetup, () => setSetup(null));
+  }, []);
+
+  // A setup step can be done elsewhere (a budget, an invite) or in Android
+  // settings (payment alerts), so the card is checked again on coming back.
+  useFocusEffect(
+    useCallback(() => {
+      loadSetup();
+      const subscription = AppState.addEventListener('change', (state) => {
+        if (state === 'active') loadSetup();
+      });
+      return () => subscription.remove();
+    }, [loadSetup]),
+  );
 
   useEffect(() => {
     load();
@@ -86,6 +106,8 @@ export default function Home() {
             <Feather name="chevron-right" size={18} color={colors.muted} />
           </Pressable>
         )}
+
+        {setup && <SetupCard state={setup} onChange={loadSetup} />}
 
         <View style={styles.sectionRow}>
           <SectionTitle>Latest</SectionTitle>

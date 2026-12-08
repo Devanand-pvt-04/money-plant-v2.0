@@ -17,6 +17,7 @@ import {
 } from '@/lib/friends';
 import { isOffline, toError } from '@/lib/errors';
 import { getMe } from '@/lib/me';
+import { markInvited } from '@/lib/setup';
 
 /** ACC-8 and ACC-9: invite friends by email, answer friend requests, and see who you're linked with. */
 export default function Friends() {
@@ -62,6 +63,7 @@ export default function Friends() {
     try {
       const result = await inviteFriend(to);
       setEmail('');
+      void markInvited().catch(() => {});
       if (result === 'invited') {
         await share(to);
         setNote(`Invited ${to}. They can sign in once they install the app.`);
