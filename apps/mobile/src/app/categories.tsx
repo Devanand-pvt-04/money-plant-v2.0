@@ -4,7 +4,9 @@ import { router } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import type { CategoryFlow } from '@money-plant/categoriser';
 import { CategoryIcon } from '@/components/category-icon';
-import { Card, Chip, Chips, makeStyles, useColors } from '@/components/ui';
+import { NewCategory } from '@/components/category-picker';
+import { Sheet } from '@/components/sheet';
+import { Button, Card, Chip, Chips, makeStyles, useColors } from '@/components/ui';
 import { listCategories, type CategoryNode } from '@/lib/categories';
 import { onLedgerChange } from '@/lib/events';
 
@@ -16,13 +18,14 @@ const GROUPS: { flow: CategoryFlow; label: string; note: string }[] = [
 
 /**
  * CAT-1: the user's categories in their three groups. Each opens its own
- * page to rename, move, merge or delete it (CAT-5). Adding a category comes
- * over from v1 next.
+ * page to rename, move, merge or delete it (CAT-5), and New category adds one
+ * to the group shown, top level or inside a top-level one.
  */
 export default function Categories() {
   const styles = useStyles();
   const [tree, setTree] = useState<CategoryNode[]>([]);
   const [flow, setFlow] = useState<CategoryFlow>('expense');
+  const [creating, setCreating] = useState(false);
 
   const load = useCallback(() => {
     listCategories().then(setTree, () => {});
@@ -37,23 +40,35 @@ export default function Categories() {
   const roots = tree.filter((root) => root.flow === flow);
 
   return (
-    <ScrollView contentContainerStyle={styles.container}>
-      <Chips>
-        {GROUPS.map((g) => (
-          <Chip key={g.flow} label={g.label} selected={g.flow === flow} onPress={() => setFlow(g.flow)} />
-        ))}
-      </Chips>
-      <Text style={styles.note}>{group.note}</Text>
-      {roots.length === 0 && <Text style={styles.note}>No categories here yet.</Text>}
-      {roots.map((root) => (
-        <Card key={root.id} style={styles.card}>
-          <Row node={root} />
-          {root.children.map((child) => (
-            <Row key={child.id} node={child} child />
+    <>
+      <ScrollView contentContainerStyle={styles.container}>
+        <Chips>
+          {GROUPS.map((g) => (
+            <Chip key={g.flow} label={g.label} selected={g.flow === flow} onPress={() => setFlow(g.flow)} />
           ))}
-        </Card>
-      ))}
-    </ScrollView>
+        </Chips>
+        <Text style={styles.note}>{group.note}</Text>
+        {roots.length === 0 && <Text style={styles.note}>No categories here yet.</Text>}
+        {roots.map((root) => (
+          <Card key={root.id} style={styles.card}>
+            <Row node={root} />
+            {root.children.map((child) => (
+              <Row key={child.id} node={child} child />
+            ))}
+          </Card>
+        ))}
+        <Button title="New category" variant="secondary" onPress={() => setCreating(true)} />
+      </ScrollView>
+      <Sheet visible={creating} onClose={() => setCreating(false)} title="New category" tall>
+        <NewCategory
+          initialName=""
+          parents={roots.filter((root) => !root.system)}
+          flows={[flow]}
+          onCancel={() => setCreating(false)}
+          onCreated={() => setCreating(false)}
+        />
+      </Sheet>
+    </>
   );
 }
 
