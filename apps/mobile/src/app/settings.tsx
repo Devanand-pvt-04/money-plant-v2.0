@@ -1,10 +1,11 @@
 import type { ComponentProps } from 'react';
-import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, Switch, Text, View } from 'react-native';
 import { router, type Href } from 'expo-router';
 import * as Updates from 'expo-updates';
 import Feather from '@expo/vector-icons/Feather';
 import { Avatar, useMe } from '@/components/avatar';
 import { Card, SectionTitle, makeStyles, useColors } from '@/components/ui';
+import { setRoundSummaries, useRoundSummaries } from '@/lib/rounding';
 import { signOut } from '@/lib/session';
 import { setThemePreference, useThemePreference, type ThemePreference } from '@/lib/theme';
 
@@ -22,6 +23,7 @@ export default function Settings() {
   const colors = useColors();
   const styles = useStyles();
   const theme = useThemePreference();
+  const rounded = useRoundSummaries();
   const me = useMe();
 
   return (
@@ -64,6 +66,14 @@ export default function Settings() {
               </Pressable>
             ))}
           </View>
+        </View>
+        <View style={[styles.row, styles.divided]}>
+          <Feather name="hash" size={18} color={colors.muted} />
+          <View style={styles.grow}>
+            <Text style={styles.name}>Round off totals</Text>
+            <Text style={styles.meta}>Totals, balances and charts in whole units. Entries and splits stay exact.</Text>
+          </View>
+          <Switch value={rounded} onValueChange={setRoundSummaries} accessibilityLabel="Round off totals" />
         </View>
         <Link icon="tag" title="Categories" href="/categories" />
         <Link icon="repeat" title="Recurring payments" href="/recurring" />
