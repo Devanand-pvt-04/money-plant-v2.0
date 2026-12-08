@@ -3,23 +3,31 @@ import { Pressable, Text, View } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
 import { router } from 'expo-router';
 import { ACCOUNT_TYPE_LABELS, DEFAULT_CURRENCY, LIABILITY_TYPES, currencyInfo, paise, parseMoney, type AccountType, type CurrencyCode } from '@money-plant/core';
+import type { LocalAccountType } from '@money-plant/db-schema';
 import { CurrencyPicker, currencyLabel } from '@/components/currency-picker';
 import { FormScroll } from '@/components/keyboard';
 import { Button, Chip, Chips, ErrorText, Field, radius, useColors, makeStyles } from '@/components/ui';
+import { listAccountTypes } from '@/lib/account-types';
 import { FOREIGN_CAPABLE_TYPES, createAccount } from '@/lib/accounts';
 import { syncNow } from '@/lib/sync';
+import { useLedger } from '@/lib/use-ledger';
 
 /**
  * Everyday accounts, which take any currency (ACC-12), then deposits and
- * investments, which are in rupees (decision 0017). The user's own types
- * (ACC-6) join with their own screen.
+ * investments, which are in rupees (decision 0017), then the user's own
+ * types (ACC-6), which work like a manual account in any currency.
  */
 const TYPES: readonly AccountType[] = ['bank', 'cash', 'wallet', 'credit_card', 'loan', 'fd', 'rd', 'savings_scheme', 'mutual_fund', 'stock', 'nps'];
+
+/** A built-in type, or one of the user's own (ACC-6). */
+type Choice = { type: AccountType; custom: LocalAccountType | null };
 
 export default function AddAccount() {
   const colors = useColors();
   const styles = useStyles();
-  const [type, setType] = useState<AccountType>('bank');
+  const { data: customTypes } = useLedger(listAccountTypes, [] as LocalAccountType[], 'add-account');
+  const [choice, setChoice] = useState<Choice>({ type: 'bank', custom: null });
+  const type = choice.type;
   const [name, setName] = useState('');
   const [institution, setInstitution] = useState('');
   const [last4, setLast4] = useState('');
@@ -29,7 +37,7 @@ export default function AddAccount() {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const liability = LIABILITY_TYPES.has(type);
+  const liability = choice.custom ? choice.custom.class === 'liability' : LIABILITY_TYPES.has(type);
   // An FD or RD's balance comes from its terms (NW-2), asked for next; so do a savings scheme's (NW-6).
   const scheme = type === 'savings_scheme';
   const deposit = type === 'fd' || type === 'rd' || scheme;
@@ -49,10 +57,11 @@ export default function AddAccount() {
     try {
       id = await createAccount({
         type,
+        accountTypeId: choice.custom?.id ?? null,
         name: name.trim(),
         institution: institution.trim() || null,
         last4: last4 || null,
-        // Balances are signed: money owed on a card or loan is stored as negative.
+        // Balances are signed: money owed on a card, loan or liability type is stored as negative.
         openingBalance: liability ? paise(-Math.abs(amount)) : amount,
         currency: accountCurrency,
       });
@@ -71,8 +80,12 @@ export default function AddAccount() {
       <Text style={styles.label}>Type</Text>
       <Chips>
         {TYPES.map((option) => (
-          <Chip key={option} label={ACCOUNT_TYPE_LABELS[option]} selected={option === type} onPress={() => setType(option)} />
+          <Chip key={option} label={ACCOUNT_TYPE_LABELS[option]} selected={!choice.custom && option === type} onPress={() => setChoice({ type: option, custom: null })} />
         ))}
+        {customTypes.map((custom) => (
+          <Chip key={custom.id} label={custom.name} selected={choice.custom?.id === custom.id} onPress={() => setChoice({ type: 'custom', custom })} />
+        ))}
+        <Chip label="+ New type" selected={false} onPress={() => router.push('/account-types')} />
       </Chips>
 
       {canPickCurrency && (

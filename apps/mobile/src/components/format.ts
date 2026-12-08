@@ -1,5 +1,6 @@
 import { currencyInfo, formatMoney, type CurrencyCode } from '@money-plant/core';
 import { homeCurrency } from '@/lib/home-currency';
+import { roundSummaries } from '@/lib/rounding';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -64,9 +65,13 @@ export function formatHome(amount: number, currency: CurrencyCode = homeCurrency
   return formatAmount(amount, currency);
 }
 
-/** A total or chart figure in whole units, in the home currency unless another is given. */
+/**
+ * A total, balance or chart figure, in the home currency unless another is
+ * given: whole units while Settings → Round off totals is on (the default),
+ * exact like formatAmount when it's off.
+ */
 export function formatSummary(amount: number, currency: CurrencyCode = homeCurrency()): string {
-  return formatWhole(amount, currency);
+  return roundSummaries() ? formatWhole(amount, currency) : formatAmount(amount, currency);
 }
 
 /**

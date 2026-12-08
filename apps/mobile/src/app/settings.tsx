@@ -7,6 +7,7 @@ import { Avatar, useMe } from '@/components/avatar';
 import { Card, SectionTitle, makeStyles, useColors } from '@/components/ui';
 import { lockAvailable, lockEnabled, setLockEnabled, unlock } from '@/lib/lock';
 import { hideInRecents, setHideInRecents } from '@/lib/privacy';
+import { setRoundSummaries, useRoundSummaries } from '@/lib/rounding';
 import { signOut } from '@/lib/session';
 import { setThemePreference, useThemePreference, type ThemePreference } from '@/lib/theme';
 import { setWidgetAmountsShown, widgetAmountsShown } from '@/lib/widget-settings';
@@ -26,6 +27,7 @@ export default function Settings() {
   const colors = useColors();
   const styles = useStyles();
   const theme = useThemePreference();
+  const rounded = useRoundSummaries();
   const me = useMe();
   const lock = useLockSetting();
   const [hidden, setHidden] = useState<boolean | null>(null);
@@ -75,6 +77,14 @@ export default function Settings() {
               </Pressable>
             ))}
           </View>
+        </View>
+        <View style={[styles.row, styles.divided]}>
+          <Feather name="hash" size={18} color={colors.muted} />
+          <View style={styles.grow}>
+            <Text style={styles.name}>Round off totals</Text>
+            <Text style={styles.meta}>Totals, balances and charts in whole units. Entries and splits stay exact.</Text>
+          </View>
+          <Switch value={rounded} onValueChange={setRoundSummaries} accessibilityLabel="Round off totals" />
         </View>
         {Platform.OS !== 'web' && (
           <>
@@ -132,6 +142,7 @@ export default function Settings() {
           </>
         )}
         <Link icon="tag" title="Categories" href="/categories" />
+        <Link icon="layers" title="Account types" href="/account-types" />
         <Link icon="repeat" title="Recurring payments" href="/recurring" />
         <Link icon="zap" title="Rules and patterns" href="/rules" />
       </Card>
