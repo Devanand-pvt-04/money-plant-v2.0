@@ -2,8 +2,8 @@
 
 This guide takes a fresh Windows or Mac machine to v2 running on an Android
 phone, signed in against v2's own Supabase project (decision 0046). EAS builds
-the app in the cloud, so Android Studio isn't needed. Nothing here is
-automated: migrations, function deploys, builds and updates are run by hand.
+the app in the cloud, so Android Studio isn't needed. Once section 7 is done,
+GitHub runs migrations, function deploys, updates and builds after each merge.
 
 ## 1. Install the tools (once)
 
@@ -114,6 +114,61 @@ npx expo start
 Open Money Plant (dev) on the phone and connect to the dev server (phone and
 laptop on the same Wi-Fi, or `npx expo start --tunnel`). Sign in with your
 email and the 6-digit code.
+
+## 7. Automation on GitHub (once)
+
+After this, a merge to main ships itself (`.github/workflows/deploy.yml`):
+migrations, the parser service, changed edge functions, then an over-the-air
+update, or a production APK when `app.json`'s version moved, which then
+replaces the APK on the shared Drive link. Every pull request runs the checks
+(`ci.yml`), and the database is backed up every Sunday (`backup.yml`). Each
+part skips itself with a notice until its settings below exist, and the app is
+never updated while a migration or function it may need can't be deployed.
+
+Add these in the GitHub repo under Settings → Secrets and variables →
+Actions. Secrets go on the **Secrets** tab, variables on the **Variables** tab.
+
+| Name | Kind | Where to get it |
+| --- | --- | --- |
+| `SUPABASE_PROJECT_REF` | Variable | The part of v2's project URL before `.supabase.co` |
+| `SUPABASE_ACCESS_TOKEN` | Secret | supabase.com → Account → Access Tokens → Generate new token |
+| `SUPABASE_DB_PASSWORD` | Secret | The database password set when the project was made (Project Settings → Database can reset it) |
+| `EXPO_TOKEN` | Secret | expo.dev → the `money-plant` organisation → Settings → Access tokens. A robot user's token is best: it can build and publish but not sign in |
+| `RENDER_DEPLOY_HOOK` | Secret | Render → the parser service → Settings → Deploy Hook. Keep Auto-Deploy off there, so only main deploys it |
+| `GDRIVE_SERVICE_ACCOUNT_KEY` | Secret | See "Drive upload" below |
+| `GDRIVE_APK_FILE_ID` | Variable | The shared APK's Drive link, the part between `/d/` and `/view` |
+| `SUPABASE_DB_URL` | Secret | Supabase → Connect → Session pooler connection string, with the password filled in |
+| `BACKUP_AGE_RECIPIENT` | Secret | See "Backups" below |
+
+**Drive upload.** In [console.cloud.google.com](https://console.cloud.google.com):
+1. Make a project and turn on the Google Drive API.
+2. Under IAM & Admin → Service Accounts, create a service account with no
+   roles. On its Keys tab, add a JSON key, and paste the whole file as
+   `GDRIVE_SERVICE_ACCOUNT_KEY`. Then delete the downloaded file.
+3. In Drive, share the APK file with the service account's email as
+   **Editor**. It can change only that file. The upload replaces the file's
+   content, so its name, sharing and link stay the same.
+
+The Drive step waits for EAS to finish the build, which can take an hour on
+the free queue. Builds happen only when the version moves, so the wait costs a
+few Actions minutes a month.
+
+**Backups.** Install [age](https://github.com/FiloSottile/age) and run
+`age-keygen -o money-plant-backup.key`. Keep that file offline: it is the only
+way to open a backup. Its `public key: age1...` line is `BACKUP_AGE_RECIPIENT`.
+To restore, download a backup from Actions → Weekly backup → the run's
+artifacts, then run
+`age -d -i money-plant-backup.key money-plant-<day>.dump.age | pg_restore --no-owner -d <database URL>`.
+
+**Running by hand.** Use Actions → Deploy → Run workflow. It applies
+migrations, deploys every function and publishes an update. Tick "Build a
+production APK" to also build. Actions → Database migrations, Edge functions
+and Weekly backup each run on their own too.
+
+**Free tiers.** A private repo gets 2,000 Actions minutes a month, and checks
+plus deploys use a few hundred. EAS's free plan covers 15 Android builds a
+month. Edge function secrets (parser URL and token, AI keys) stay in the
+Supabase dashboard: GitHub never sees them.
 
 ## Troubleshooting
 
