@@ -3,12 +3,19 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider, router } from 'expo-rout
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
 import { ActivityIndicator, View } from 'react-native';
+import { ErrorScreen } from '@/components/error-screen';
 import { useColors } from '@/components/ui';
 import { useConsent } from '@/lib/consent';
+import { flushErrors, watchErrors } from '@/lib/errors';
 import { DEFAULT_ACTION_IDENTIFIER, clearLastNotificationResponse, useLastNotificationResponse } from '@/lib/notification-response';
 import { watchSharedItems } from '@/lib/realtime';
 import { useSession } from '@/lib/session';
 import { followSystemScheme, useScheme } from '@/lib/theme';
+
+watchErrors();
+
+/** A crash anywhere below shows a way back instead of a blank screen, and is logged. */
+export const ErrorBoundary = ErrorScreen;
 
 /** The root of every screen: sign-in until there is a session, then the consent screen until the user agrees (ACC-5), then the app. The app lock and sync join it later. */
 export default function RootLayout() {
@@ -45,6 +52,10 @@ export default function RootLayout() {
   const userId = ready ? session.user.id : null;
   // Decision 0026: a friend's change to a shared item arrives within seconds.
   useEffect(() => (userId ? watchSharedItems(userId) : undefined), [userId]);
+  // Errors saved while offline or signed out go up once there is a session.
+  useEffect(() => {
+    if (userId) void flushErrors();
+  }, [userId]);
   const lastResponse = useLastNotificationResponse();
   const handledResponse = useRef<string | null>(null);
 
