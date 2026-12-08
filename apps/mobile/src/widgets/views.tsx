@@ -24,6 +24,7 @@ const ICONS = {
   // Feather icons, as in the app.
   spent: '<line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/>',
   got: '<line x1="17" y1="7" x2="7" y2="17"/><polyline points="17 17 7 17 7 7"/>',
+  scan: '<path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>',
   review: '<polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
 };
 
@@ -186,7 +187,7 @@ function Action({ colors, glyph, label, path, count }: { colors: Palette; glyph:
   );
 }
 
-/** Quick add (4×1): Spent, Got, Review. Never shows amounts. */
+/** Quick add (4×1): Spent, Got, Scan & pay, Review. Never shows amounts. */
 export function QuickAddWidget({ colors, data }: { colors: Palette; data: QuickAddWidgetData | null }) {
   return (
     <FlexWidget
@@ -204,6 +205,7 @@ export function QuickAddWidget({ colors, data }: { colors: Palette; data: QuickA
     >
       <Action colors={colors} glyph="spent" label="Spent" path="/quick-add" />
       <Action colors={colors} glyph="got" label="Got" path="/quick-add?mode=credit" />
+      <Action colors={colors} glyph="scan" label="Scan & pay" path="/pay" />
       <Action colors={colors} glyph="review" label="Review" path="/review" count={data?.pending} />
     </FlexWidget>
   );

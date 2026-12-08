@@ -3,7 +3,7 @@
     "name": "Money Plant",
     "slug": "money-plant-v2",
     "scheme": "moneyplant",
-    "version": "2.0.5",
+    "version": "2.0.6",
     "runtimeVersion": {
       "policy": "appVersion"
     },
@@ -27,7 +27,12 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "permissions": []
+      "permissions": [
+        "android.permission.READ_CONTACTS"
+      ],
+      "blockedPermissions": [
+        "android.permission.WRITE_CONTACTS"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -45,6 +50,21 @@
         "expo-local-authentication",
         {
           "faceIDPermission": "Allow Money Plant to use Face ID to unlock the app."
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Money Plant to use the camera to scan UPI QR codes.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow Money Plant to open a photo of a UPI QR code.",
+          "microphonePermission": false
         }
       ],
       [
@@ -80,7 +100,7 @@
               "name": "QuickAdd",
               "previewImage": "./assets/widget-preview/quick-add.png",
               "label": "Quick add",
-              "description": "Add a spend or money in, or review new entries",
+              "description": "Add a spend or money in, scan and pay, or review",
               "minWidth": "250dp",
               "minHeight": "50dp",
               "targetCellWidth": 4,

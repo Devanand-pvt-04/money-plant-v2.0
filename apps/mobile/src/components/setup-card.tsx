@@ -2,6 +2,7 @@ import { type ComponentProps } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
+import { allowContacts } from '@/lib/contacts';
 import { dismissSetup, type SetupState, type SetupStep } from '@/lib/setup';
 import { openNotificationAccessSettings } from '../../modules/sms-reader';
 import { Card, makeStyles, useColors } from './ui';
@@ -12,6 +13,12 @@ const STEPS: Record<SetupStep, { icon: ComponentProps<typeof Feather>['name']; t
     title: 'Read UPI app alerts',
     why: 'Adds payee names from payment and bank apps',
     go: openNotificationAccessSettings,
+  },
+  contacts: {
+    icon: 'users',
+    title: 'Match payees to contacts',
+    why: 'Matched on this phone, never uploaded',
+    go: allowContacts,
   },
   investments: {
     icon: 'trending-up',

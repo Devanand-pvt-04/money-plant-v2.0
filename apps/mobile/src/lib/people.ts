@@ -1,7 +1,7 @@
 import * as Crypto from 'expo-crypto';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { DEFAULT_CURRENCY, isVpa, paise, type CurrencyCode, type Paise } from '@money-plant/core';
-import { accounts, itemLinks, postings, sharedItems, transactions, type LocalAccount, type LocalPersonIdentifier } from '@money-plant/db-schema';
+import { accounts, itemLinks, personContacts, postings, sharedItems, transactions, type LocalAccount, type LocalPersonIdentifier } from '@money-plant/db-schema';
 import { findDuplicatePeople, findPerson, identifierClashes, mobileDigits, normaliseIdentifier, pairKey, type DuplicatePair, type Identifier } from '@money-plant/matcher';
 import { getDb } from './db';
 import { homeConverter } from './home-money';
@@ -29,6 +29,8 @@ export interface Person {
   balance: Paise;
   /** What is open in each currency, never converted, largest first (decision 0017). Empty when settled. */
   balances: { currency: CurrencyCode; amount: Paise }[];
+  /** The phone contact this person is linked to, if any (on this phone only, SPL-4). */
+  contactId: string | null;
   /** Everything that identifies them: UPI IDs, phone, bank accounts, payee names (decision 0025). */
   identifiers: LocalPersonIdentifier[];
 }
@@ -61,13 +63,14 @@ export async function listPeople(): Promise<Person[]> {
   const at = new Date().toISOString();
   const converter = await homeConverter([...totals.values()].flatMap((own) => [...own.keys()].map((currency) => ({ currency, occurredAt: at }))));
   const identifiers = await identifiersByPerson();
+  const contacts = new Map(db.select().from(personContacts).all().map((c) => [c.personAccountId, c.contactId]));
   return rows.map((account) => {
     const balances = [...(totals.get(account.id) ?? [])]
       .filter(([, amount]) => amount !== 0)
       .map(([currency, amount]) => ({ currency, amount: paise(amount) }))
       .sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
     const balance = balances.reduce((sum, b) => sum + (converter.toHome(b.amount, b.currency, at) ?? 0), 0);
-    return { account, balance: paise(balance), balances, identifiers: identifiers.get(account.id) ?? [] };
+    return { account, balance: paise(balance), balances, contactId: contacts.get(account.id) ?? null, identifiers: identifiers.get(account.id) ?? [] };
   });
 }
 
@@ -106,6 +109,8 @@ export interface PersonInput {
   phone?: string | null;
   /** Their bank accounts as typed, "HDFC 1234, SBI 5678" (decision 0025); left out keeps what they have. */
   bankAccounts?: string;
+  /** The phone contact they are (SPL-4), null to unlink; left out keeps the link. */
+  contactId?: string | null;
 }
 
 function cleanExtras(vpa: string | null, extras: readonly string[]): string[] {
@@ -182,6 +187,14 @@ async function writeIdentifiers(personId: string, fields: ReturnType<typeof clea
   if (fields.bankAccounts !== undefined) await setIdentifiersOfKind(personId, ['bank_account'], fields.bankAccounts);
 }
 
+/** Remembers which phone contact a person is, in a table that stays on this phone (SPL-4). */
+async function linkContact(personId: string, contactId: string | null | undefined): Promise<void> {
+  if (contactId === undefined) return;
+  const db = await getDb();
+  db.delete(personContacts).where(eq(personContacts.personAccountId, personId)).run();
+  if (contactId) db.insert(personContacts).values({ personAccountId: personId, contactId }).run();
+}
+
 /**
  * Decision 0020: two people can't share an email or UPI ID. Carries the
  * other person, so the screen can offer to merge them instead.
@@ -227,6 +240,7 @@ export async function createPerson(input: PersonInput): Promise<string> {
     .values({ id, type: 'person', ...columns(fields), institution: null, last4: null, openingBalancePaise: 0, createdAt: new Date().toISOString(), dirty: 1 })
     .run();
   await writeIdentifiers(id, fields);
+  await linkContact(id, input.contactId);
   notifyLedgerChange();
   return id;
 }
@@ -257,6 +271,7 @@ export async function updatePerson(id: string, input: PersonInput): Promise<void
     .where(eq(accounts.id, id))
     .run();
   await writeIdentifiers(id, fields);
+  await linkContact(id, input.contactId);
   if (before && before.email !== fields.email) await shareItemsOf(id, fields.email);
   notifyLedgerChange();
 }
@@ -370,6 +385,7 @@ export async function removePerson(id: string): Promise<void> {
     .set({ deletedAt: new Date().toISOString(), dirty: 1, rev: sql`${accounts.rev} + 1` })
     .where(eq(accounts.id, id))
     .run();
+  db.delete(personContacts).where(eq(personContacts.personAccountId, id)).run();
   await removeIdentifiersOf(id);
   notifyLedgerChange();
 }

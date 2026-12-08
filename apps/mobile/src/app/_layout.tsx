@@ -162,6 +162,7 @@ export default function RootLayout() {
           <Stack.Screen name="person/[id]" options={headed('Person')} />
           <Stack.Screen name="person/details" options={headed('Details')} />
           <Stack.Screen name="person/pay" options={{ ...headed('Pay'), presentation: 'modal' }} />
+          <Stack.Screen name="pay" options={{ presentation: 'modal' }} />
           <Stack.Screen name="item/new" options={{ ...headed('With someone'), presentation: 'modal' }} />
           <Stack.Screen name="item/[id]" options={headed('')} />
           <Stack.Screen name="split" options={{ ...headed('Split a bill'), presentation: 'modal' }} />

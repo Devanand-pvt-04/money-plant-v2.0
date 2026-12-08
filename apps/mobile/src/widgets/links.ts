@@ -12,6 +12,7 @@ const SCHEME = 'moneyplant';
 const ALLOWED: readonly RegExp[] = [
   /^\/budgets$/,
   /^\/quick-add(\?mode=credit)?$/,
+  /^\/pay$/,
   /^\/review$/,
   /^\/recurring$/,
   /^\/recurring\/[A-Za-z0-9-]+$/,
