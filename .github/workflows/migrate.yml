@@ -7,16 +7,18 @@ name: Database migrations
 #   the phones never get code that needs a column the server doesn't have yet;
 # - by hand from Actions → Database migrations → Run workflow.
 # Only migrations the server hasn't applied yet run; with none, it does nothing.
-# Needs the repository secrets SUPABASE_ACCESS_TOKEN and SUPABASE_DB_PASSWORD
-# (docs/setup.md, section 7).
+# Needs the repository secret SUPABASE_DB_URL (docs/setup.md, section 7).
+#
+# It connects through the Session pooler URI (--remote=<url>), not `supabase link`:
+# GitHub's runners have no IPv6, the direct database address is IPv6 only, and
+# link can only find the IPv4 pooler when the access token may read the
+# project's database settings.
 
 on:
   workflow_dispatch:
   workflow_call:
     secrets:
-      SUPABASE_ACCESS_TOKEN:
-        required: true
-      SUPABASE_DB_PASSWORD:
+      SUPABASE_DB_URL:
         required: true
 
 permissions:
@@ -30,24 +32,23 @@ jobs:
       group: supabase-migrations
       cancel-in-progress: false
     env:
-      # v2's Supabase project (decision 0046): Settings → Secrets and variables → Actions → Variables.
-      PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
-      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
     steps:
-      - name: Check the secrets are set
+      - name: Check the secret is set
         run: |
-          if [ -z "$SUPABASE_ACCESS_TOKEN" ] || [ -z "$SUPABASE_DB_PASSWORD" ] || [ -z "$PROJECT_REF" ]; then
-            echo "::error::Add the repository secrets SUPABASE_ACCESS_TOKEN and SUPABASE_DB_PASSWORD and the variable SUPABASE_PROJECT_REF (docs/setup.md, section 7)."
+          if [ -z "$SUPABASE_DB_URL" ]; then
+            echo "::error::Add the repository secret SUPABASE_DB_URL, the Session pooler URI with the password (docs/setup.md, section 7)."
             exit 1
           fi
+          case "$SUPABASE_DB_URL" in
+            *pooler.supabase.com*) ;;
+            *) echo "::error::SUPABASE_DB_URL must be the Session pooler URI (…pooler.supabase.com:5432), not the direct connection: GitHub's runners have no IPv6."; exit 1 ;;
+          esac
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-supabase
-      - run: supabase link --project-ref "$PROJECT_REF"
       # What will run, in the log, before it runs.
-      # CLI 3 targets the local stack unless told otherwise; --remote is the linked project.
       - name: Pending migrations
-        run: supabase db push --remote --dry-run
+        run: supabase db push --remote="$SUPABASE_DB_URL" --dry-run
       # No terminal to confirm on; the dry run above shows what --yes applies.
       - name: Apply
-        run: supabase db push --remote --yes
+        run: supabase db push --remote="$SUPABASE_DB_URL" --yes
