@@ -1,12 +1,16 @@
-import type { ComponentProps } from 'react';
-import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { type ComponentProps, useEffect, useState } from 'react';
+import { Platform, Pressable, ScrollView, Switch, Text, View } from 'react-native';
 import { router, type Href } from 'expo-router';
 import * as Updates from 'expo-updates';
 import Feather from '@expo/vector-icons/Feather';
 import { Avatar, useMe } from '@/components/avatar';
 import { Card, SectionTitle, makeStyles, useColors } from '@/components/ui';
+import { lockAvailable, lockEnabled, setLockEnabled, unlock } from '@/lib/lock';
+import { hideInRecents, setHideInRecents } from '@/lib/privacy';
 import { signOut } from '@/lib/session';
 import { setThemePreference, useThemePreference, type ThemePreference } from '@/lib/theme';
+import { setWidgetAmountsShown, widgetAmountsShown } from '@/lib/widget-settings';
+import { refreshWidgets } from '@/widgets';
 
 const THEMES: { key: ThemePreference; label: string }[] = [
   { key: 'system', label: 'Phone' },
@@ -15,14 +19,21 @@ const THEMES: { key: ThemePreference; label: string }[] = [
 ];
 
 /**
- * NAV-1: settings, opened from the avatar on Home. App lock and the other
- * switches join as they move over from v1.
+ * NAV-1: settings, opened from the avatar on Home. App holds the app lock
+ * (ACC-2), hiding in recent apps and the widgets' amounts (decision 0036).
  */
 export default function Settings() {
   const colors = useColors();
   const styles = useStyles();
   const theme = useThemePreference();
   const me = useMe();
+  const lock = useLockSetting();
+  const [hidden, setHidden] = useState<boolean | null>(null);
+  const [widgetAmounts, setWidgetAmounts] = useState<boolean | null>(null);
+  useEffect(() => {
+    hideInRecents().then(setHidden, () => setHidden(true));
+    widgetAmountsShown().then(setWidgetAmounts, () => setWidgetAmounts(true));
+  }, []);
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
@@ -65,6 +76,61 @@ export default function Settings() {
             ))}
           </View>
         </View>
+        {Platform.OS !== 'web' && (
+          <>
+            <View style={[styles.row, styles.divided]}>
+              <Feather name="lock" size={18} color={colors.muted} />
+              <View style={styles.grow}>
+                <Text style={styles.name}>App lock</Text>
+                <Text style={styles.meta}>
+                  {lock.available === false ? 'Set a screen lock on your phone to use this.' : 'Fingerprint or screen lock when the app opens'}
+                </Text>
+              </View>
+              <Switch
+                accessibilityLabel="App lock"
+                value={lock.on === true && lock.available === true}
+                disabled={lock.on === null || !lock.available}
+                onValueChange={(next) => void lock.toggle(next)}
+              />
+            </View>
+            {Platform.OS === 'android' && (
+              <>
+                <View style={[styles.row, styles.divided]}>
+                  <Feather name="eye-off" size={18} color={colors.muted} />
+                  <View style={styles.grow}>
+                    <Text style={styles.name}>Hide in recent apps</Text>
+                    <Text style={styles.meta}>Also blocks screenshots. Turn off to take one.</Text>
+                  </View>
+                  <Switch
+                    accessibilityLabel="Hide in recent apps"
+                    value={hidden === true}
+                    disabled={hidden === null}
+                    onValueChange={(next) => {
+                      setHidden(next);
+                      void setHideInRecents(next).catch(() => setHidden(!next));
+                    }}
+                  />
+                </View>
+                <View style={[styles.row, styles.divided]}>
+                  <Feather name="grid" size={18} color={colors.muted} />
+                  <View style={styles.grow}>
+                    <Text style={styles.name}>Show amounts on widgets</Text>
+                    <Text style={styles.meta}>Off shows percentages and names only. The app lock can't cover the home screen.</Text>
+                  </View>
+                  <Switch
+                    accessibilityLabel="Show amounts on widgets"
+                    value={widgetAmounts === true}
+                    disabled={widgetAmounts === null}
+                    onValueChange={(next) => {
+                      setWidgetAmounts(next);
+                      setWidgetAmountsShown(next).then(refreshWidgets, () => setWidgetAmounts(!next));
+                    }}
+                  />
+                </View>
+              </>
+            )}
+          </>
+        )}
         <Link icon="tag" title="Categories" href="/categories" />
         <Link icon="repeat" title="Recurring payments" href="/recurring" />
         <Link icon="zap" title="Rules and patterns" href="/rules" />
@@ -100,6 +166,25 @@ export default function Settings() {
       </Pressable>
     </ScrollView>
   );
+}
+
+/** ACC-2: changing the lock either way asks to unlock first, so someone holding the phone can't turn it off. */
+function useLockSetting() {
+  const [on, setOn] = useState<boolean | null>(null);
+  const [available, setAvailable] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    lockEnabled().then(setOn, () => setOn(true));
+    void lockAvailable().then(setAvailable);
+  }, []);
+
+  async function toggle(next: boolean) {
+    if ((await unlock(next ? 'Turn on app lock' : 'Turn off app lock')) !== 'unlocked') return;
+    // The switch stays as it was when the setting can't be saved.
+    await setLockEnabled(next).then(() => setOn(next), () => {});
+  }
+
+  return { on, available, toggle };
 }
 
 function Link(props: { icon: ComponentProps<typeof Feather>['name']; title: string; href: Href; first?: boolean }) {
