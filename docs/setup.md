@@ -120,7 +120,8 @@ email and the 6-digit code.
 After this, a merge to main ships itself (`.github/workflows/deploy.yml`):
 migrations, the parser service, changed edge functions, then an over-the-air
 update, or a production APK when `app.json`'s version moved, which then
-replaces the APK on the shared Drive link. Every pull request runs the checks
+replaces the APK on the shared Drive link, and the iPhone web app on
+Cloudflare Pages. Every pull request runs the checks
 (`ci.yml`), and the database is backed up every Sunday (`backup.yml`). Each
 part skips itself with a notice until its settings below exist, and the app is
 never updated while a migration or function it may need can't be deployed.
@@ -139,6 +140,9 @@ Actions. Secrets go on the **Secrets** tab, variables on the **Variables** tab.
 | `GDRIVE_APK_FILE_ID` | Variable | The shared APK's Drive link, the part between `/d/` and `/view` |
 | `SUPABASE_DB_URL` | Secret | Supabase → Connect → Session pooler connection string, with the password filled in |
 | `BACKUP_AGE_RECIPIENT` | Secret | See "Backups" below |
+| `CLOUDFLARE_API_TOKEN` | Secret | See "Web app" below |
+| `CLOUDFLARE_ACCOUNT_ID` | Secret | See "Web app" below |
+| `CLOUDFLARE_PAGES_PROJECT` | Variable | Optional. The Pages project name, `money-plant-v2` if not set. Its address is `https://<name>.pages.dev` |
 
 **Drive upload.** In [console.cloud.google.com](https://console.cloud.google.com):
 1. Make a project and turn on the Google Drive API.
@@ -159,6 +163,25 @@ way to open a backup. Its `public key: age1...` line is `BACKUP_AGE_RECIPIENT`.
 To restore, download a backup from Actions → Weekly backup → the run's
 artifacts, then run
 `age -d -i money-plant-backup.key money-plant-<day>.dump.age | pg_restore --no-owner -d <database URL>`.
+
+**Web app** (decision 0039). iPhones use the same app built for the web.
+1. Make a free account at [dash.cloudflare.com](https://dash.cloudflare.com/sign-up).
+   Pages needs no card.
+2. Copy the Account ID from Workers & Pages, on the right, as
+   `CLOUDFLARE_ACCOUNT_ID`.
+3. My Profile → API Tokens → Create Token → Create Custom Token. Give it one
+   permission, Account → Cloudflare Pages → Edit, for your account. Copy the
+   token (shown once) as `CLOUDFLARE_API_TOKEN`.
+4. The first deploy makes the project. The build takes the Supabase URL and
+   anon key from the EAS project's production environment (section 3), so it
+   also needs `EXPO_TOKEN`.
+
+On an iPhone (iOS 16.4 or later), open the address in Safari, tap Share →
+Add to Home Screen, then open the app from the home screen and sign in.
+Safari's own tab keeps separate data. To build it yourself, run
+`pnpm --filter @money-plant/mobile web:build` and serve `apps/mobile/dist`
+with the headers in `apps/mobile/public/_headers`; without them the database
+can't start.
 
 **Running by hand.** Use Actions → Deploy → Run workflow. It applies
 migrations, deploys every function and publishes an update. Tick "Build a

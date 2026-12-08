@@ -13,6 +13,8 @@ name: Deploy
 #    the run.
 # 6. The finished APK uploaded over the shared Google Drive file, so the link
 #    friends have stays the same.
+# 7. The iPhone web app (decision 0039) to Cloudflare Pages, beside step 4,
+#    when the app or a shared package changed.
 # So the server always has what an edge function or the app needs before they
 # reach it.
 #
@@ -189,6 +191,66 @@ jobs:
             *) msg="$first" ;;
           esac
           eas update --channel production --platform android --message "$msg" --non-interactive
+
+  # The iPhone web app (decision 0039): the same app built for the web and
+  # published to Cloudflare Pages, at https://<project>.pages.dev. Needs
+  # CLOUDFLARE_API_TOKEN (Pages Edit only) and CLOUDFLARE_ACCOUNT_ID, and skips
+  # with a notice without them. The Supabase URL and anon key come from the
+  # EAS project's production environment, the same values the phone gets.
+  web:
+    needs: [changes, migrate, parser, functions]
+    if: >-
+      ${{ !cancelled() && !contains(needs.*.result, 'failure')
+      && needs.changes.outputs.app == 'true'
+      && needs.changes.outputs.expo == 'true'
+      && (needs.changes.outputs.supabase == 'true' || (needs.changes.outputs.migrations != 'true' && needs.changes.outputs.functions != 'true')) }}
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      # Not v1's project name, so the two never publish over each other.
+      PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT || 'money-plant-v2' }}
+    steps:
+      - name: Cloudflare set up?
+        id: ready
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::notice::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID isn't set, so the web app wasn't published (docs/setup.md, section 7)."
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v7
+        if: steps.ready.outputs.go == 'true'
+      - uses: ./.github/actions/setup-workspace
+        if: steps.ready.outputs.go == 'true'
+      # Never publish a build that CI would reject.
+      - run: pnpm typecheck
+        if: steps.ready.outputs.go == 'true'
+      - run: pnpm test
+        if: steps.ready.outputs.go == 'true'
+      - uses: expo/expo-github-action@v8
+        if: steps.ready.outputs.go == 'true'
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+      # Into .env.local, which expo export reads. Only the public URL and anon key live there.
+      - name: Supabase settings
+        if: steps.ready.outputs.go == 'true'
+        working-directory: apps/mobile
+        run: eas env:pull --environment production --non-interactive --path .env.local
+      - name: Build the web app
+        if: steps.ready.outputs.go == 'true'
+        run: pnpm --filter @money-plant/mobile web:build
+      - name: Publish to Cloudflare Pages
+        if: steps.ready.outputs.go == 'true'
+        working-directory: apps/mobile
+        run: |
+          # The first run makes the project; later runs find it there already.
+          npx --yes wrangler@4 pages project create "$PROJECT" --production-branch main 2>/dev/null || true
+          npx --yes wrangler@4 pages deploy dist --project-name "$PROJECT" --branch main --commit-dirty=true
+          echo "::notice::The web app is on the Cloudflare Pages project $PROJECT."
+          printf '## iPhone web app\n\nPublished to the Cloudflare Pages project %s, usually at https://%s.pages.dev (the address is in the Cloudflare dashboard under Workers & Pages).\n' "$PROJECT" "$PROJECT" >> "$GITHUB_STEP_SUMMARY"
 
   # A merge that moves app.json's version gets its production APK without anyone
   # running eas build on a PC. EAS's free plan has a monthly build allowance; a
