@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
-import { accounts, itemLinks, postings, transactions } from '@money-plant/db-schema';
+import { accounts, itemLinks, personContacts, postings, transactions } from '@money-plant/db-schema';
 import { mergeDirection, normaliseIdentifier } from '@money-plant/matcher';
 import { getDb } from './db';
 import { notifyLedgerChange } from './events';
@@ -66,6 +66,11 @@ export async function mergePeople(removeId: string, keepId: string): Promise<voi
 
   // The kept person takes every identifier (decision 0025) and the starting balance; the removed one goes.
   await moveIdentifiers(removeId, keepId);
+  // The phone contact link (SPL-4) moves too, unless the kept person has one.
+  const removedContact = db.select().from(personContacts).where(eq(personContacts.personAccountId, removeId)).get();
+  const keptContact = db.select().from(personContacts).where(eq(personContacts.personAccountId, keepId)).get();
+  db.delete(personContacts).where(eq(personContacts.personAccountId, removeId)).run();
+  if (removedContact && !keptContact) db.insert(personContacts).values({ personAccountId: keepId, contactId: removedContact.contactId }).run();
   // Payments that named the removed person now mean the kept one.
   const removedName = normaliseIdentifier('payee_name', remove.name);
   if (removedName && remove.name.trim().toLowerCase() !== keep.name.trim().toLowerCase()) await addIdentifiers(keepId, [removedName], 'learned');

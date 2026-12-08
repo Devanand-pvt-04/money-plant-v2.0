@@ -3,7 +3,7 @@
     "name": "Money Plant",
     "slug": "money-plant-v2",
     "scheme": "moneyplant",
-    "version": "2.0.5",
+    "version": "2.0.6",
     "runtimeVersion": {
       "policy": "appVersion"
     },
@@ -27,7 +27,9 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "permissions": []
+      "permissions": [
+        "android.permission.READ_CONTACTS"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
