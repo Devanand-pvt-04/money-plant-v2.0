@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text } from 'react-native';
+import { router } from 'expo-router';
+import Feather from '@expo/vector-icons/Feather';
 import type { CategoryFlow } from '@money-plant/categoriser';
 import { CategoryIcon } from '@/components/category-icon';
-import { Card, Chip, Chips, makeStyles } from '@/components/ui';
+import { Card, Chip, Chips, makeStyles, useColors } from '@/components/ui';
 import { listCategories, type CategoryNode } from '@/lib/categories';
 import { onLedgerChange } from '@/lib/events';
 
@@ -13,8 +15,9 @@ const GROUPS: { flow: CategoryFlow; label: string; note: string }[] = [
 ];
 
 /**
- * CAT-1: the user's categories in their three groups. Read-only until the
- * screens for adding, renaming and moving categories come over from v1.
+ * CAT-1: the user's categories in their three groups. Each opens its own
+ * page to rename, move, merge or delete it (CAT-5). Adding a category comes
+ * over from v1 next.
  */
 export default function Categories() {
   const styles = useStyles();
@@ -55,12 +58,19 @@ export default function Categories() {
 }
 
 function Row({ node, child = false }: { node: CategoryNode; child?: boolean }) {
+  const colors = useColors();
   const styles = useStyles();
   return (
-    <View style={[styles.row, child && styles.child]}>
+    <Pressable
+      accessibilityRole="button"
+      disabled={node.system}
+      onPress={() => router.push(`/category/${node.id}`)}
+      style={({ pressed }) => [styles.row, child && styles.child, pressed && styles.pressed]}
+    >
       <CategoryIcon category={node} size={child ? 28 : 34} />
       <Text style={styles.name}>{node.name}</Text>
-    </View>
+      {node.system ? <Text style={styles.meta}>Built in</Text> : <Feather name="chevron-right" size={18} color={colors.muted} />}
+    </Pressable>
   );
 }
 
@@ -71,4 +81,6 @@ const useStyles = makeStyles((colors) => ({
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44 },
   child: { paddingLeft: 24 },
   name: { flex: 1, fontSize: 16, color: colors.text },
+  meta: { fontSize: 13, color: colors.muted },
+  pressed: { opacity: 0.7 },
 }));

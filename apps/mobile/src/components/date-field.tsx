@@ -30,6 +30,46 @@ export function DateField(props: { label: string; value: DateKey; onChange: (key
   );
 }
 
+/**
+ * A date that may be left unset, such as one end of a filter's range. The
+ * placeholder says what an unset date means; the cross clears it.
+ */
+export function OptionalDateField(props: {
+  label: string;
+  value: DateKey | null;
+  onChange: (key: DateKey | null) => void;
+  placeholder: string;
+  min?: DateKey;
+  max?: DateKey;
+  style?: StyleProp<ViewStyle>;
+}) {
+  const colors = useColors();
+  const styles = useStyles();
+  const { label, value, onChange, min, max } = props;
+  const shown = value ? formatDate(`${value}T12:00:00`) : props.placeholder;
+  const start = value ?? max ?? dateKey(new Date());
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${label}: ${shown}`}
+      onPress={() => openPicker(fromKey(start), false, (d) => onChange(dateKey(d)), { min: min ? fromKey(min) : undefined, max: max ? fromKey(max) : undefined })}
+      style={({ pressed }) => [styles.row, pressed && styles.pressed, props.style]}
+    >
+      <View style={styles.text}>
+        <Text style={styles.label}>{label}</Text>
+        <Text style={[styles.value, !value && styles.unset]} numberOfLines={1}>
+          {shown}
+        </Text>
+      </View>
+      {value && (
+        <Pressable accessibilityRole="button" accessibilityLabel={`Clear ${label.toLowerCase()}`} hitSlop={8} onPress={() => onChange(null)}>
+          <Feather name="x" size={18} color={colors.muted} />
+        </Pressable>
+      )}
+    </Pressable>
+  );
+}
+
 const useStyles = makeStyles((colors) => ({
   row: {
     flexDirection: 'row',
@@ -47,4 +87,5 @@ const useStyles = makeStyles((colors) => ({
   text: { flex: 1, minWidth: 0 },
   label: { fontSize: 12, color: colors.muted },
   value: { fontSize: 15, fontWeight: '500', color: colors.text, marginTop: 2 },
+  unset: { color: colors.placeholder },
 }));

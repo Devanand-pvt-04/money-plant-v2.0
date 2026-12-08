@@ -115,6 +115,7 @@ export default function RootLayout() {
           <Stack.Screen name="account/details" options={headed('Account details')} />
           <Stack.Screen name="account/limit" options={headed('Credit limit')} />
           <Stack.Screen name="account/cycle" options={headed('Billing cycle')} />
+          <Stack.Screen name="account-types" options={headed('Account types')} />
           <Stack.Screen name="money/[group]" options={headed('')} />
           <Stack.Screen name="holding-cost" options={{ ...headed('What you paid'), presentation: 'modal' }} />
           <Stack.Screen name="deposit" options={{ ...headed('Deposit terms'), presentation: 'modal' }} />
@@ -124,6 +125,7 @@ export default function RootLayout() {
           <Stack.Screen name="profile" options={headed('Profile')} />
           <Stack.Screen name="data" options={headed('Your data')} />
           <Stack.Screen name="categories" options={headed('Categories')} />
+          <Stack.Screen name="category/[id]" options={headed('Category')} />
           <Stack.Screen name="review" options={headed('Review')} />
           <Stack.Screen name="capture" options={headed('Bank SMS')} />
           <Stack.Screen name="statement-import" options={{ ...headed('Import a statement'), presentation: 'modal' }} />

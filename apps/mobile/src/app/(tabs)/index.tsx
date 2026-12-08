@@ -4,17 +4,18 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { Avatar, useMe } from '@/components/avatar';
-import { formatSummary } from '@/components/format';
+import { formatAmount, formatSummary } from '@/components/format';
 import { OfflineNote } from '@/components/offline-note';
 import { SetupCard } from '@/components/setup-card';
 import { TransactionItem } from '@/components/transaction-item';
-import { Button, SectionTitle, makeStyles, useColors } from '@/components/ui';
+import { Button, SectionTitle, figures, makeStyles, radius, useColors } from '@/components/ui';
 import { onLedgerChange } from '@/lib/events';
 import { countPending, listTransactions, type TransactionRow } from '@/lib/ledger';
 import { captureQuestions } from '@/lib/senders';
 import { setupState, type SetupState } from '@/lib/setup';
 import { owedSummary, type OwedSummary } from '@/lib/shared';
 import { useSync } from '@/lib/use-sync';
+import { dueDayLabel, dueSoon, weekAhead, type DueItem } from '@/lib/week';
 
 /** How far back Home looks for the latest entries. */
 const RECENT_DAYS = 30;
@@ -27,9 +28,9 @@ function greeting(now: Date): string {
 
 /**
  * HOME-1, a first version: a quick way to add an entry, what needs a look in
- * Review, the optional setup steps (ACC-10), the latest entries, and what is
- * owed with people. The month's budget and the week ahead join as budgets and
- * recurring payments move over from v1. The avatar opens Settings.
+ * Review, the optional setup steps (ACC-10), what is due this week, the latest
+ * entries, and what is owed with people. The month's budget joins as budgets
+ * move over from v1. The avatar opens Settings.
  */
 export default function Home() {
   const colors = useColors();
@@ -37,6 +38,7 @@ export default function Home() {
   const [recent, setRecent] = useState<TransactionRow[]>([]);
   const [waiting, setWaiting] = useState(0);
   const [owed, setOwed] = useState<OwedSummary | null>(null);
+  const [week, setWeek] = useState<DueItem[] | null>(null);
   const [setup, setSetup] = useState<SetupState | null>(null);
   const { sync, refresh, refreshing, syncError } = useSync();
   const me = useMe();
@@ -50,6 +52,7 @@ export default function Home() {
     // LED-6: entries waiting for a look, and senders waiting for their account.
     Promise.all([countPending(), captureQuestions()]).then(([pending, questions]) => setWaiting(pending + questions.senders.length), () => {});
     owedSummary().then(setOwed, () => {});
+    weekAhead().then((w) => setWeek(w.items), () => {});
   }, []);
 
   const loadSetup = useCallback(() => {
@@ -108,6 +111,7 @@ export default function Home() {
         )}
 
         {setup && <SetupCard state={setup} onChange={loadSetup} />}
+        {week && <ComingUp items={week} />}
 
         <View style={styles.sectionRow}>
           <SectionTitle>Latest</SectionTitle>
@@ -144,6 +148,43 @@ export default function Home() {
   );
 }
 
+/** HOME-1: bills, EMIs and card bills due in the next 7 days, as small cards to scroll sideways. */
+function ComingUp({ items }: { items: DueItem[] }) {
+  const colors = useColors();
+  const styles = useStyles();
+  const now = new Date();
+  return (
+    <View>
+      <View style={styles.sectionRow}>
+        <SectionTitle>Coming up</SectionTitle>
+        <Pressable accessibilityRole="link" hitSlop={8} onPress={() => router.push('/recurring')}>
+          <Text style={styles.link}>All</Text>
+        </Pressable>
+      </View>
+      {items.length === 0 ? (
+        <Text style={styles.note}>Nothing due this week.</Text>
+      ) : (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.dueCards} style={styles.dueScroll}>
+          {items.map((item) => (
+            <Pressable
+              key={item.href}
+              accessibilityRole="button"
+              onPress={() => router.push(item.href)}
+              style={({ pressed }) => [styles.dueCard, pressed && styles.pressed]}
+            >
+              <Text style={[styles.dueWhen, dueSoon(item, now) && styles.dueSoon]}>{dueDayLabel(item, now)}</Text>
+              <Text style={styles.dueTitle} numberOfLines={1}>
+                {item.title}
+              </Text>
+              <Text style={[styles.dueAmount, item.incoming && styles.incoming]}>{formatAmount(item.amount, item.currency)}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+      )}
+    </View>
+  );
+}
+
 const useStyles = makeStyles((colors) => ({
   safe: { flex: 1, backgroundColor: colors.background },
   container: { padding: 16, paddingBottom: 48, gap: 12 },
@@ -157,4 +198,13 @@ const useStyles = makeStyles((colors) => ({
   owed: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52, paddingHorizontal: 16, borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   owedText: { flex: 1, fontSize: 14, color: colors.text },
   pressed: { opacity: 0.7 },
+  // The cards run to the screen's edges while scrolling.
+  dueScroll: { marginHorizontal: -16, marginTop: 8 },
+  dueCards: { gap: 10, paddingHorizontal: 16 },
+  dueCard: { width: 140, padding: 12, gap: 4, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  dueWhen: { fontSize: 12, fontWeight: '600', color: colors.muted },
+  dueSoon: { color: colors.warning },
+  dueTitle: { fontSize: 14, fontWeight: '500', color: colors.text },
+  dueAmount: { fontSize: 16, fontWeight: '700', color: colors.text, ...figures },
+  incoming: { color: colors.primary },
 }));
