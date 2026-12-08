@@ -3,10 +3,10 @@ import { Pressable, RefreshControl, SectionList, Text, View } from 'react-native
 import Feather from '@expo/vector-icons/Feather';
 import { addDays, addMonths, monthBounds, monthOf, startOfDate, type DateKey, type MonthKey } from '@money-plant/core';
 import { FilterSheet, NO_FILTERS, activeChips, passes, type ActivityFilters, type FilterContext } from '@/components/activity-filters';
-import { formatDay, formatMonth } from '@/components/format';
+import { formatDay, formatMonth, formatSummary } from '@/components/format';
 import { OfflineNote } from '@/components/offline-note';
-import { TransactionItem } from '@/components/transaction-item';
-import { makeStyles, radius, useColors } from '@/components/ui';
+import { TransactionItem, transactionTitle } from '@/components/transaction-item';
+import { Card, figures, makeStyles, radius, useColors } from '@/components/ui';
 import { flatten, listCategories, type CategoryNode } from '@/lib/categories';
 import { homeConverter } from '@/lib/home-money';
 import { listAccountBalances, listTransactions, type AccountBalance, type TransactionRow } from '@/lib/ledger';
@@ -38,22 +38,78 @@ function rangeOf(month: MonthKey, f: Pick<ActivityFilters, 'from' | 'to'>): Rang
 
 const sameRange = (a: Range, b: Range) => a.from === b.from && a.to === b.to;
 
-/** The range's entries, each category's parent, and each entry's size in the home currency (decision 0017). */
+/**
+ * The range's entries, each category's parent, each entry's amount in the
+ * home currency at its own day's rate (decision 0017; null while the rate
+ * isn't known), and the categories that aren't spending (BUD-1).
+ */
 async function load(range: Range) {
   const [rows, tree] = await Promise.all([listTransactions(range), listCategories()]);
   const converter = await homeConverter(rows.flatMap((r) => r.legs.slice(0, 1).map((leg) => ({ currency: leg.currency, occurredAt: r.tx.occurredAt }))));
+  const homes = new Map<string, number | null>();
   const sizes = new Map<string, number | null>();
   for (const row of rows) {
     const leg = row.legs[0];
     const home = leg ? converter.toHome(leg.amount, leg.currency, row.tx.occurredAt) : 0;
+    homes.set(row.tx.id, home);
     sizes.set(row.tx.id, home === null ? null : Math.abs(home));
   }
-  const context: FilterContext = { parents: new Map(flatten(tree).map((c) => [c.id, c.parentId])), sizes };
-  return { rows, range, tree, context };
+  const all = flatten(tree);
+  const context: FilterContext = { parents: new Map(all.map((c) => [c.id, c.parentId])), sizes };
+  const notSpending = new Set(all.filter((c) => c.flow === 'moved').map((c) => c.id));
+  return { rows, range, tree, context, homes, notSpending };
 }
 
-/** Groups entries, already newest first, by their day. */
-function byDay(rows: readonly TransactionRow[]): { title: string; data: TransactionRow[] }[] {
+type Loaded = Awaited<ReturnType<typeof load>>;
+
+/**
+ * Money spent and money in, in the home currency: spends and income only,
+ * never transfers, loans or money moved to investments or cash (BUD-1). A
+ * refund on a spend counts against it. `unpriced` counts entries left out
+ * while their rate is unknown.
+ */
+function flows(rows: readonly TransactionRow[], data: Pick<Loaded, 'homes' | 'notSpending'>) {
+  let moneyIn = 0;
+  let moneyOut = 0;
+  let unpriced = 0;
+  for (const row of rows) {
+    const { kind, id } = row.tx;
+    if (kind !== 'income' && kind !== 'expense') continue;
+    if (row.category && data.notSpending.has(row.category.id)) continue;
+    const home = data.homes.get(id) ?? null;
+    if (home === null) {
+      unpriced += 1;
+      continue;
+    }
+    if (kind === 'income' && home > 0) moneyIn += home;
+    else if (kind === 'expense') moneyOut -= home;
+  }
+  return { moneyIn, moneyOut, unpriced };
+}
+
+/** The biggest source of money in, and how many others: "Salary and 2 more". */
+function incomeSources(rows: readonly TransactionRow[], homes: Loaded['homes']): string | null {
+  const byName = new Map<string, number>();
+  for (const row of rows) {
+    const home = homes.get(row.tx.id) ?? 0;
+    if (row.tx.kind !== 'income' || home <= 0) continue;
+    const name = row.category?.name ?? transactionTitle(row);
+    byName.set(name, (byName.get(name) ?? 0) + home);
+  }
+  const names = [...byName].sort((a, b) => b[1] - a[1]).map(([name]) => name);
+  if (names.length === 0) return null;
+  return names.length === 1 ? names[0]! : `${names[0]} and ${names.length - 1} more`;
+}
+
+/** Days of the month counted so far: all of a past month, up to today for this one. */
+function daysSoFar(month: MonthKey, thisMonth: MonthKey): number {
+  if (month === thisMonth) return new Date().getDate();
+  const [year, m] = month.split('-').map(Number) as [number, number];
+  return new Date(year, m, 0).getDate();
+}
+
+/** Groups entries, already newest first, by their day, with each day's money spent and in. */
+function byDay(rows: readonly TransactionRow[], data: Pick<Loaded, 'homes' | 'notSpending'>) {
   const sections: { title: string; data: TransactionRow[] }[] = [];
   for (const row of rows) {
     const title = formatDay(row.tx.occurredAt);
@@ -61,15 +117,15 @@ function byDay(rows: readonly TransactionRow[]): { title: string; data: Transact
     if (last?.title === title) last.data.push(row);
     else sections.push({ title, data: [row] });
   }
-  return sections;
+  return sections.map((section) => ({ ...section, ...flows(section.data, data) }));
 }
 
 /**
  * HOME-2: one month of entries, newest first and grouped by day, with the
  * month picked by arrows, and a filter sheet for dates, type, account,
  * category, amount, source and entries to review. Only the month, or the
- * filter's dates, is read from the database. Search and the month's totals
- * come over from v1 next.
+ * filter's dates, is read from the database. The month's money spent and in,
+ * and each day's, are in the home currency.
  */
 export default function Activity() {
   const colors = useColors();
@@ -81,7 +137,14 @@ export default function Activity() {
   const range = rangeOf(month, filters);
   const { data, reload } = useLedger(
     () => load(range),
-    { rows: [] as TransactionRow[], range: null as Range | null, tree: [] as CategoryNode[], context: { parents: new Map(), sizes: new Map() } as FilterContext },
+    {
+      rows: [] as TransactionRow[],
+      range: null as Range | null,
+      tree: [] as CategoryNode[],
+      context: { parents: new Map(), sizes: new Map() } as FilterContext,
+      homes: new Map<string, number | null>(),
+      notSpending: new Set<string>(),
+    },
     'activity',
   );
   const { refresh, refreshing, syncError } = useSync();
@@ -102,8 +165,15 @@ export default function Activity() {
   const count = (f: ActivityFilters) =>
     data.range && sameRange(rangeOf(month, f), data.range) ? data.rows.filter((row) => passes(row, f, data.context)).length : null;
 
-  const sections = useMemo(() => byDay(data.rows.filter((row) => passes(row, filters, data.context))), [data, filters]);
+  const { sections, totals, sources } = useMemo(() => {
+    const shown = data.rows.filter((row) => passes(row, filters, data.context));
+    // The totals leave out the type filter: picking Spends narrows the list,
+    // but money in keeps its total instead of reading zero.
+    const counted = filters.kind === 'all' ? shown : data.rows.filter((row) => passes(row, { ...filters, kind: 'all' }, data.context));
+    return { sections: byDay(shown, data), totals: flows(counted, data), sources: incomeSources(counted, data.homes) };
+  }, [data, filters]);
   const chips = activeChips(filters);
+  const perDay = custom ? null : Math.round(totals.moneyOut / daysSoFar(month, thisMonth));
 
   return (
     <>
@@ -168,9 +238,27 @@ export default function Activity() {
             )}
             <OfflineNote />
             {syncError && <Text style={styles.note}>{syncError}</Text>}
+            <View style={styles.summary}>
+              <Total label="Spent" value={formatSummary(totals.moneyOut)} note={perDay !== null && totals.moneyOut > 0 ? `${formatSummary(perDay)} a day` : null} />
+              <Total label="Money in" value={formatSummary(totals.moneyIn)} color={totals.moneyIn > 0 ? colors.primary : undefined} note={sources} />
+            </View>
+            {totals.unpriced > 0 && (
+              <Text style={styles.note}>
+                {totals.unpriced} {totals.unpriced === 1 ? 'entry' : 'entries'} in another currency left out until the exchange rate loads.
+              </Text>
+            )}
           </View>
         }
-        renderSectionHeader={({ section }) => <Text style={styles.day}>{section.title}</Text>}
+        renderSectionHeader={({ section }) => (
+          <View style={styles.dayRow}>
+            <Text style={styles.day}>{section.title}</Text>
+            <Text style={styles.dayTotal}>
+              {section.moneyOut > 0 ? `−${formatSummary(section.moneyOut)}` : ''}
+              {section.moneyIn > 0 && section.moneyOut > 0 ? ' · ' : ''}
+              {section.moneyIn > 0 && <Text style={{ color: colors.primary }}>+{formatSummary(section.moneyIn)}</Text>}
+            </Text>
+          </View>
+        )}
         renderItem={({ item }) => <TransactionItem row={item} showTime />}
         ListEmptyComponent={<Text style={styles.empty}>{chips.length > 0 ? 'Nothing matches these filters.' : 'No entries this month.'}</Text>}
       />
@@ -187,6 +275,24 @@ export default function Activity() {
         onClose={() => setFiltering(false)}
       />
     </>
+  );
+}
+
+/** One of the month's two totals, with a short note under it. */
+function Total({ label, value, color, note }: { label: string; value: string; color?: string; note?: string | null }) {
+  const styles = useStyles();
+  return (
+    <Card style={styles.total}>
+      <Text style={styles.totalLabel}>{label}</Text>
+      <Text style={[styles.totalValue, color ? { color } : null]} numberOfLines={1} adjustsFontSizeToFit>
+        {value}
+      </Text>
+      {note ? (
+        <Text style={styles.totalLabel} numberOfLines={1}>
+          {note}
+        </Text>
+      ) : null}
+    </Card>
   );
 }
 
@@ -221,6 +327,12 @@ const useStyles = makeStyles((colors) => ({
   chip: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 32, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: colors.primarySurface },
   chipText: { fontSize: 13, fontWeight: '600', color: colors.primary },
   note: { fontSize: 13, color: colors.muted, marginBottom: 8 },
-  day: { fontSize: 13, fontWeight: '600', color: colors.muted, marginTop: 16, marginBottom: 4 },
+  summary: { flexDirection: 'row', gap: 10, marginBottom: 8 },
+  total: { flex: 1, gap: 4, padding: 14 },
+  totalLabel: { fontSize: 12, color: colors.muted },
+  totalValue: { fontSize: 20, fontWeight: '700', color: colors.text, ...figures },
+  dayRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, marginTop: 16, marginBottom: 4 },
+  day: { fontSize: 13, fontWeight: '600', color: colors.muted },
+  dayTotal: { fontSize: 13, fontWeight: '600', color: colors.muted, ...figures },
   empty: { fontSize: 14, color: colors.muted, marginTop: 24, textAlign: 'center' },
 }));
