@@ -5,6 +5,7 @@ import * as SystemUI from 'expo-system-ui';
 import { ActivityIndicator, View } from 'react-native';
 import { ErrorScreen } from '@/components/error-screen';
 import { useColors } from '@/components/ui';
+import { UpdateBanner } from '@/components/update-banner';
 import { useConsent } from '@/lib/consent';
 import { flushErrors, watchErrors } from '@/lib/errors';
 import { DEFAULT_ACTION_IDENTIFIER, clearLastNotificationResponse, useLastNotificationResponse } from '@/lib/notification-response';
@@ -135,6 +136,7 @@ export default function RootLayout() {
           <Stack.Screen name="sign-in" />
         </Stack.Protected>
       </Stack>
+      {ready && <UpdateBanner />}
     </ThemeProvider>
   );
 }
