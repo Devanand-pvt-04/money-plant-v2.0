@@ -7,6 +7,7 @@ import { AppLock } from '@/components/app-lock';
 import { useColors } from '@/components/ui';
 import { useConsent } from '@/lib/consent';
 import { DEFAULT_ACTION_IDENTIFIER, clearLastNotificationResponse, useLastNotificationResponse } from '@/lib/notification-response';
+import { applyHideInRecents } from '@/lib/privacy';
 import { watchSharedItems } from '@/lib/realtime';
 import { useSession } from '@/lib/session';
 import { followSystemScheme, useScheme } from '@/lib/theme';
@@ -48,6 +49,11 @@ export default function RootLayout() {
   const userId = ready ? session.user.id : null;
   // Decision 0026: a friend's change to a shared item arrives within seconds.
   useEffect(() => (userId ? watchSharedItems(userId) : undefined), [userId]);
+  // Balances stay out of the recent apps view once there is a ledger to hide.
+  const sessionUserId = session?.user.id;
+  useEffect(() => {
+    void (sessionUserId ? applyHideInRecents() : applyHideInRecents(false));
+  }, [sessionUserId]);
   const lastResponse = useLastNotificationResponse();
   const handledResponse = useRef<string | null>(null);
 
