@@ -16,9 +16,10 @@ export interface DueItem {
   href: `/recurring/${string}` | `/account/${string}`;
 }
 
-/** HOME-1: recurring payments and card bills due in the next 7 days, today first. */
-export async function weekAhead(): Promise<DueItem[]> {
+/** HOME-1: bills, EMIs and card bills due in the next 7 days, today first. */
+export async function weekAhead(): Promise<{ days: DateKey[]; items: DueItem[] }> {
   const start = today();
+  const days = Array.from({ length: 7 }, (_, i) => addDays(start, i));
   const [payments, cards] = await Promise.all([upcomingPayments(6), cardBillsDue(start).catch(() => [])]);
   const items: DueItem[] = payments.map((u) => ({
     date: u.days < 0 ? start : addDays(start, u.days),
@@ -31,19 +32,19 @@ export async function weekAhead(): Promise<DueItem[]> {
   }));
   // Decision 0024: a card bill shows until the payments into the card clear it.
   for (const { account, status } of cards) {
-    const days = status.daysLeft ?? 0;
+    const daysLeft = status.daysLeft ?? 0;
     items.push({
-      date: days < 0 ? start : addDays(start, days),
-      overdue: days < 0,
+      date: daysLeft < 0 ? start : addDays(start, daysLeft),
+      overdue: daysLeft < 0,
       title: `${account.name} bill`,
       amount: status.remaining,
-      currency: account.currency,
+      currency: account.currency as CurrencyCode,
       incoming: false,
       href: `/account/${account.id}`,
     });
   }
   items.sort((a, b) => a.date.localeCompare(b.date) || Number(b.overdue) - Number(a.overdue));
-  return items;
+  return { days, items };
 }
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];

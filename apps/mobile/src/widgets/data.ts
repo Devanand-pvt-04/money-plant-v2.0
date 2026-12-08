@@ -71,5 +71,5 @@ export async function quickAddWidgetData(): Promise<QuickAddWidgetData> {
 }
 
 export async function comingUpWidgetData(): Promise<ComingUpWidgetData> {
-  return { items: await weekAhead() };
+  return { items: (await weekAhead()).items };
 }
