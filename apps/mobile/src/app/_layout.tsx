@@ -3,14 +3,27 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider, router } from 'expo-rout
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
 import { ActivityIndicator, View } from 'react-native';
+import { AppLock } from '@/components/app-lock';
+import { ErrorScreen } from '@/components/error-screen';
 import { useColors } from '@/components/ui';
+import { UpdateBanner } from '@/components/update-banner';
 import { useConsent } from '@/lib/consent';
+import { flushErrors, reportError, watchErrors } from '@/lib/errors';
 import { DEFAULT_ACTION_IDENTIFIER, clearLastNotificationResponse, useLastNotificationResponse } from '@/lib/notification-response';
+import { applyHideInRecents } from '@/lib/privacy';
 import { watchSharedItems } from '@/lib/realtime';
+import { startedAt, startedFromRestart } from '@/lib/restart-log';
 import { useSession } from '@/lib/session';
 import { followSystemScheme, useScheme } from '@/lib/theme';
+import { refreshWidgets, startWidgetUpdates } from '@/widgets';
+import { onWidgetTarget, takePendingWidgetTarget } from '@/widgets/links';
 
-/** The root of every screen: sign-in until there is a session, then the consent screen until the user agrees (ACC-5), then the app. The app lock and sync join it later. */
+watchErrors();
+
+/** A crash anywhere below shows a way back instead of a blank screen, and is logged. */
+export const ErrorBoundary = ErrorScreen;
+
+/** The root of every screen: sign-in until there is a session, then the consent screen until the user agrees (ACC-5), then the app, behind the app lock (ACC-2). Sync joins it later. */
 export default function RootLayout() {
   const colors = useColors();
   const scheme = useScheme();
@@ -45,6 +58,26 @@ export default function RootLayout() {
   const userId = ready ? session.user.id : null;
   // Decision 0026: a friend's change to a shared item arrives within seconds.
   useEffect(() => (userId ? watchSharedItems(userId) : undefined), [userId]);
+  // Balances stay out of the recent apps view once there is a ledger to hide.
+  const sessionUserId = session?.user.id;
+  useEffect(() => {
+    void (sessionUserId ? applyHideInRecents() : applyHideInRecents(false));
+  }, [sessionUserId]);
+  // A start that followed the app's own restart for an update is logged with
+  // how long it took to open, so a run of restarts or a slow return from one
+  // shows up in the error log.
+  const restartLogged = useRef(false);
+  useEffect(() => {
+    const restart = startedFromRestart();
+    if (!ready || !restart || restartLogged.current) return;
+    restartLogged.current = true;
+    const seconds = Math.round((Date.now() - startedAt) / 100) / 10;
+    reportError(new Error(`Restart: ${restart.reason}, ${restart.count} in a row, open after ${seconds} s`), 'restart');
+  }, [ready]);
+  // Errors saved while offline or signed out go up once there is a session.
+  useEffect(() => {
+    if (userId) void flushErrors();
+  }, [userId]);
   const lastResponse = useLastNotificationResponse();
   const handledResponse = useRef<string | null>(null);
 
@@ -59,6 +92,22 @@ export default function RootLayout() {
     clearLastNotificationResponse();
     router.push(url as never);
   }, [lastResponse, ready]);
+
+  // HOME-4: widgets redraw after changes while the app is open, and show "Open Money Plant" once signed out.
+  useEffect(() => (ready ? startWidgetUpdates() : undefined), [ready]);
+  useEffect(() => {
+    if (!loading && !signedIn) void refreshWidgets();
+  }, [loading, signedIn]);
+  // A tapped widget opens its screen over Home once the app is ready (decision 0036).
+  useEffect(() => {
+    if (!ready) return;
+    const openWaiting = () => {
+      const target = takePendingWidgetTarget();
+      if (target) setTimeout(() => router.push(target as never), 0);
+    };
+    openWaiting();
+    return onWidgetTarget(openWaiting);
+  }, [ready]);
 
   if (loading || (signedIn && consented === null)) {
     return (
@@ -91,6 +140,7 @@ export default function RootLayout() {
           <Stack.Screen name="account/details" options={headed('Account details')} />
           <Stack.Screen name="account/limit" options={headed('Credit limit')} />
           <Stack.Screen name="account/cycle" options={headed('Billing cycle')} />
+          <Stack.Screen name="account-types" options={headed('Account types')} />
           <Stack.Screen name="money/[group]" options={headed('')} />
           <Stack.Screen name="holding-cost" options={{ ...headed('What you paid'), presentation: 'modal' }} />
           <Stack.Screen name="deposit" options={{ ...headed('Deposit terms'), presentation: 'modal' }} />
@@ -100,6 +150,7 @@ export default function RootLayout() {
           <Stack.Screen name="profile" options={headed('Profile')} />
           <Stack.Screen name="data" options={headed('Your data')} />
           <Stack.Screen name="categories" options={headed('Categories')} />
+          <Stack.Screen name="category/[id]" options={headed('Category')} />
           <Stack.Screen name="review" options={headed('Review')} />
           <Stack.Screen name="capture" options={headed('Bank SMS')} />
           <Stack.Screen name="statement-import" options={{ ...headed('Import a statement'), presentation: 'modal' }} />
@@ -124,6 +175,8 @@ export default function RootLayout() {
           <Stack.Screen name="sign-in" />
         </Stack.Protected>
       </Stack>
+      {ready && <UpdateBanner />}
+      <AppLock active={ready} />
     </ThemeProvider>
   );
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Feather from '@expo/vector-icons/Feather';
 import { dateKey, DEFAULT_CURRENCY, formatMoney, paise, parseMoney } from '@money-plant/core';
@@ -31,7 +31,8 @@ const MODE_LABELS: Record<Mode, string> = { debit: 'Spent', credit: 'Received', 
  * opens its own picker (NAV-2). Spending offers the spending and not-spending
  * categories; money in offers income. A spend someone else paid for picks
  * them in the From list: it saves as a share the user owes them (decision
- * 0040, SPL-2).
+ * 0040, SPL-2). The Got button on the Quick add widget opens it as money in
+ * (decision 0036).
  */
 export default function QuickAdd() {
   const colors = useColors();
@@ -41,7 +42,8 @@ export default function QuickAdd() {
   const typing = useKeyboard().height > 0;
   const [defaults, setDefaults] = useState<QuickAddDefaults | null>(null);
   const [tree, setTree] = useState<CategoryNode[]>([]);
-  const [mode, setMode] = useState<Mode>('debit');
+  const params = useLocalSearchParams<{ mode?: string }>();
+  const [mode, setMode] = useState<Mode>(() => (params.mode === 'credit' ? 'credit' : 'debit'));
   const [text, setText] = useState('');
   const [category, setCategory] = useState<CategoryNode | null>(null);
   const [from, setFrom] = useState<AccountBalance | null>(null);
@@ -65,8 +67,10 @@ export default function QuickAdd() {
       const account = d.accounts.find((b) => b.account.id === d.accountId) ?? null;
       setFrom(account);
       setTo(d.accounts.find((b) => b.account.id !== account?.account.id && b.account.type === 'cash') ?? d.accounts.find((b) => b.account.id !== account?.account.id) ?? null);
-      setCategory(d.suggestions.debit[0] ?? null);
+      setCategory(d.suggestions[mode === 'credit' ? 'credit' : 'debit'][0] ?? null);
     }, () => {});
+    // Only the mode the screen opened in picks the first category.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   if (!defaults) return <View style={styles.screen} />;

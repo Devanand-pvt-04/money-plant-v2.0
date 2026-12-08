@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { paise, type Paise } from '@money-plant/core';
 import {
   DEFAULT_CATEGORIES,
@@ -14,7 +14,7 @@ import {
   type Rule,
   type UserCategory,
 } from '@money-plant/categoriser';
-import { accounts, merchantCache, rules, transactions } from '@money-plant/db-schema';
+import { accounts, budgetCarries, budgets, merchantCache, postings, rules, transactions } from '@money-plant/db-schema';
 import {
   SYSTEM_ACCOUNT_NAMES,
   decisionReview,
@@ -134,6 +134,101 @@ export async function categoryNames(): Promise<Map<string, string>> {
   const all = flatten(await listCategories());
   const byId = new Map(all.map((c) => [c.id, c]));
   return new Map(all.map((c) => [c.id, c.parentId && byId.get(c.parentId) ? `${byId.get(c.parentId)!.name} › ${c.name}` : c.name]));
+}
+
+// ---- Editing categories (CAT-1, CAT-5) ----
+
+export async function renameCategory(id: string, name: string): Promise<void> {
+  const db = await getDb();
+  db.update(accounts)
+    .set({ name: name.trim(), dirty: 1, rev: sql`${accounts.rev} + 1` })
+    .where(eq(accounts.id, id))
+    .run();
+  notifyLedgerChange();
+}
+
+/** CAT-1: the icon the user picked for a category, or null to let its name and key decide again. */
+export async function setCategoryIcon(id: string, icon: string | null): Promise<void> {
+  const db = await getDb();
+  db.update(accounts)
+    .set({ icon, dirty: 1, rev: sql`${accounts.rev} + 1` })
+    .where(eq(accounts.id, id))
+    .run();
+  notifyLedgerChange();
+}
+
+/** CAT-5: moves a category under another top-level one, or to the top. Postings point at its id, so history moves with it. */
+export async function moveCategory(id: string, parentId: string | null): Promise<void> {
+  const all = flatten(await listCategories());
+  const category = all.find((c) => c.id === id);
+  const parent = parentId ? all.find((c) => c.id === parentId) : undefined;
+  if (!category || category.system) throw new Error("This category can't be moved");
+  if (parentId && (!parent || parent.parentId || parent.system || parent.id === id)) throw new Error('Pick a top-level category');
+  if (parentId && category.children.length > 0) throw new Error('Move or merge its sub-categories first; categories go two levels deep');
+  if (parent && parent.flow !== category.flow) throw new Error("Spending and income categories can't be mixed");
+  const db = await getDb();
+  db.update(accounts)
+    .set({ parentId, dirty: 1, rev: sql`${accounts.rev} + 1` })
+    .where(eq(accounts.id, id))
+    .run();
+  notifyLedgerChange();
+}
+
+/**
+ * CAT-5: moves every posting, rule and sub-category of `fromId` to `intoId`,
+ * then deletes `fromId`. The entries keep their sources and history; only the
+ * category they count toward changes.
+ */
+export async function mergeCategory(fromId: string, intoId: string): Promise<number> {
+  const all = flatten(await listCategories());
+  const from = all.find((c) => c.id === fromId);
+  const into = all.find((c) => c.id === intoId);
+  if (!from || !into || from.id === into.id || from.system) throw new Error("This category can't be merged");
+  if (into.parentId === from.id) throw new Error("Can't merge a category into its own sub-category");
+  if (from.flow !== into.flow) throw new Error("Spending and income categories can't be merged");
+  if (from.children.length > 0 && into.parentId) throw new Error('Merge it into a top-level category, so its sub-categories have somewhere to go');
+
+  const db = await getDb();
+  const ids = db
+    .selectDistinct({ id: postings.transactionId })
+    .from(postings)
+    .where(eq(postings.accountId, fromId))
+    .all()
+    .map((row) => row.id);
+  const rows = ids.length ? db.select().from(transactions).where(inArray(transactions.id, ids)).all() : [];
+  for (const tx of loadTransactions(db, rows)) {
+    writeTransaction(db, { ...tx, postings: tx.postings.map((p) => (p.accountId === fromId ? { ...p, accountId: intoId } : p)) });
+  }
+  const changed = { dirty: 1, rev: sql`${rules.rev} + 1` };
+  db.update(rules).set({ categoryAccountId: intoId, ...changed }).where(eq(rules.categoryAccountId, fromId)).run();
+  db.update(budgets)
+    .set({ deletedAt: new Date().toISOString(), dirty: 1, rev: sql`${budgets.rev} + 1` })
+    .where(eq(budgets.categoryAccountId, fromId))
+    .run();
+  db.update(budgetCarries)
+    .set({ deletedAt: new Date().toISOString(), dirty: 1, rev: sql`${budgetCarries.rev} + 1` })
+    .where(eq(budgetCarries.categoryAccountId, fromId))
+    .run();
+  db.update(accounts)
+    .set({ parentId: intoId, dirty: 1, rev: sql`${accounts.rev} + 1` })
+    .where(and(eq(accounts.parentId, fromId), isNull(accounts.deletedAt)))
+    .run();
+  db.update(accounts)
+    .set({ deletedAt: new Date().toISOString(), dirty: 1, rev: sql`${accounts.rev} + 1` })
+    .where(eq(accounts.id, fromId))
+    .run();
+  notifyLedgerChange();
+  return rows.length;
+}
+
+/** Deleting a category merges it into its parent, or into Uncategorised for a top-level one. */
+export async function deleteCategory(id: string): Promise<void> {
+  const all = flatten(await listCategories());
+  const category = all.find((c) => c.id === id);
+  if (!category || category.system) throw new Error("This category can't be deleted");
+  if (category.children.length > 0) throw new Error('Delete or move its sub-categories first');
+  const fallback = category.parentId ?? (await systemAccountId(category.flow === 'income' ? 'uncategorised_income' : 'uncategorised_expense'));
+  await mergeCategory(id, fallback);
 }
 
 // ---- Categorising entries (CAT-2) ----

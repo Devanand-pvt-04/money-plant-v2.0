@@ -189,8 +189,8 @@ export default function CategoryMonth() {
           headerRight:
             category && !category.system
               ? () => (
-                  <Pressable accessibilityRole="button" hitSlop={8} onPress={() => router.push('/categories')}>
-                    <Text style={styles.link}>Edit categories</Text>
+                  <Pressable accessibilityRole="button" hitSlop={8} onPress={() => router.push(`/category/${category.id}`)}>
+                    <Text style={styles.link}>Edit category</Text>
                   </Pressable>
                 )
               : undefined,
