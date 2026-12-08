@@ -133,12 +133,11 @@ Actions. Secrets go on the **Secrets** tab, variables on the **Variables** tab.
 | --- | --- | --- |
 | `SUPABASE_PROJECT_REF` | Variable | The part of v2's project URL before `.supabase.co` |
 | `SUPABASE_ACCESS_TOKEN` | Secret | supabase.com → Account → Access Tokens → Generate new token |
-| `SUPABASE_DB_PASSWORD` | Secret | The database password set when the project was made (Project Settings → Database can reset it) |
 | `EXPO_TOKEN` | Secret | expo.dev → the `money-plant` organisation → Settings → Access tokens. A robot user's token is best: it can build and publish but not sign in |
 | `RENDER_DEPLOY_HOOK` | Secret | Render → the parser service → Settings → Deploy Hook. Keep Auto-Deploy off there, so only main deploys it |
 | `GDRIVE_SERVICE_ACCOUNT_KEY` | Secret | See "Drive upload" below |
 | `GDRIVE_APK_FILE_ID` | Variable | The shared APK's Drive link, the part between `/d/` and `/view` |
-| `SUPABASE_DB_URL` | Secret | Supabase → Connect → Session pooler connection string, with the password filled in |
+| `SUPABASE_DB_URL` | Secret | Supabase → Connect → Session pooler connection string, with the database password filled in. Migrations and backups use it. It must be the pooler, not the direct connection: GitHub's runners have no IPv6. A password with `@`, `/`, `:` or `#` needs them URL-encoded |
 | `BACKUP_AGE_RECIPIENT` | Secret | See "Backups" below |
 | `CLOUDFLARE_API_TOKEN` | Secret | See "Web app" below |
 | `CLOUDFLARE_ACCOUNT_ID` | Secret | See "Web app" below |
