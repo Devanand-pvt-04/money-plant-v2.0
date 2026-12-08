@@ -51,6 +51,7 @@
   "scripts": {
     "start": "expo start",
     "android": "expo run:android",
+    "web:build": "expo export --platform web && node scripts/web-precache.mjs dist",
     "typecheck": "tsc --noEmit",
     "test": "echo 'no mobile tests yet'"
   },
