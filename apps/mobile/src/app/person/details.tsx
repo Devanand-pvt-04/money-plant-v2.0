@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState, type ComponentProps } from 'react';
-import { Alert, Pressable, ScrollView, Share, Switch, Text, View } from 'react-native';
+import { Alert, Platform, Pressable, ScrollView, Share, Switch, Text, View } from 'react-native';
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
+import { mobileDigits } from '@money-plant/matcher';
 import { FormScroll } from '@/components/keyboard';
 import { Sheet } from '@/components/sheet';
 import { Button, Card, Chip, Chips, ErrorText, Field, Initial, SectionTitle, useColors, makeStyles } from '@/components/ui';
+import { contactById, pickContact } from '@/lib/contacts';
 import { setDoubtful, useDoubtfulPeople } from '@/lib/doubtful';
 import { isOffline, toError } from '@/lib/errors';
 import { inviteFriend, inviteMessage, linkForEmail, type FriendLink } from '@/lib/friends';
@@ -67,16 +69,28 @@ export default function PersonDetails() {
   const person = data.person;
   const [editing, setEditing] = useState<FieldKey | null>(null);
   const [merging, setMerging] = useState(false);
+  const [contactSheet, setContactSheet] = useState(false);
+  const [contact, setContact] = useState<{ id: string; name: string } | null>(null);
   const [link, setLink] = useState<FriendLink | null | undefined>(undefined);
   const [inviting, setInviting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const doubtful = useDoubtfulPeople();
   const [savingDoubt, setSavingDoubt] = useState(false);
   const savedEmail = person?.account.email ?? null;
+  const contactId = person?.contactId ?? null;
 
   useEffect(() => {
     navigation.setOptions({ title: person ? `${person.account.name}'s details` : 'Details' });
   }, [navigation, person]);
+
+  // The contact's name is read on the phone each time; only its id is kept (SPL-4).
+  useEffect(() => {
+    if (!contactId) return setContact(null);
+    contactById(contactId).then(
+      (c) => setContact(c ?? { id: contactId, name: 'A contact' }),
+      () => setContact({ id: contactId, name: 'A contact' }),
+    );
+  }, [contactId]);
 
   useEffect(() => {
     if (!savedEmail) return setLink(undefined);
@@ -176,6 +190,28 @@ export default function PersonDetails() {
     }
   }
 
+  async function pickAnotherContact() {
+    setContactSheet(false);
+    try {
+      const picked = await pickContact();
+      if (!picked || !person) return;
+      // Decision 0021: the contact's mobile number recognises their number-based UPI IDs.
+      const mobile = picked.phones.map(mobileDigits).find((m): m is string => m !== null);
+      await save({ contactId: picked.id, ...(mobile && !phoneOf(person) ? { phone: mobile } : {}) });
+    } catch (e) {
+      setError(toError(e).message);
+    }
+  }
+
+  async function unlinkContact() {
+    setContactSheet(false);
+    try {
+      await save({ contactId: null });
+    } catch (e) {
+      setError(toError(e).message);
+    }
+  }
+
   if (!person) return <View style={styles.container} />;
 
   const upis = [person.account.vpa, ...extraVpasOf(person)].filter((v): v is string => Boolean(v));
@@ -197,6 +233,9 @@ export default function PersonDetails() {
       <Card>
         <Line first label="Name" value={person.account.name} onPress={() => setEditing('name')} />
         <Line label="Email" value={savedEmail} note={emailNote} accent={link?.state === 'friends'} onPress={() => setEditing('email')} />
+        {Platform.OS === 'android' && (
+          <Line label="Contact" value={contact?.name ?? null} empty="Link" onPress={() => (contact ? setContactSheet(true) : void pickAnotherContact())} />
+        )}
       </Card>
       {savedEmail && link === null && <Button title="Invite to Money Plant" variant="secondary" onPress={invite} loading={inviting} />}
 
@@ -243,6 +282,14 @@ export default function PersonDetails() {
       </Text>
 
       <EditSheet field={editing} person={person} onClose={() => setEditing(null)} save={save} />
+
+      <Sheet visible={contactSheet} onClose={() => setContactSheet(false)} title={contact?.name ?? 'Phone contact'}>
+        <Text style={styles.hint}>Adds their mobile number if they have none. Which contact they are stays on this phone.</Text>
+        <View style={styles.sheetActions}>
+          <Button title="Pick another contact" variant="secondary" onPress={pickAnotherContact} />
+          <Button title="Unlink" variant="secondary" onPress={unlinkContact} />
+        </View>
+      </Sheet>
 
       <Sheet visible={merging} onClose={() => setMerging(false)} title={`Who else is ${person.account.name}?`} tall>
         <Text style={styles.hint}>Pick the other entry for the same person. Their entries and shared items come together into one.</Text>

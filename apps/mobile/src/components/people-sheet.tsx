@@ -1,16 +1,18 @@
 import { useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Alert, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
+import { mobileDigits } from '@money-plant/matcher';
 import { formatAmount } from '@/components/format';
 import { Sheet } from '@/components/sheet';
 import { Button, Initial, radius, useColors, makeStyles } from '@/components/ui';
+import { pickContact } from '@/lib/contacts';
 import { toError } from '@/lib/errors';
 import { createPerson, phoneOf, type Person } from '@/lib/people';
 
 /**
  * Who's in a split (decision 0027): a sheet with search, the people the user
  * shares with most recently first, then everyone, and a way to add someone
- * new by name.
+ * new by name or from the phone's contacts (SPL-4).
  */
 export function PeopleSheet(props: {
   visible: boolean;
@@ -46,7 +48,7 @@ export function PeopleSheet(props: {
 
   const exact = props.people.some((p) => p.account.name.trim().toLowerCase() === q);
 
-  async function add(input: { name: string }) {
+  async function add(input: { name: string; contactId?: string | null; phone?: string | null }) {
     setBusy(true);
     try {
       const id = await createPerson(input);
@@ -56,6 +58,24 @@ export function PeopleSheet(props: {
       Alert.alert("Couldn't add", toError(e).message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function fromContacts() {
+    try {
+      const contact = await pickContact();
+      if (!contact) return;
+      const phone = contact.phones.map(mobileDigits).find((m): m is string => m !== null) ?? null;
+      const existing = props.people.find(
+        (p) => p.contactId === contact.id || p.account.name.toLowerCase() === contact.name.toLowerCase() || (phone !== null && phoneOf(p) === phone),
+      );
+      if (existing) {
+        if (!props.selected.includes(existing.account.id)) props.onToggle(existing.account.id);
+        return;
+      }
+      await add({ name: contact.name, contactId: contact.id, phone });
+    } catch (e) {
+      Alert.alert("Couldn't open contacts", toError(e).message);
     }
   }
 
@@ -119,6 +139,14 @@ export function PeopleSheet(props: {
             <Text style={styles.actionText}>Add “{query.trim()}”</Text>
           </Pressable>
         )}
+        {Platform.OS === 'android' && (
+          <Pressable accessibilityRole="button" disabled={busy} onPress={fromContacts} style={({ pressed }) => [styles.action, pressed && styles.pressed]}>
+            <View style={styles.actionIcon}>
+              <Feather name="book" size={16} color={colors.primary} />
+            </View>
+            <Text style={styles.actionText}>Pick from contacts</Text>
+          </Pressable>
+        )}
         {recent.length > 0 && (
           <>
             <Text style={styles.section}>Recent</Text>
@@ -132,7 +160,7 @@ export function PeopleSheet(props: {
           </>
         )}
         {recent.length === 0 && everyone.length === 0 && (
-          <Text style={styles.empty}>{q ? 'No one by that name yet.' : 'No people yet. Type a name to add someone.'}</Text>
+          <Text style={styles.empty}>{q ? 'No one by that name yet.' : Platform.OS === 'android' ? 'No people yet. Add someone by name or from your contacts.' : 'No people yet. Type a name to add someone.'}</Text>
         )}
       </ScrollView>
       <Button title={props.selected.length > 0 ? `Done · ${props.selected.length} picked` : 'Done'} onPress={props.onClose} />

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AppState, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { AppState, Platform, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
@@ -27,7 +27,8 @@ function greeting(now: Date): string {
 }
 
 /**
- * HOME-1, a first version: a quick way to add an entry, what needs a look in
+ * HOME-1, a first version: a quick way to add an entry (and, on Android, to
+ * scan and pay: PAY-1), what needs a look in
  * Review, the optional setup steps (ACC-10), what is due this week, the latest
  * entries, and what is owed with people. The month's budget joins as budgets
  * move over from v1. The avatar opens Settings.
@@ -93,7 +94,16 @@ export default function Home() {
         <OfflineNote />
         {syncError && <Text style={styles.note}>{syncError}</Text>}
 
-        <Button title="Add entry" onPress={() => router.push('/quick-add')} />
+        <View style={styles.actions}>
+          <View style={styles.action}>
+            <Button title="Add entry" onPress={() => router.push('/quick-add')} />
+          </View>
+          {Platform.OS === 'android' && (
+            <View style={styles.action}>
+              <Button title="Scan & pay" variant="secondary" onPress={() => router.push('/pay')} />
+            </View>
+          )}
+        </View>
 
         {waiting > 0 && (
           <Pressable
@@ -193,6 +203,8 @@ const useStyles = makeStyles((colors) => ({
   note: { fontSize: 14, color: colors.muted, lineHeight: 20 },
   sectionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12 },
   link: { fontSize: 14, fontWeight: '600', color: colors.primary },
+  actions: { flexDirection: 'row', gap: 10 },
+  action: { flex: 1 },
   review: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingHorizontal: 16, borderRadius: 14, backgroundColor: colors.warningSurface },
   reviewText: { flex: 1, fontSize: 15, fontWeight: '600', color: colors.text },
   owed: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52, paddingHorizontal: 16, borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
