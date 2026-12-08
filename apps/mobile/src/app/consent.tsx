@@ -1,11 +1,20 @@
-import { type ComponentProps, useState } from 'react';
-import { Text, View } from 'react-native';
+import { type ComponentProps, useEffect, useState } from 'react';
+import { PermissionsAndroid, Platform, Pressable, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Feather from '@expo/vector-icons/Feather';
+import { addMonthsToDate, dateKey, type CurrencyCode } from '@money-plant/core';
+import { CurrencyPicker, currencyLabel } from '@/components/currency-picker';
 import { FormScroll } from '@/components/keyboard';
-import { Button, ErrorText, makeStyles, useColors } from '@/components/ui';
+import { Button, Chip, Chips, ErrorText, Field, makeStyles, radius, useColors } from '@/components/ui';
+import { importRange, type ImportProgress } from '@/lib/capture';
 import { giveConsent } from '@/lib/consent';
+import { isOffline, toError } from '@/lib/errors';
+import { setHomeCurrency, useHomeCurrency } from '@/lib/home-currency';
+import { getMe, updateMe } from '@/lib/me';
 import { signOut } from '@/lib/session';
+import { startSetup } from '@/lib/setup';
+import { syncNow } from '@/lib/sync';
+import { hasSmsPermission, isSmsReaderAvailable } from '../../modules/sms-reader';
 
 type Icon = ComponentProps<typeof Feather>['name'];
 
@@ -46,17 +55,34 @@ const WELCOME: { icon: Icon; text: string }[] = [
   { icon: 'users', text: 'Costs shared with friends settle through your own UPI app' },
 ];
 
+const RANGES = [1, 3, 6, 12] as const;
+
+type Step = 'welcome' | 'consent' | 'profile' | 'sms';
+
 /**
- * ACC-5: the first run. A new user sees a welcome, then what happens to their
- * data, and nothing of the app until they agree. The profile and SMS steps
- * join as those features move over.
+ * ACC-5 and ACC-10: the first run. A new user sees a welcome, what happens to
+ * their data, their name, UPI ID and home currency, then, on Android, SMS
+ * access and how far back to read. Nothing of the app shows until the last
+ * step; Home then has a card for the optional steps.
  */
 export default function FirstRun() {
   const styles = useStyles();
-  const [step, setStep] = useState<'welcome' | 'consent'>('welcome');
+  const [step, setStep] = useState<Step>('welcome');
+  const smsStep = Platform.OS === 'android' && isSmsReaderAvailable;
+  const total = smsStep ? 3 : 2;
+
+  async function finish() {
+    await startSetup();
+    // The root layout opens the app once this is saved.
+    await giveConsent();
+  }
+
   return (
     <SafeAreaView style={styles.safe}>
-      {step === 'welcome' ? <Welcome onNext={() => setStep('consent')} /> : <Consent />}
+      {step === 'welcome' && <Welcome onNext={() => setStep('consent')} />}
+      {step === 'consent' && <Consent stepLabel={`Step 1 of ${total}`} onAgree={() => setStep('profile')} />}
+      {step === 'profile' && <Profile stepLabel={`Step 2 of ${total}`} onNext={async () => (smsStep ? setStep('sms') : finish())} />}
+      {step === 'sms' && <Sms stepLabel={`Step 3 of ${total}`} onDone={finish} />}
     </SafeAreaView>
   );
 }
@@ -66,7 +92,7 @@ function Welcome({ onNext }: { onNext: () => void }) {
   const styles = useStyles();
   return (
     <FormScroll contentContainerStyle={styles.container}>
-      <Text style={styles.title}>Welcome to Money Plant</Text>
+      <Text style={[styles.title, styles.firstTitle]}>Welcome to Money Plant</Text>
       <Text style={styles.subtitle}>All your money in one place, kept up to date in a couple of minutes a day.</Text>
       {WELCOME.map((w) => (
         <View key={w.text} style={styles.welcomeRow}>
@@ -76,6 +102,7 @@ function Welcome({ onNext }: { onNext: () => void }) {
           <Text style={[styles.body, styles.grow, styles.welcomeText]}>{w.text}</Text>
         </View>
       ))}
+      <Text style={styles.body}>Setting up takes about a minute.</Text>
       <View style={styles.actions}>
         <Button title="Get started" onPress={onNext} />
       </View>
@@ -83,26 +110,13 @@ function Welcome({ onNext }: { onNext: () => void }) {
   );
 }
 
-function Consent() {
+function Consent({ stepLabel, onAgree }: { stepLabel: string; onAgree: () => void }) {
   const colors = useColors();
   const styles = useStyles();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function agree() {
-    setBusy(true);
-    setError(null);
-    try {
-      // The root layout opens the app once this is saved.
-      await giveConsent();
-    } catch {
-      setError("Couldn't save that on this phone. Try again.");
-      setBusy(false);
-    }
-  }
 
   return (
     <FormScroll contentContainerStyle={styles.container}>
+      <Text style={styles.step}>{stepLabel}</Text>
       <Text style={styles.title}>Your data</Text>
       <Text style={styles.subtitle}>Money Plant fills your ledger mostly from bank SMS. Here's what happens to your data.</Text>
       {POINTS.map((p) => (
@@ -116,10 +130,166 @@ function Consent() {
           </View>
         </View>
       ))}
+      <View style={styles.actions}>
+        <Button title="I agree" onPress={onAgree} />
+        <Button title="Not now, sign out" variant="secondary" onPress={() => void signOut()} />
+      </View>
+    </FormScroll>
+  );
+}
+
+function Profile({ stepLabel, onNext }: { stepLabel: string; onNext: () => Promise<void> }) {
+  const colors = useColors();
+  const styles = useStyles();
+  const [name, setName] = useState('');
+  const [vpa, setVpa] = useState('');
+  // ACC-11: the currency totals show in, picked here and changeable in Profile.
+  const home = useHomeCurrency();
+  const [currency, setCurrency] = useState<CurrencyCode>(home);
+  const [pickingCurrency, setPickingCurrency] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    getMe().then(
+      (me) => {
+        setName(me.name ?? '');
+        setVpa(me.vpa ?? '');
+      },
+      () => {},
+    );
+  }, []);
+
+  async function next(save: boolean) {
+    setBusy(true);
+    setError(null);
+    try {
+      if (save) {
+        await updateMe({ name, vpa });
+        if (currency !== home) await setHomeCurrency(currency);
+      }
+      await onNext();
+    } catch (e) {
+      setError(isOffline(e) ? 'Saving this needs the internet. You can skip it for now and set it later in Profile.' : toError(e).message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <FormScroll contentContainerStyle={styles.container}>
+      <Text style={styles.step}>{stepLabel}</Text>
+      <Text style={styles.title}>About you</Text>
+      <Text style={styles.subtitle}>People you share costs with see your name, and your UPI ID lets them pay you back in one tap.</Text>
+      <Field label="Your name" value={name} onChangeText={setName} placeholder="Your name" maxLength={80} autoComplete="name" />
+      <Field label="Your UPI ID (optional)" value={vpa} onChangeText={setVpa} placeholder="name@okaxis" autoCapitalize="none" autoCorrect={false} />
+      <Text style={styles.fieldLabel}>Home currency</Text>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Home currency: ${currencyLabel(currency)}`}
+        onPress={() => setPickingCurrency(true)}
+        style={({ pressed }) => [styles.currencyRow, pressed && styles.pressed]}
+      >
+        <Text style={styles.currencyText}>{currencyLabel(currency)}</Text>
+        <Feather name="chevron-down" size={18} color={colors.muted} />
+      </Pressable>
+      <Text style={styles.hint}>Totals and budgets show in this currency. Amounts in other currencies convert at each day's rate.</Text>
+      <CurrencyPicker
+        visible={pickingCurrency}
+        title="Home currency"
+        selected={currency}
+        onClose={() => setPickingCurrency(false)}
+        onPick={(code) => {
+          setCurrency(code);
+          setPickingCurrency(false);
+        }}
+      />
       {error && <ErrorText>{error}</ErrorText>}
       <View style={styles.actions}>
-        <Button title="I agree" onPress={() => void agree()} loading={busy} />
-        <Button title="Not now, sign out" variant="secondary" onPress={() => void signOut()} disabled={busy} />
+        <Button title="Continue" onPress={() => void next(true)} loading={busy} disabled={!name.trim()} />
+        <Button title="Skip for now" variant="secondary" onPress={() => void next(false)} disabled={busy} />
+      </View>
+    </FormScroll>
+  );
+}
+
+function Sms({ stepLabel, onDone }: { stepLabel: string; onDone: () => Promise<void> }) {
+  const styles = useStyles();
+  const [allowed, setAllowed] = useState(hasSmsPermission());
+  const [months, setMonths] = useState<(typeof RANGES)[number]>(6);
+  const [progress, setProgress] = useState<ImportProgress | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [imported, setImported] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function allow() {
+    setError(null);
+    const result = await PermissionsAndroid.requestMultiple([
+      PermissionsAndroid.PERMISSIONS.READ_SMS,
+      PermissionsAndroid.PERMISSIONS.RECEIVE_SMS,
+    ]);
+    const ok = Object.values(result).every((r) => r === PermissionsAndroid.RESULTS.GRANTED);
+    setAllowed(ok);
+    if (!ok) setError('Money Plant needs both SMS permissions. You can allow them later in Android Settings → Apps → Money Plant → Permissions.');
+  }
+
+  async function read() {
+    setBusy(true);
+    setError(null);
+    try {
+      // Entries already on the server (from another phone) come down first, so the messages match them instead of adding them twice.
+      await syncNow().catch(() => {});
+      const day = dateKey(new Date());
+      setProgress(await importRange(addMonthsToDate(day, -months), day, setProgress));
+      setImported(true);
+    } catch (e) {
+      setError(`Couldn't read the messages: ${toError(e).message}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function done() {
+    setBusy(true);
+    setError(null);
+    try {
+      await onDone();
+    } catch (e) {
+      setError(`Couldn't save that on this phone: ${toError(e).message}`);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <FormScroll contentContainerStyle={styles.container}>
+      <Text style={styles.step}>{stepLabel}</Text>
+      <Text style={styles.title}>Read your bank SMS</Text>
+      <Text style={styles.subtitle}>
+        Money Plant checks messages from banks and other businesses, never from people, and reads only the ones about money. It finds your accounts and cards in them, and asks you about a sender it doesn't know yet. The text never leaves this phone.
+      </Text>
+      {!allowed ? (
+        <Button title="Allow reading SMS" onPress={() => void allow()} />
+      ) : (
+        <>
+          <Text style={styles.pointTitle}>How far back?</Text>
+          <Chips>
+            {RANGES.map((m) => (
+              <Chip key={m} label={m === 1 ? '1 month' : `${m} months`} selected={months === m} onPress={() => setMonths(m)} />
+            ))}
+          </Chips>
+          {progress && (
+            <Text style={styles.body}>
+              Read {progress.read} messages · {progress.created} new entries
+            </Text>
+          )}
+          {!imported && <Button title="Read my messages" onPress={() => void read()} loading={busy} />}
+        </>
+      )}
+      {error && <ErrorText>{error}</ErrorText>}
+      <Text style={styles.body}>
+        Some messages are written in ways the app hasn't learnt yet. Those are listed in Settings → Bank SMS instead of being guessed into wrong entries, and you can share an anonymised copy so it learns.
+      </Text>
+      <View style={styles.actions}>
+        <Button title={imported ? 'Open Money Plant' : 'Skip for now'} variant={imported ? 'primary' : 'secondary'} onPress={() => void done()} disabled={busy} />
       </View>
     </FormScroll>
   );
@@ -128,7 +298,9 @@ function Consent() {
 const useStyles = makeStyles((colors) => ({
   safe: { flex: 1, backgroundColor: colors.background },
   container: { padding: 24, paddingBottom: 48, gap: 16 },
-  title: { fontSize: 28, fontWeight: '700', color: colors.text, marginTop: 20 },
+  step: { fontSize: 13, fontWeight: '600', color: colors.primary, marginTop: 16 },
+  title: { fontSize: 28, fontWeight: '700', color: colors.text, marginTop: 4 },
+  firstTitle: { marginTop: 20 },
   subtitle: { fontSize: 16, color: colors.muted, lineHeight: 22 },
   point: { flexDirection: 'row', gap: 14 },
   welcomeRow: { flexDirection: 'row', gap: 14, alignItems: 'center' },
@@ -137,5 +309,19 @@ const useStyles = makeStyles((colors) => ({
   pointTitle: { fontSize: 15, fontWeight: '600', color: colors.text },
   body: { fontSize: 14, color: colors.muted, lineHeight: 20 },
   welcomeText: { color: colors.text, fontSize: 15 },
+  fieldLabel: { fontSize: 13, color: colors.muted, marginTop: 4 },
+  currencyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 48,
+    paddingHorizontal: 14,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  currencyText: { flex: 1, fontSize: 15, color: colors.text },
+  pressed: { backgroundColor: colors.pressed },
+  hint: { fontSize: 12, color: colors.muted, lineHeight: 17, marginTop: -8 },
   actions: { marginTop: 8, gap: 12 },
 }));

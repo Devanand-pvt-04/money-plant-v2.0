@@ -3,12 +3,21 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider, router } from 'expo-rout
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
 import { ActivityIndicator, View } from 'react-native';
+import { ErrorScreen } from '@/components/error-screen';
 import { useColors } from '@/components/ui';
+import { UpdateBanner } from '@/components/update-banner';
 import { useConsent } from '@/lib/consent';
+import { flushErrors, reportError, watchErrors } from '@/lib/errors';
 import { DEFAULT_ACTION_IDENTIFIER, clearLastNotificationResponse, useLastNotificationResponse } from '@/lib/notification-response';
 import { watchSharedItems } from '@/lib/realtime';
+import { startedAt, startedFromRestart } from '@/lib/restart-log';
 import { useSession } from '@/lib/session';
 import { followSystemScheme, useScheme } from '@/lib/theme';
+
+watchErrors();
+
+/** A crash anywhere below shows a way back instead of a blank screen, and is logged. */
+export const ErrorBoundary = ErrorScreen;
 
 /** The root of every screen: sign-in until there is a session, then the consent screen until the user agrees (ACC-5), then the app. The app lock and sync join it later. */
 export default function RootLayout() {
@@ -45,6 +54,21 @@ export default function RootLayout() {
   const userId = ready ? session.user.id : null;
   // Decision 0026: a friend's change to a shared item arrives within seconds.
   useEffect(() => (userId ? watchSharedItems(userId) : undefined), [userId]);
+  // A start that followed the app's own restart for an update is logged with
+  // how long it took to open, so a run of restarts or a slow return from one
+  // shows up in the error log.
+  const restartLogged = useRef(false);
+  useEffect(() => {
+    const restart = startedFromRestart();
+    if (!ready || !restart || restartLogged.current) return;
+    restartLogged.current = true;
+    const seconds = Math.round((Date.now() - startedAt) / 100) / 10;
+    reportError(new Error(`Restart: ${restart.reason}, ${restart.count} in a row, open after ${seconds} s`), 'restart');
+  }, [ready]);
+  // Errors saved while offline or signed out go up once there is a session.
+  useEffect(() => {
+    if (userId) void flushErrors();
+  }, [userId]);
   const lastResponse = useLastNotificationResponse();
   const handledResponse = useRef<string | null>(null);
 
@@ -124,6 +148,7 @@ export default function RootLayout() {
           <Stack.Screen name="sign-in" />
         </Stack.Protected>
       </Stack>
+      {ready && <UpdateBanner />}
     </ThemeProvider>
   );
 }
