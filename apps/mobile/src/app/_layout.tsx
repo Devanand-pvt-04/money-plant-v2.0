@@ -9,6 +9,8 @@ import { DEFAULT_ACTION_IDENTIFIER, clearLastNotificationResponse, useLastNotifi
 import { watchSharedItems } from '@/lib/realtime';
 import { useSession } from '@/lib/session';
 import { followSystemScheme, useScheme } from '@/lib/theme';
+import { refreshWidgets, startWidgetUpdates } from '@/widgets';
+import { onWidgetTarget, takePendingWidgetTarget } from '@/widgets/links';
 
 /** The root of every screen: sign-in until there is a session, then the consent screen until the user agrees (ACC-5), then the app. The app lock and sync join it later. */
 export default function RootLayout() {
@@ -59,6 +61,22 @@ export default function RootLayout() {
     clearLastNotificationResponse();
     router.push(url as never);
   }, [lastResponse, ready]);
+
+  // HOME-4: widgets redraw after changes while the app is open, and show "Open Money Plant" once signed out.
+  useEffect(() => (ready ? startWidgetUpdates() : undefined), [ready]);
+  useEffect(() => {
+    if (!loading && !signedIn) void refreshWidgets();
+  }, [loading, signedIn]);
+  // A tapped widget opens its screen over Home once the app is ready (decision 0036).
+  useEffect(() => {
+    if (!ready) return;
+    const openWaiting = () => {
+      const target = takePendingWidgetTarget();
+      if (target) setTimeout(() => router.push(target as never), 0);
+    };
+    openWaiting();
+    return onWidgetTarget(openWaiting);
+  }, [ready]);
 
   if (loading || (signedIn && consented === null)) {
     return (
