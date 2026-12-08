@@ -3,6 +3,7 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider, router } from 'expo-rout
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
 import { ActivityIndicator, View } from 'react-native';
+import { AppLock } from '@/components/app-lock';
 import { useColors } from '@/components/ui';
 import { useConsent } from '@/lib/consent';
 import { DEFAULT_ACTION_IDENTIFIER, clearLastNotificationResponse, useLastNotificationResponse } from '@/lib/notification-response';
@@ -12,7 +13,7 @@ import { followSystemScheme, useScheme } from '@/lib/theme';
 import { refreshWidgets, startWidgetUpdates } from '@/widgets';
 import { onWidgetTarget, takePendingWidgetTarget } from '@/widgets/links';
 
-/** The root of every screen: sign-in until there is a session, then the consent screen until the user agrees (ACC-5), then the app. The app lock and sync join it later. */
+/** The root of every screen: sign-in until there is a session, then the consent screen until the user agrees (ACC-5), then the app, behind the app lock (ACC-2). Sync joins it later. */
 export default function RootLayout() {
   const colors = useColors();
   const scheme = useScheme();
@@ -142,6 +143,7 @@ export default function RootLayout() {
           <Stack.Screen name="sign-in" />
         </Stack.Protected>
       </Stack>
+      <AppLock active={ready} />
     </ThemeProvider>
   );
 }
