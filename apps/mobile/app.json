@@ -97,7 +97,7 @@
               "name": "QuickAdd",
               "previewImage": "./assets/widget-preview/quick-add.png",
               "label": "Quick add",
-              "description": "Add a spend or money in, or review new entries",
+              "description": "Add a spend or money in, scan and pay, or review",
               "minWidth": "250dp",
               "minHeight": "50dp",
               "targetCellWidth": 4,
