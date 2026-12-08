@@ -1,4 +1,5 @@
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import * as Crypto from 'expo-crypto';
 import { paise, type Paise } from '@money-plant/core';
 import {
   DEFAULT_CATEGORIES,
@@ -137,6 +138,49 @@ export async function categoryNames(): Promise<Map<string, string>> {
 }
 
 // ---- Editing categories (CAT-1, CAT-5) ----
+
+/** The root key a top-level category of each group falls under, so its flow is known. */
+const FLOW_ROOTS: Record<CategoryFlow, string> = { expense: 'custom', moved: 'investments', income: 'income' };
+
+/**
+ * A new category's key: "<root>.custom" under the right root, so its flow
+ * (spending, not spending or income) is known but the dictionary and the AI
+ * never target it.
+ */
+function customKey(parent: CategoryNode | undefined, flow: CategoryFlow): string {
+  const root = parent?.key?.split('.')[0] ?? FLOW_ROOTS[parent?.flow ?? flow];
+  return root === 'custom' ? 'custom' : `${root}.custom`;
+}
+
+/**
+ * CAT-1: adds a category of the user's own, top level or under a top-level
+ * one (two levels deep, CAT-5). A sub-category takes its parent's group.
+ */
+export async function createCategory(input: { name: string; parentId: string | null; flow: CategoryFlow }): Promise<string> {
+  const name = input.name.trim();
+  if (!name) throw new Error('Give the category a name');
+  const all = flatten(await listCategories());
+  const parent = input.parentId ? all.find((c) => c.id === input.parentId) : undefined;
+  if (input.parentId && !parent) throw new Error('That category is gone; pick another');
+  if (parent && (parent.parentId || parent.system)) throw new Error('Pick a top-level category; categories go two levels deep');
+  const db = await getDb();
+  const id = Crypto.randomUUID();
+  db.insert(accounts)
+    .values({
+      id,
+      type: 'category',
+      name,
+      institution: null,
+      last4: null,
+      parentId: parent?.id ?? null,
+      categoryKey: customKey(parent, input.flow),
+      createdAt: new Date().toISOString(),
+      dirty: 1,
+    })
+    .run();
+  notifyLedgerChange();
+  return id;
+}
 
 export async function renameCategory(id: string, name: string): Promise<void> {
   const db = await getDb();
