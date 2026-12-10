@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { hasSmsPermission, isSmsReaderAvailable } from '../../modules/sms-reader';
 import { categoriseWithAi } from './ai-categorise';
+import { refreshAiReview } from './ai-review';
 import { checkPaceAlerts, settleReviewChoices } from './budgets';
 import { hasImportedInbox, importInbox } from './capture';
 import { refreshDemat } from './demat';
@@ -51,6 +52,8 @@ export function useSync() {
     if (synced) await settleReviewChoices().catch(() => {});
     // CAT-2: only shops that rules, patterns and the dictionary couldn't place.
     if (synced) void categoriseWithAi().catch(() => {});
+    // BUD-4 (decision 0047): last month's AI write-up, queued once the month ends, at most hourly.
+    if (synced) void refreshAiReview().catch(() => {});
   }, []);
 
   const refresh = useCallback(async () => {
