@@ -4,9 +4,11 @@
 // precache.json (written by scripts/web-precache.mjs after `expo export`).
 // Built files have a hash in their name, so they are served from the store;
 // the page itself is fetched fresh when online and taken from the store when
-// not. Calls to Supabase are never stored.
+// not. Calls to Supabase are never stored. The privacy policy and account
+// deletion pages (decision 0048) are separate pages, fetched from the network.
 const VERSION = new URL(self.location.href).searchParams.get('v') || 'dev';
 const CACHE = `money-plant-${VERSION}`;
+const PAGES = new Set(['/privacy', '/privacy.html', '/delete-account', '/delete-account.html']);
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -33,6 +35,8 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  // Not the app: let the browser load it, so it never replaces the stored app page.
+  if (PAGES.has(url.pathname)) return;
 
   if (request.mode === 'navigate') {
     // Every route is the same single page; offline, the stored one opens.

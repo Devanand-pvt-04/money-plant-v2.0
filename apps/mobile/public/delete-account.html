@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Deleting your account · Money Plant</title>
+<!--
+  Decision 0048. Says what the delete-account edge function and the app's
+  Settings → Your data screen do; keep it true to them.
+  TODO: replace privacy@example.com with the real contact address.
+-->
+<style>
+  :root { --bg: #F3F4F2; --card: #FFFFFF; --text: #1D1F1E; --muted: #5C625F; --line: #E1E4E1; --accent: #2C7656; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #121413; --card: #1D1F1E; --text: #EEF1EF; --muted: #9CA59F; --line: #2C302E; --accent: #8FD1AE; }
+  }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 680px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  h2 { font-size: 19px; margin: 32px 0 8px; }
+  p, li { color: var(--text); }
+  .muted { color: var(--muted); }
+  ul { padding-left: 22px; }
+  li { margin: 6px 0; }
+  a { color: var(--accent); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 4px 18px; margin: 16px 0; }
+</style>
+</head>
+<body>
+<main>
+<h1>Deleting your Money Plant account</h1>
+<p class="muted">Money Plant · Last updated 10 December 2026</p>
+
+<p>You can delete your account and everything stored with it at any time, from the app or by email.</p>
+
+<h2>In the app</h2>
+<ol>
+  <li>Open Money Plant and tap the round profile button at the top of Home to open <strong>Settings</strong>.</li>
+  <li>Under <strong>Your data</strong>, tap <strong>Export, clear or delete</strong>.</li>
+  <li>If you want a copy first, tap <strong>Export</strong>. It saves your entries, accounts, recurring payments and shared items as CSV files.</li>
+  <li>Tap <strong>Delete my account</strong>, type <strong>DELETE</strong> and confirm. This needs an internet connection.</li>
+</ol>
+<p>The account is deleted from the server straight away, and the phone you used is emptied and signed out.</p>
+
+<h2>Without the app</h2>
+<p>If you no longer have the app, email <a href="mailto:privacy@example.com">privacy@example.com</a> <!-- TODO: real contact address --> from the address you sign in with and ask for your account to be deleted. It is done within 30 days, and you get a reply when it is.</p>
+
+<div class="card">
+<h2>What is deleted</h2>
+<ul>
+  <li>Your sign-in (email address) and profile: name, UPI ID, home currency and settings.</li>
+  <li>Your whole ledger on the server: accounts, entries, where they came from, balances, categories, rules, budgets, recurring payments, deposits, investments and the people you recorded.</li>
+  <li>Your error reports, usage counts and any AI requests your account made.</li>
+  <li>Your invites and friend links. Friends you were linked with no longer see your name, email or UPI ID.</li>
+  <li>Items you shared with a friend that you created (splits, loans and repayments).</li>
+</ul>
+</div>
+
+<h2>What stays</h2>
+<ul>
+  <li><strong>Your friends' own ledgers.</strong> Entries a friend recorded for something you shared stay in their ledger, and items they created with you stay with them, no longer linked to you.</li>
+  <li><strong>Other phones and browsers.</strong> A phone or browser where you were also signed in keeps its own copy until you sign out there or remove the app. Signing out empties it.</li>
+  <li><strong>The shared shop list.</strong> A category you confirmed for a shop may stay in the list every user shares. It holds nothing that says who you are.</li>
+  <li><strong>Backups.</strong> The weekly encrypted backups are deleted after 90 days, so your data is gone from them within 90 days of deleting the account.</li>
+</ul>
+
+<h2>Keep the account, remove the data</h2>
+<p>To start over without deleting your sign-in, use <strong>Clear all my data</strong> on the same screen. It deletes every entry, account and category on this phone and on the server.</p>
+
+<p class="muted">See the <a href="/privacy">privacy policy</a> for what Money Plant collects and why.</p>
+</main>
+</body>
+</html>
