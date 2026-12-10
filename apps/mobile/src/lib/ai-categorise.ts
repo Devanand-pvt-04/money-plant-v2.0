@@ -11,6 +11,7 @@ import {
 } from '@money-plant/categoriser';
 import { DEFAULT_CURRENCY } from '@money-plant/core';
 import { merchantCache, transactions } from '@money-plant/db-schema';
+import { refreshIconJobs } from './ai-icons';
 import { aiEnabled, onAiEnabledChange } from './ai-settings';
 import { MERCHANT_RECHECK_DAYS, entryFeatures, flatten, listCategories, ownedAccountIds, recategoriseHistory } from './categories';
 import { getDb } from './db';
@@ -90,6 +91,8 @@ async function run(): Promise<AiRunResult> {
   if (!data.session) return { asked: 0, categorised: 0, capped: false, waiting: 0 };
   // With AI off the function answers from the dictionary only and queues nothing (ACC-5).
   const ai = await aiEnabled();
+  // CAT-1: icon suggestions for new categories ride along with each run.
+  if (ai) await refreshIconJobs().catch(() => {});
   const db = await getDb();
   const owned = ownedAccountIds(db);
   const cached = new Map(db.select().from(merchantCache).all().map((row) => [row.merchant, row]));
