@@ -56,15 +56,9 @@ Plain text or Sensitive, not Secret.
    ```
    The project ref is the part of the project URL before `.supabase.co`. Run
    this from the v2 clone, so it never reaches v1's project.
-2. **First account.** The migrations still carry v1's invite-only sign-up
-   until open sign-up is built (ACC-8). On an empty project nobody can invite
-   anyone, so the first sign-in is refused. On a project with no real users,
-   turn the check off in the SQL editor:
-   ```sql
-   create or replace function public.require_invite() returns trigger
-   language plpgsql security definer set search_path = '' as $$
-   begin return new; end; $$;
-   ```
+2. **First account.** Anyone can sign up (decision 0048), so the first
+   sign-in makes the first account. Turn on the captcha (step 7) before
+   telling anyone the address.
 3. **Email sender.** Supabase lets you edit email templates only with custom
    SMTP, and its own sender allows a few emails an hour. Gmail is free:
    1. Turn on 2-Step Verification for the Google account.
@@ -198,5 +192,4 @@ Supabase dashboard: GitHub never sees them.
 | --- | --- |
 | The email has a link, or the link opens localhost | The templates or Site URL weren't set (4.4, 4.5) |
 | "Error sending magic link email" or "Error sending confirmation email" | Check Supabase → Logs → Auth. `535 ... Username and Password not accepted` means the app password or username is wrong: make a new app password for the same Gmail account the username names (4.3) |
-| "This email can't sign up yet" | The invite check is on and nobody invited that email (4.2) |
 | A build stops asking to install `expo-dev-client` or `expo-updates` | Pull main: both are in `apps/mobile/package.json` |

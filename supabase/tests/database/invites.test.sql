@@ -1,11 +1,11 @@
--- Invites and friend links (ACC-8, ACC-9, decision 0016).
+-- Open sign-up, invites and friend links (ACC-8, ACC-9, decisions 0016 and 0048).
 begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(28);
+select plan(30);
 
--- Two members already exist (created before the door, so its triggers are skipped).
+-- Two members already exist (inserted with triggers skipped, so no invite links them).
 set local session_replication_role = replica;
 insert into auth.users (id, email, aud, role, raw_user_meta_data, raw_app_meta_data) values
   ('aaaaaaaa-0000-4000-8000-000000000001', 'asha@example.com', 'authenticated', 'authenticated', '{"name":"Asha","vpa":"asha@okicici"}', '{}'),
@@ -19,11 +19,13 @@ create function pg_temp.act_as(p_id uuid, p_email text, p_app jsonb default '{}'
 $$;
 grant execute on function pg_temp.act_as(uuid, text, jsonb, jsonb) to authenticated, anon;
 
--- ---- The door ----
+-- ---- Open sign-up (decision 0048) ----
 
-select throws_ok(
+select lives_ok(
   $$insert into auth.users (id, email, aud, role) values ('eeeeeeee-0000-4000-8000-000000000005', 'stranger@example.com', 'authenticated', 'authenticated')$$,
-  'P0001', 'not invited', 'an email with no invite cannot sign up');
+  'an email nobody invited can sign up');
+select is((select count(*)::int from friend_links where friend_user_id = 'eeeeeeee-0000-4000-8000-000000000005'), 0, 'signing up without an invite links nobody');
+select hasnt_function('public', 'require_invite', 'the invite-only door is gone');
 
 select pg_temp.act_as('aaaaaaaa-0000-4000-8000-000000000001', 'asha@example.com', '{}', '{"name":"Asha","vpa":"asha@okicici"}');
 select is(invite_friend('a8000000-0000-4000-8000-000000000001', ' Bala@Example.com '), 'invited', 'Asha invites Bala');
