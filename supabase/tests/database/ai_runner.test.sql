@@ -1,0 +1,67 @@
+-- The hosted AI runner's database side (decision 0047).
+begin;
+create extension if not exists pgtap with schema extensions;
+set search_path = public, extensions;
+
+select plan(12);
+
+set local session_replication_role = replica;
+insert into auth.users (id, email, aud, role) values
+  ('aaaaaaaa-0000-4000-8000-000000000001', 'asha@example.com', 'authenticated', 'authenticated'),
+  ('bbbbbbbb-0000-4000-8000-000000000002', 'bala@example.com', 'authenticated', 'authenticated');
+set local session_replication_role = origin;
+
+-- ---- Only the service role runs the runner's functions ----
+
+select is(has_function_privilege('authenticated', 'public.release_ai_jobs(uuid[])', 'execute'), false, 'a signed-in user cannot release jobs');
+select is(has_function_privilege('anon', 'public.kick_ai_runner()', 'execute'), false, 'a signed-out caller cannot start the runner');
+select is(has_function_privilege('authenticated', 'public.kick_ai_runner()', 'execute'), false, 'a signed-in user cannot start the runner');
+select is(has_function_privilege('service_role', 'public.release_ai_jobs(uuid[])', 'execute'), true, 'the service role releases jobs');
+
+-- ---- Released jobs wait without counting as a try ----
+
+insert into ai_jobs (id, user_id, kind, created_at) values
+  ('a9000000-0000-4000-8000-000000000001', 'aaaaaaaa-0000-4000-8000-000000000001', 'categorise', now() - interval '1 minute');
+select is((select count(*)::int from claim_ai_jobs(5, array['categorise'])), 1, 'the runner claims the job');
+select is(release_ai_jobs(array['a9000000-0000-4000-8000-000000000001']::uuid[]), 1, 'both models were at their limit: the job is released');
+select results_eq(
+  $$select status, attempts, claimed_at is null from ai_jobs where id = 'a9000000-0000-4000-8000-000000000001'$$,
+  $$values ('queued'::text, 0, true)$$,
+  'a released job is queued again with its try given back');
+
+-- ---- Without Vault entries the database calls nothing ----
+
+select is(kick_ai_runner(), false, 'no runner address in Vault: no call');
+
+-- ---- A phone may queue only so many reviews and icons a day ----
+
+create function pg_temp.act_as(p_id uuid) returns void language sql as $$
+  select set_config('role', 'authenticated', true),
+         set_config('request.jwt.claims', json_build_object('sub', p_id, 'role', 'authenticated')::text, true);
+$$;
+grant execute on function pg_temp.act_as(uuid) to authenticated, anon;
+
+select pg_temp.act_as('aaaaaaaa-0000-4000-8000-000000000001');
+insert into ai_jobs (id, kind, payload) select gen_random_uuid(), 'month_review', '{}'::jsonb from generate_series(1, 10);
+select throws_ok(
+  $$insert into ai_jobs (id, kind) values (gen_random_uuid(), 'month_review')$$,
+  'P0001', 'ai_limit', 'the 11th month review in a day is refused');
+insert into ai_jobs (id, kind, payload) select gen_random_uuid(), 'icon', '{"name":"Badminton"}'::jsonb from generate_series(1, 30);
+select throws_ok(
+  $$insert into ai_jobs (id, kind) values (gen_random_uuid(), 'icon')$$,
+  'P0001', 'ai_limit', 'the 31st icon in a day is refused');
+
+select pg_temp.act_as('bbbbbbbb-0000-4000-8000-000000000002');
+select lives_ok(
+  $$insert into ai_jobs (id, kind) values (gen_random_uuid(), 'month_review')$$,
+  'another user is not held up');
+
+-- The service role (the categorise function) isn't limited by the trigger.
+reset role;
+select set_config('request.jwt.claims', '', true);
+select lives_ok(
+  $$insert into ai_jobs (id, user_id, kind) select gen_random_uuid(), 'aaaaaaaa-0000-4000-8000-000000000001', 'month_review' from generate_series(1, 3)$$,
+  'jobs queued by the server are not limited by the phone limit');
+
+select * from finish();
+rollback;
