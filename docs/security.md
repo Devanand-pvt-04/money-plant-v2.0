@@ -10,7 +10,7 @@ How Money Plant keeps each person's money data private, what is checked before e
 | Server functions | Every edge function checks the caller's sign-in. Each validates its input and returns short error codes, never internal messages. Security definer database functions pin their `search_path` and aren't callable when signed out |
 | Secrets | The service role key, AI keys (Groq, Cloudflare), CAS token and SMTP password live only in Supabase. The anon key in the app is public by design |
 | Phone | SQLCipher-encrypted database, app lock, window hidden in recent apps, raw SMS never leaves the phone, Android's cloud backup of app data turned off (`allowBackup: false`). Contacts (read permission only) are read and matched on the phone; only which contact a person is stays, in a local table that never syncs. The camera and a picked photo are read on the phone for a UPI QR and nothing from them is kept. Paying only hands a `upi://pay` link to the user's own UPI app |
-| Sign-in | Email OTP that expires in 10 minutes, at most one code a minute per address. v1 lets only invited emails sign up (decision 0016); v2 opens sign-up to anyone behind a captcha and per-user rate limits (decision 0045, ACC-8) |
+| Sign-in | Email OTP that expires in 10 minutes, at most one code a minute per address. Anyone can sign up (decisions 0045 and 0048, ACC-8). Each request for a code needs a Cloudflare Turnstile token, which Supabase Auth checks with a secret key held only in Supabase. Auth's rate limits cap code emails at 20 an hour for the project, code requests at 20 and code checks at 30 per 5 minutes per IP address (`supabase/config.toml`, set the same in the dashboard) |
 | Rate limits | Required on every edge function (decision 0045). The PDF functions (parse-statement, parse-cas) allow 20 PDFs an hour per person between them, counted in `pdf_usage`. The other functions don't limit calls per user yet |
 
 ## Checked before every PR
@@ -33,7 +33,7 @@ v2 has its own Supabase and Expo projects (decision 0046), so steps 3 to 5 are d
 
 1. **Two-factor sign-in** on GitHub, Supabase, Expo and the Gmail account that sends OTPs. Use an authenticator app, not SMS.
 2. **GitHub → repo Settings → Code security:** turn on Dependabot alerts (alerts only; no automatic PRs).
-3. **Supabase → Authentication → Sign In / Providers → Email:** set the email OTP expiry to 600 seconds. Under **Rate Limits**, set emails sent per hour to what the SMTP sender allows; open sign-up needs more than v1's 30.
+3. **Supabase → Authentication → Sign In / Providers → Email:** set the email OTP expiry to 600 seconds. Under **Rate Limits**, use the numbers in `supabase/config.toml` (`[auth.rate_limit]`), keeping emails an hour within what the SMTP sender allows. Under **Attack Protection**, turn on the captcha (`docs/setup.md`, section 4).
 4. **Supabase → Advisors → Security Advisor:** fix anything it lists for the hosted project. Some settings only exist there, not in migrations.
 5. **Supabase → Settings → API:** never copy the `service_role` key anywhere except Supabase's own secrets.
 
@@ -41,7 +41,8 @@ v2 has its own Supabase and Expo projects (decision 0046), so steps 3 to 5 are d
 
 - [ ] Supabase Security Advisor shows no warnings.
 - [ ] GitHub's Dependabot alerts list is empty, or each alert has a fix in progress.
-- [ ] Supabase → Authentication → Users shows no burst of sign-ups that looks automated.
+- [ ] Supabase → Authentication → Users shows no burst of sign-ups that looks automated, and Cloudflare → Turnstile → Analytics shows no surge of failed checks.
+- [ ] The privacy policy (`apps/mobile/public/privacy.html`) and account deletion page still match what the app does.
 - [ ] Settings → Health and the `app_errors` table show nothing unusual.
 - [ ] The latest backup exists and a restore of it works (decision 0045).
 - [ ] The newest APK has an APK security scan with no new high findings (see below).
