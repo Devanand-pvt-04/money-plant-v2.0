@@ -3,10 +3,8 @@ import { Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { KeyboardGap } from '@/components/keyboard';
 import { Button, ErrorText, Field, makeStyles } from '@/components/ui';
+import { signInErrorMessage } from '@/lib/sign-in';
 import { supabase } from '@/lib/supabase';
-
-// Until open sign-up reaches the server (decision 0045), it still refuses emails nobody invited.
-const NOT_INVITED = "This email can't sign up yet. For now, someone who uses Money Plant needs to invite it first.";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -28,7 +26,7 @@ export default function SignIn() {
       options: { shouldCreateUser: true },
     });
     setBusy(false);
-    if (error) setError(/database error saving new user|not invited/i.test(error.message) ? NOT_INVITED : error.message);
+    if (error) setError(signInErrorMessage(error));
     else setCodeSent(true);
   }
 

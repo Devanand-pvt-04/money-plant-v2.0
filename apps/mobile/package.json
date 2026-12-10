@@ -46,14 +46,15 @@
   },
   "devDependencies": {
     "@types/react": "~19.3.0",
-    "typescript": "~7.0.2"
+    "typescript": "~7.0.2",
+    "vitest": "^5.1.2"
   },
   "scripts": {
     "start": "expo start",
     "android": "expo run:android",
     "web:build": "expo export --platform web && node scripts/web-precache.mjs dist",
     "typecheck": "tsc --noEmit",
-    "test": "echo 'no mobile tests yet'"
+    "test": "vitest run"
   },
   "private": true
 }
