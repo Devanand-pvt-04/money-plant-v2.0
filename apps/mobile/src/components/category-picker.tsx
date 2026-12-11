@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { FlatList, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
 import type { CategoryFlow } from '@money-plant/categoriser';
+import { wantIcon } from '@/lib/ai-icons';
 import { createCategory, flatten, listCategories, type CategoryNode } from '@/lib/categories';
 import { toError } from '@/lib/errors';
 import { CategoryIcon } from './category-icon';
@@ -139,7 +140,10 @@ export function NewCategory(props: {
     setSaving(true);
     setError(null);
     try {
-      props.onCreated(await createCategory({ name, parentId, flow }));
+      const id = await createCategory({ name, parentId, flow });
+      // CAT-1: a name that matches no icon asks the AI for one.
+      wantIcon(id, name).catch(() => {});
+      props.onCreated(id);
     } catch (e) {
       setSaving(false);
       setError(toError(e).message);

@@ -8,10 +8,29 @@ How Money Plant keeps each person's money data private, what is checked before e
 | --- | --- |
 | Server rows | Row-level security on every table: a user reads and writes only their own rows, plus the IOUs they're part of. Signed-out callers have no table access at all. Signed-in users can't truncate tables (truncate skips row-level security) |
 | Server functions | Every edge function checks the caller's sign-in. Each validates its input and returns short error codes, never internal messages. Security definer database functions pin their `search_path` and aren't callable when signed out |
-| Secrets | The service role key, AI keys (Groq, Cloudflare), CAS token and SMTP password live only in Supabase. The anon key in the app is public by design |
+| Secrets | The service role key, AI keys (Groq, Cloudflare), the AI runner's secret, CAS token and SMTP password live only in Supabase: edge function secrets, and Vault for the two values the database needs to start the AI runner. The anon key in the app is public by design |
 | Phone | SQLCipher-encrypted database, app lock, window hidden in recent apps, raw SMS never leaves the phone, Android's cloud backup of app data turned off (`allowBackup: false`). Contacts (read permission only) are read and matched on the phone; only which contact a person is stays, in a local table that never syncs. The camera and a picked photo are read on the phone for a UPI QR and nothing from them is kept. Paying only hands a `upi://pay` link to the user's own UPI app |
 | Sign-in | Email OTP that expires in 10 minutes, at most one code a minute per address. v1 lets only invited emails sign up (decision 0016); v2 opens sign-up to anyone behind a captcha and per-user rate limits (decision 0045, ACC-8) |
-| Rate limits | Required on every edge function (decision 0045). The PDF functions (parse-statement, parse-cas) allow 20 PDFs an hour per person between them, counted in `pdf_usage`. The other functions don't limit calls per user yet |
+| Rate limits | Required on every edge function (decision 0045). The PDF functions (parse-statement, parse-cas) allow 20 PDFs an hour per person between them, counted in `pdf_usage`. AI work: 300 categorise and icon jobs a day per person reach the model, and a phone may queue 10 month reviews and 30 icon jobs a day (decision 0047). The `ai-runner` function opens only to the service role key or `AI_RUNNER_SECRET`. The other functions don't limit calls per user yet |
+
+## What the AI services get
+
+AI runs on Groq, and on Cloudflare Workers AI when Groq's free limit is used up (decisions 0045 and 0047). Only the `ai-runner` edge function talks to them; the app never does. They get only what a job needs:
+
+| Job | Sent to the model |
+| --- | --- |
+| Categorise | A merchant label with long digit runs removed, a business UPI ID (none with 6 or more digits in a row), an amount band such as "₹100 to ₹500", a time of day, money in or out, and the user's category names |
+| Month review | The month's totals per category in whole units of the home currency, the payees and dates behind overspends (digit runs removed), entry IDs, and the habit numbers the phone worked out |
+| Icon | A new category's name |
+
+Never SMS text, account numbers, phone numbers, names of the user's contacts, email addresses or user IDs. The runner checks every payload again before sending, and logs only job IDs, kinds, timings and which service answered.
+
+What the services keep, from their own pages as read on 10 December 2026 (check again before relying on it):
+
+- **Groq** ([Your data](https://console.groq.com/docs/your-data)): no request data is kept by default. Inputs and outputs may be logged for up to 30 days to troubleshoot reliability or investigate abuse; turning on Zero Data Retention in the Groq console's Data Controls stops that. Data Groq keeps is stored in the United States. The page doesn't say whether Groq trains on API data. **Turn on Zero Data Retention** (one-time setup below).
+- **Cloudflare Workers AI** ([Privacy](https://developers.cloudflare.com/workers-ai/privacy/)): Cloudflare doesn't use Workers AI content to train models, and doesn't keep inputs or outputs after the request, unless logging is turned on in AI Gateway (the runner doesn't use it). It may keep metadata such as token counts. The page doesn't say where requests run.
+
+The database's call to start the runner carries `AI_RUNNER_SECRET` in a header. pg_net holds the request in `net.http_request_queue` until it is sent, then deletes it; only the response (no secret) is kept for a few hours in `net._http_response`.
 
 ## Checked before every PR
 
@@ -36,6 +55,8 @@ v2 has its own Supabase and Expo projects (decision 0046), so steps 3 to 5 are d
 3. **Supabase → Authentication → Sign In / Providers → Email:** set the email OTP expiry to 600 seconds. Under **Rate Limits**, set emails sent per hour to what the SMTP sender allows; open sign-up needs more than v1's 30.
 4. **Supabase → Advisors → Security Advisor:** fix anything it lists for the hosted project. Some settings only exist there, not in migrations.
 5. **Supabase → Settings → API:** never copy the `service_role` key anywhere except Supabase's own secrets.
+6. **Groq console → Settings → Data Controls:** turn on Zero Data Retention, so Groq keeps no AI inputs or outputs even for abuse checks (decision 0047).
+7. **Cloudflare:** make the Workers AI token from the "Workers AI" template, limited to your own account, and nothing else. Don't put the runner behind AI Gateway with logging on.
 
 ## Monthly (first Sunday, about 10 minutes)
 

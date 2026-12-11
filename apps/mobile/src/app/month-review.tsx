@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
-import { Stack, router, useLocalSearchParams } from 'expo-router';
+import { Stack, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { addMonths, paise, type MonthKey, type Paise } from '@money-plant/core';
 import { BudgetSheet } from '@/components/budget-sheet';
@@ -8,6 +8,8 @@ import { formatDate, formatMonth, formatHome as rupees } from '@/components/form
 import { reviewRoundingText } from '@/components/budget-sheet';
 import { CategoryIcon } from '@/components/category-icon';
 import { ProgressBar, SectionTitle, radius, useColors, makeStyles, MoneyCard } from '@/components/ui';
+import { aiReviewFor, type AiReview } from '@/lib/ai-review';
+import { aiEnabled } from '@/lib/ai-settings';
 import { requestNotificationPermission } from '@/lib/notifications';
 import { acceptSuggestion, ignoreSuggestion, lastMonth, monthReview, unignoreSuggestion, type MonthReview, type ReviewOverspend, type ReviewSuggestion } from '@/lib/review';
 import { answerCarries, coverFromReview, coverNames, currentMonth, spreadText, type CarryChoice } from '@/lib/budgets';
@@ -20,8 +22,8 @@ const budgetHref = (id: string, month: MonthKey) => `/budget/${id}?month=${month
 /**
  * BUD-4: the month review. What was spent against the total budget, what
  * went over and why, what is still uncategorised, and budget changes to
- * accept, edit or ignore. The AI write-up (decision 0012) joins with the
- * hosted AI runner.
+ * accept, edit or ignore. With AI on, a write-up from the hosted AI runner
+ * sits above the numbers (decisions 0012, 0044 and 0047).
  */
 export default function MonthReviewScreen() {
   const colors = useColors();
@@ -29,14 +31,15 @@ export default function MonthReviewScreen() {
   const params = useLocalSearchParams<{ month?: string }>();
   const [month, setMonth] = useState<MonthKey>(params.month ?? lastMonth());
   const { data: loaded, reload } = useLedger(
-    async () => ({ review: await monthReview(month), closed: await closedAt(month) }),
-    null as { review: MonthReview; closed: string | null } | null,
+    async () => ({ review: await monthReview(month), closed: await closedAt(month), aiOn: await aiEnabled() }),
+    null as { review: MonthReview; closed: string | null; aiOn: boolean } | null,
   );
   const data = loaded?.review ?? null;
   const [editing, setEditing] = useState<ReviewSuggestion | null>(null);
   useEffect(() => {
     reload();
   }, [month, reload]);
+  const ai = useAiReview(data && data.month === month ? data : null);
 
   // Decision 0043: this month's review can be opened in its last hours when the user starts early.
   const latest = month >= (reviewOpenEarly(currentMonth()) ? currentMonth() : lastMonth());
@@ -62,7 +65,14 @@ export default function MonthReviewScreen() {
           </Pressable>
         </View>
         {data && data.month === month && early && <EarlyNote month={month} closed={loaded!.closed} />}
-        {data && data.month === month && <Body review={data} onEdit={setEditing} onIgnored={reload} />}
+        {data && data.month === month && early && !loaded!.closed && loaded!.aiOn && data.spent + data.income !== 0 && (
+          <View style={styles.aiWaiting}>
+            <Text style={styles.meta}>
+              The AI write-up is written once {monthName(month)} is closed: at midnight, or now if you tap "I'm done with {monthName(month)}" below.
+            </Text>
+          </View>
+        )}
+        {data && data.month === month && <Body review={data} ai={ai} onEdit={setEditing} onIgnored={reload} />}
         {data && data.month === month && early && !loaded!.closed && <CloseButton month={month} />}
       </ScrollView>
       <BudgetSheet
@@ -83,7 +93,37 @@ export default function MonthReviewScreen() {
   );
 }
 
-function Body({ review, onEdit, onIgnored }: { review: MonthReview; onEdit: (s: ReviewSuggestion) => void; onIgnored: () => void }) {
+/** How often the screen looks again while the write-up is being written. */
+const AI_POLL_MS = 15_000;
+
+/** The AI write-up for the review on screen, checked again while the screen is open and it is still being written. */
+function useAiReview(review: MonthReview | null): AiReview {
+  const [ai, setAi] = useState<AiReview>({ status: 'off' });
+  useFocusEffect(
+    useCallback(() => {
+      if (!review) return;
+      let live = true;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const look = () =>
+        aiReviewFor(review)
+          .catch((): AiReview => ({ status: 'off' }))
+          .then((next) => {
+            if (!live) return;
+            setAi(next);
+            if (next.status === 'waiting') timer = setTimeout(look, AI_POLL_MS);
+          });
+      setAi({ status: 'off' });
+      void look();
+      return () => {
+        live = false;
+        clearTimeout(timer);
+      };
+    }, [review]),
+  );
+  return ai;
+}
+
+function Body({ review, ai, onEdit, onIgnored }: { review: MonthReview; ai: AiReview; onEdit: (s: ReviewSuggestion) => void; onIgnored: () => void }) {
   const colors = useColors();
   const styles = useStyles();
   const { month } = review;
@@ -92,13 +132,14 @@ function Body({ review, onEdit, onIgnored }: { review: MonthReview; onEdit: (s: 
   return (
     <>
       <HabitTiles review={review} />
+      <AiWriteUp ai={ai} next={monthName(addMonths(month, 1))} />
       <Headline review={review} />
 
       {review.overspends.length > 0 ? (
         <>
           <SectionTitle>What went over</SectionTitle>
           {review.overspends.map((o) => (
-            <OverspendCard key={o.categoryId} overspend={o} month={month} cause={null} />
+            <OverspendCard key={o.categoryId} overspend={o} month={month} cause={causeFor(ai, o.category.name)} />
           ))}
         </>
       ) : (
@@ -195,7 +236,7 @@ function EarlyNote({ month, closed }: { month: MonthKey; closed: string | null }
   );
 }
 
-/** Decision 0043: "I'm done with November" closes the month before midnight. */
+/** Decision 0043: "I'm done with November" closes the month before midnight, and its AI write-up is asked for now. */
 function CloseButton({ month }: { month: MonthKey }) {
   const styles = useStyles();
   const [busy, setBusy] = useState(false);
@@ -213,12 +254,16 @@ function CloseButton({ month }: { month: MonthKey }) {
       >
         <Text style={styles.closeText}>{busy ? 'Closing…' : `I'm done with ${name}`}</Text>
       </Pressable>
-      <Text style={[styles.meta, styles.centre]}>Closes {name} now. A late entry still updates your carries and covers.</Text>
+      <Text style={[styles.meta, styles.centre]}>Closes {name} now, and its write-up is written now if AI is on. A late entry still updates your carries and covers.</Text>
     </View>
   );
 }
 
-/** Decision 0044: the month's habits as tiles, worked out on the phone, worked out on the phone. */
+function causeFor(ai: AiReview, category: string): string | null {
+  return ai.status === 'done' ? (ai.writeUp.causes.find((c) => c.category === category)?.text ?? null) : null;
+}
+
+/** Decision 0044: the month's habits as tiles, worked out on the phone, shown with or without the AI. */
 function HabitTiles({ review }: { review: MonthReview }) {
   const styles = useStyles();
   const h = review.habits;
@@ -260,6 +305,57 @@ function HabitTiles({ review }: { review: MonthReview }) {
         ))}
       </View>
     </>
+  );
+}
+
+/** Decisions 0012 and 0044: the AI's words around the month's numbers; every figure in them was checked against the facts. */
+function AiWriteUp({ ai, next }: { ai: AiReview; next: string }) {
+  const colors = useColors();
+  const styles = useStyles();
+  if (ai.status === 'off') return null;
+  const w = ai.status === 'done' ? ai.writeUp : null;
+  return (
+    <View style={styles.ai}>
+      <View style={styles.aiLabel}>
+        <Feather name="cpu" size={13} color={colors.muted} />
+        <Text style={styles.aiLabelText}>AI write-up</Text>
+      </View>
+      {w && <Text style={styles.aiText}>{w.summary}</Text>}
+      {w && w.habits && w.habits.length > 0 && (
+        <View style={styles.aiSection}>
+          <Text style={styles.aiHeading}>Your habits</Text>
+          {w.habits.map((h) => (
+            <Text key={h.title} style={styles.aiItem}>
+              <Text style={styles.bold}>{h.title}.</Text> {h.text}
+            </Text>
+          ))}
+        </View>
+      )}
+      {w && w.wentWell && w.wentWell.length > 0 && (
+        <View style={styles.aiSection}>
+          <Text style={styles.aiHeading}>What went well</Text>
+          {w.wentWell.map((t) => (
+            <Text key={t} style={styles.aiItem}>
+              {t}
+            </Text>
+          ))}
+        </View>
+      )}
+      {w && w.tryNext && w.tryNext.length > 0 && (
+        <View style={[styles.aiSection, styles.tryNext]}>
+          <Text style={[styles.aiHeading, styles.tryNextHeading]}>Try in {next}</Text>
+          {w.tryNext.map((t) => (
+            <Text key={t} style={styles.aiItem}>
+              {t}
+            </Text>
+          ))}
+        </View>
+      )}
+      {ai.status === 'waiting' && (
+        <Text style={styles.meta}>Being written. It usually takes a minute, longer when the AI service is busy. The numbers below are already final.</Text>
+      )}
+      {ai.status === 'failed' && <Text style={styles.meta}>The AI couldn't write this month's review. The numbers below are complete.</Text>}
+    </View>
   );
 }
 
@@ -732,6 +828,14 @@ const useStyles = makeStyles((colors) => ({
   tileNote: { fontSize: 12, fontWeight: '600', color: colors.muted },
   toneWarn: { color: colors.warning },
   toneGood: { color: colors.primary },
+  ai: { padding: 14, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, gap: 6 },
+  aiWaiting: { padding: 14, borderRadius: radius.lg, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.border },
+  aiLabel: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  aiLabelText: { fontSize: 12, fontWeight: '600', color: colors.muted },
+  aiText: { fontSize: 14, color: colors.text, lineHeight: 21 },
+  aiSection: { gap: 6, marginTop: 6 },
+  aiHeading: { fontSize: 12, fontWeight: '700', letterSpacing: 0.6, textTransform: 'uppercase', color: colors.muted },
+  aiItem: { fontSize: 14, color: colors.text, lineHeight: 21 },
   tryNext: { backgroundColor: colors.primarySurface, borderRadius: 12, padding: 12 },
   tryNextHeading: { color: colors.primary },
   bars: { flexDirection: 'row', alignItems: 'flex-end', gap: 14, height: BAR_HEIGHT + 40, paddingHorizontal: 6 },

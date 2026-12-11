@@ -6,6 +6,8 @@ import { kvGet, kvSet } from './kv';
  * v2 starts at 1: phones moving from v1 are fresh installs.
  */
 const CONSENT_KEY = 'consent.v1';
+/** When the user agreed to a consent screen that names the AI services. Read by ai-settings. */
+export const AI_CONSENT_KEY = 'consent.ai';
 
 const listeners = new Set<(given: boolean) => void>();
 
@@ -33,6 +35,9 @@ export function useConsent(userId: string | undefined): boolean | null {
 }
 
 export async function giveConsent(): Promise<void> {
-  await kvSet(CONSENT_KEY, new Date().toISOString());
+  const now = new Date().toISOString();
+  // The consent screen names the AI services (decision 0047), so agreeing turns AI on.
+  await kvSet(AI_CONSENT_KEY, now);
+  await kvSet(CONSENT_KEY, now);
   for (const listener of listeners) listener(true);
 }
