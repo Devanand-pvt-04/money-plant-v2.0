@@ -69,7 +69,8 @@
 
 <h2>AI suggestions</h2>
 <p>When the app can't tell a shop's category from your rules, your past entries or its shared shop list, it can ask a hosted AI service: Groq, or Cloudflare Workers AI when Groq's free daily limit is used up. It sends only the shop's cleaned-up name, a business UPI ID if there is one, a rough amount range, the time of day, whether money went in or out, and the names of the categories to pick from. It never sends message text, account numbers, phone numbers, your name or your email. Answers are shared, so each shop is asked about once for everyone, and a category you confirm for a shop may be added to the shared shop list, without anything that says who you are.</p>
-<p>AI suggestions arrive in an app update. Once they do, you can turn them off in Settings. Until then nothing is sent to an AI service.</p>
+<p>The same services pick an icon for a new category from its name, and write your month review from the month's totals per category, the shops behind any overspend and a few habit numbers your phone works out. Long numbers are removed first.</p>
+<p>You can turn AI suggestions off in Settings → AI suggestions. While it is off, nothing is sent to an AI service.</p>
 
 <h2>Prices and exchange rates</h2>
 <p>Fund prices, share prices and exchange rates come from public files (AMFI, NSE, BSE, the NPS record keeper, the European Central Bank and a public currency list). The app tells our server which funds, shares or currencies it needs; the server fetches the files and stores nothing about the request.</p>
