@@ -1,5 +1,5 @@
 import { type ComponentProps, useEffect, useState } from 'react';
-import { PermissionsAndroid, Platform, Pressable, Text, View } from 'react-native';
+import { Linking, PermissionsAndroid, Platform, Pressable, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Feather from '@expo/vector-icons/Feather';
 import { addMonthsToDate, dateKey, type CurrencyCode } from '@money-plant/core';
@@ -14,6 +14,7 @@ import { getMe, updateMe } from '@/lib/me';
 import { signOut } from '@/lib/session';
 import { startSetup } from '@/lib/setup';
 import { syncNow } from '@/lib/sync';
+import { PRIVACY_POLICY_URL } from '@/lib/web-app';
 import { hasSmsPermission, isSmsReaderAvailable } from '../../modules/sms-reader';
 
 type Icon = ComponentProps<typeof Feather>['name'];
@@ -133,6 +134,9 @@ function Consent({ stepLabel, onAgree }: { stepLabel: string; onAgree: () => voi
           </View>
         </View>
       ))}
+      <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(PRIVACY_POLICY_URL).catch(() => {})} hitSlop={8}>
+        <Text style={styles.link}>Read the full privacy policy</Text>
+      </Pressable>
       <View style={styles.actions}>
         <Button title="I agree" onPress={onAgree} />
         <Button title="Not now, sign out" variant="secondary" onPress={() => void signOut()} />
@@ -327,4 +331,5 @@ const useStyles = makeStyles((colors) => ({
   pressed: { backgroundColor: colors.pressed },
   hint: { fontSize: 12, color: colors.muted, lineHeight: 17, marginTop: -8 },
   actions: { marginTop: 8, gap: 12 },
+  link: { fontSize: 15, fontWeight: '600', color: colors.primary },
 }));

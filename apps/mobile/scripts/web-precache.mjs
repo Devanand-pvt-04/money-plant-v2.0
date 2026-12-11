@@ -11,7 +11,8 @@ import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
 const dist = process.argv[2] ?? 'dist';
-const SKIP = new Set(['index.html', 'precache.json', 'sw.js', '_headers', 'metadata.json']);
+// The privacy and account deletion pages (decision 0048) are fetched fresh, never stored.
+const SKIP = new Set(['index.html', 'precache.json', 'sw.js', '_headers', 'metadata.json', 'privacy.html', 'delete-account.html']);
 
 function walk(dir) {
   return readdirSync(dir).flatMap((name) => {

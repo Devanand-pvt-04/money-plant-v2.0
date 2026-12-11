@@ -2,11 +2,11 @@ import { useState } from 'react';
 import { Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { KeyboardGap } from '@/components/keyboard';
+import { Captcha } from '@/components/captcha';
 import { Button, ErrorText, Field, makeStyles } from '@/components/ui';
+import { CAPTCHA_SITE_KEY } from '@/lib/captcha';
+import { signInErrorMessage } from '@/lib/sign-in';
 import { supabase } from '@/lib/supabase';
-
-// Until open sign-up reaches the server (decision 0045), it still refuses emails nobody invited.
-const NOT_INVITED = "This email can't sign up yet. For now, someone who uses Money Plant needs to invite it first.";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -17,6 +17,9 @@ export default function SignIn() {
   const [codeSent, setCodeSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // ACC-8: a captcha token for the next request for a code. Each works once.
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaReset, setCaptchaReset] = useState(0);
 
   const trimmedEmail = email.trim().toLowerCase();
 
@@ -25,10 +28,12 @@ export default function SignIn() {
     setError(null);
     const { error } = await supabase.auth.signInWithOtp({
       email: trimmedEmail,
-      options: { shouldCreateUser: true },
+      options: { shouldCreateUser: true, captchaToken: captchaToken ?? undefined },
     });
     setBusy(false);
-    if (error) setError(/database error saving new user|not invited/i.test(error.message) ? NOT_INVITED : error.message);
+    setCaptchaToken(null);
+    setCaptchaReset((n) => n + 1);
+    if (error) setError(signInErrorMessage(error));
     else setCodeSent(true);
   }
 
@@ -81,8 +86,18 @@ export default function SignIn() {
               autoComplete="email"
               autoFocus
             />
+            {CAPTCHA_SITE_KEY !== null && (
+              <View style={styles.captcha}>
+                <Captcha siteKey={CAPTCHA_SITE_KEY} onToken={setCaptchaToken} resetKey={captchaReset} />
+              </View>
+            )}
             <View style={styles.actions}>
-              <Button title="Send code" onPress={sendCode} loading={busy} disabled={!EMAIL_PATTERN.test(trimmedEmail)} />
+              <Button
+                title="Send code"
+                onPress={sendCode}
+                loading={busy}
+                disabled={!EMAIL_PATTERN.test(trimmedEmail) || (CAPTCHA_SITE_KEY !== null && !captchaToken)}
+              />
             </View>
           </View>
         )}
@@ -99,5 +114,6 @@ const useStyles = makeStyles((colors) => ({
   container: { flex: 1, padding: 24, justifyContent: 'center' },
   title: { fontSize: 32, fontWeight: '700', color: colors.primary },
   subtitle: { fontSize: 16, color: colors.muted, marginTop: 8 },
+  captcha: { marginTop: 16 },
   actions: { marginTop: 24, gap: 12 },
 }));

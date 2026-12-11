@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Privacy policy · Money Plant</title>
+<!--
+  Decision 0048. This page must stay true to the code: a change to what the
+  app collects or where it goes updates this page in the same pull request.
+  TODO before sharing the app widely:
+  - Replace privacy@example.com (three places on this page and one on
+    delete-account.html) with the real contact address.
+  - Replace the region sentence under "Where it is kept" with the region of
+    v2's Supabase project (Project Settings → General).
+-->
+<style>
+  :root { --bg: #F3F4F2; --card: #FFFFFF; --text: #1D1F1E; --muted: #5C625F; --line: #E1E4E1; --accent: #2C7656; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #121413; --card: #1D1F1E; --text: #EEF1EF; --muted: #9CA59F; --line: #2C302E; --accent: #8FD1AE; }
+  }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 680px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  h2 { font-size: 19px; margin: 32px 0 8px; }
+  p, li { color: var(--text); }
+  .muted { color: var(--muted); }
+  ul { padding-left: 22px; }
+  li { margin: 6px 0; }
+  a { color: var(--accent); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 4px 18px; margin: 16px 0; }
+</style>
+</head>
+<body>
+<main>
+<h1>Privacy policy</h1>
+<p class="muted">Money Plant · Last updated 10 December 2026</p>
+
+<p>Money Plant is a money tracker that fills itself mostly from your bank SMS. It is run by its developer, not a company. This page says what the app collects, where it goes and how to remove it.</p>
+
+<div class="card">
+  <p><strong>In short:</strong> your SMS text, notifications and contacts stay on your phone. Your ledger (entries, accounts, budgets) is stored on our server so it syncs across your devices. No one else can read it, except what you choose to share with a friend. We don't sell data, show ads or use trackers.</p>
+</div>
+
+<h2>What stays on your phone</h2>
+<ul>
+  <li><strong>SMS and notifications.</strong> With your permission, the app reads messages from banks and other businesses, never from people, and payment notifications from apps you choose. It reads them on the phone. The message text is never uploaded, logged or sent to AI; only the details read from it (amount, date, account, payee) are saved.</li>
+  <li><strong>Contacts.</strong> If you allow contacts, payees are matched to names on the phone. Your contact list is never uploaded; the app only remembers on the phone which contact a person is.</li>
+  <li><strong>Camera and photos.</strong> Used only to read a UPI QR code. Nothing from the picture is kept.</li>
+  <li><strong>The phone's copy of your ledger</strong> is kept in an encrypted database. Android's cloud backup of the app's data is turned off.</li>
+</ul>
+
+<h2>What we store on the server</h2>
+<ul>
+  <li><strong>Your sign-in:</strong> your email address. Sign-in codes are emailed to it.</li>
+  <li><strong>Your profile:</strong> the name, UPI ID and home currency you set, and a few app settings (such as people you left out of net worth).</li>
+  <li><strong>Your ledger:</strong> accounts (name, type, currency, and the last 4 digits of an account or card number), entries and their amounts, dates, payees, categories and notes, where each entry came from (for example the SMS sender's name and the details read from the message, never the text), balances read from messages, categories, rules, budgets, recurring payments, deposits and investments.</li>
+  <li><strong>People:</strong> the people you record, and details you add or the app learns from your payments, such as a UPI ID, phone number or the last digits of a bank account, so it can recognise them again.</li>
+  <li><strong>Error reports:</strong> when the app hits an error, it sends the error message with every number removed, the app version and the time.</li>
+  <li><strong>Usage counts:</strong> how many PDFs you imported in each hour (kept for about a day) and how many AI suggestions your account used, to keep the free services fair for everyone.</li>
+</ul>
+
+<h2>What friends can see</h2>
+<p>Nothing, unless you link with them. If you invite or link with a friend, they see your name, email, UPI ID and any of your payment details you mark as shared. An item you share with them (a split, a loan or a repayment) shows them its amount, date, reason and category. They can't see the rest of your ledger.</p>
+
+<h2>Statements and CAS files</h2>
+<p>When you import a bank statement or a CAS PDF, the file and its password go once to our statement reader, a service we run on Render, through our server. It reads the rows and sends them back. It returns only the rows, never your name or address, and keeps neither the file nor the password.</p>
+
+<h2>AI suggestions</h2>
+<p>When the app can't tell a shop's category from your rules, your past entries or its shared shop list, it can ask a hosted AI service: Groq, or Cloudflare Workers AI when Groq's free daily limit is used up. It sends only the shop's cleaned-up name, a business UPI ID if there is one, a rough amount range, the time of day, whether money went in or out, and the names of the categories to pick from. It never sends message text, account numbers, phone numbers, your name or your email. Answers are shared, so each shop is asked about once for everyone, and a category you confirm for a shop may be added to the shared shop list, without anything that says who you are.</p>
+<p>The same services pick an icon for a new category from its name, and write your month review from the month's totals per category, the shops behind any overspend and a few habit numbers your phone works out. Long numbers are removed first.</p>
+<p>You can turn AI suggestions off in Settings → AI suggestions. While it is off, nothing is sent to an AI service.</p>
+
+<h2>Prices and exchange rates</h2>
+<p>Fund prices, share prices and exchange rates come from public files (AMFI, NSE, BSE, the NPS record keeper, the European Central Bank and a public currency list). The app tells our server which funds, shares or currencies it needs; the server fetches the files and stores nothing about the request.</p>
+
+<h2>The sign-in check</h2>
+<p>The sign-in screen uses Cloudflare Turnstile to check that a person, not a bot, is asking for a code. Turnstile looks at signals from your browser or phone to do this, under Cloudflare's <a href="https://www.cloudflare.com/turnstile-privacy-policy/" rel="noopener">Turnstile Privacy Addendum</a>. It doesn't see your data in the app.</p>
+
+<h2>Where it is kept and who runs it</h2>
+<ul>
+  <li><strong>Supabase</strong> hosts the database, sign-in and server functions. <!-- TODO: name the Supabase project's region here, for example "in its Singapore region" --> Your data is stored in the region shown in our Supabase project's settings. We don't promise that it stays in any particular country.</li>
+  <li><strong>Render</strong> runs the statement reader. <strong>Cloudflare</strong> serves the web app and the sign-in check, and runs Workers AI. <strong>Groq</strong> runs the AI model. Sign-in codes are sent through our email provider.</li>
+  <li>The database is backed up once a week. Backups are encrypted and deleted after 90 days.</li>
+  <li>Money Plant is run by its developer. As the server's admin, the developer could technically see your entries, but doesn't look, and the app gives no one else that access.</li>
+</ul>
+
+<h2>How long we keep it, and your choices</h2>
+<ul>
+  <li>Your data stays until you remove it. In the app, Settings → Your data → <strong>Export, clear or delete</strong> lets you:
+    <ul>
+      <li><strong>Export</strong> your entries, accounts, recurring payments and shared items as CSV files.</li>
+      <li><strong>Clear</strong> every entry, account and category but keep your sign-in.</li>
+      <li><strong>Delete your account</strong> and everything stored with it. See <a href="/delete-account">Deleting your account</a>.</li>
+    </ul>
+  </li>
+  <li>A deleted account's data can remain in an encrypted backup until that backup is deleted, at most 90 days later.</li>
+  <li>To ask a question, get a copy of your data or have it deleted without the app, write to <a href="mailto:privacy@example.com">privacy@example.com</a>. <!-- TODO: real contact address --></li>
+</ul>
+
+<h2>Children</h2>
+<p>Money Plant is not meant for children under 13, and we don't knowingly collect their data.</p>
+
+<h2>Changes</h2>
+<p>If this policy changes, the new version is posted here with a new date.</p>
+
+<h2>Contact</h2>
+<p><a href="mailto:privacy@example.com">privacy@example.com</a> <!-- TODO: real contact address --></p>
+</main>
+</body>
+</html>

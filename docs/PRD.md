@@ -2,7 +2,7 @@
 
 21 Oct 2026, updated 3 Dec 2026 for v2 · Deva. This file is the source of truth for v2.
 
-**v2 (decision 0045).** v1 defined an MVP for Deva and friends. v2 is the same app made ready for anyone who signs up. The requirements below are v1's, with the rows decisions 0045 and 0046 change updated: sign-up (ACC-8), what the consent screen says about AI (ACC-5), hosted AI, distribution, backups and end-to-end encryption. Who the users are, the success targets, invites and friend links after open sign-up, and the v2 milestones are still to be decided; see "Open for v2" at the end.
+**v2 (decision 0045).** v1 defined an MVP for Deva and friends. v2 is the same app made ready for anyone who signs up. The requirements below are v1's, with the rows decisions 0045 and 0046 change updated: sign-up (ACC-8, built by decision 0048), what the consent screen says about AI (ACC-5), hosted AI, distribution, backups and end-to-end encryption. Who the users are, the success targets and the v2 milestones are still to be decided; see "Open for v2" at the end.
 
 Money Plant is an Android app (iOS later) for Deva and friends. It keeps one accurate, cloud-synced ledger of all their money and fills it mostly without typing. This PRD defines the MVP. `docs/architecture.md` describes how it is built.
 
@@ -49,8 +49,8 @@ The MVP has 73 requirements across 11 areas. "Must" items block the first releas
 | ACC-4 | Export all data as CSV, and delete the account along with all its data. Deleting asks for a typed confirmation and offers the export first | Must |
 | ACC-7 | Clear all my data but keep the account: every entry, account, category, rule and IOU is removed on the phone and the server, and the app starts again from first run. Typed confirmation, export offered first | Must |
 | ACC-5 | Onboarding consent screen that explains SMS reading, cloud sync, contacts and AI use. It says AI runs on hosted services (Groq, or Cloudflare Workers AI when Groq's daily limit is used up) that get only a shop name, a rough amount and category names, and that AI can be switched off in Settings (decisions 0012 and 0045). It also says plainly that the app is run by its developer, not a company, who as the server's admin could technically see a user's entries and doesn't look. No personal name. A protection or control (encrypted backups, the AI switch, export and delete) is named only once it exists, so the AI point comes with the AI runner and its switch | Must |
-| ACC-8 | Anyone can sign up with an email, behind a captcha, with per-user rate limits and enough sign-in email to cope (decision 0045). v1's invite-only sign-up (decision 0016) stays in the database until this ships | Must |
-| ACC-9 | Friend links: accepting an invite links the two people, and a member can send a friend request to an email from a person page. Once both sides accept, each side's person account fills in the other's name, email and UPI ID, and IOUs with that person are shared by default. Either side can unlink (decision 0016) | Must |
+| ACC-8 | Anyone can sign up with an email (decision 0045). Asking for a sign-in code passes a captcha (Cloudflare Turnstile, checked by Supabase Auth) and Supabase Auth's rate limits: one code a minute per email, a cap on code emails an hour for the whole project, and per-IP limits on code requests and checks. The sign-in email sender must cope with the volume. A privacy policy and an account deletion page are served with the web app and linked from Settings and the consent screen (decision 0048) | Must |
+| ACC-9 | Friend links: an invite links the two people once the invited email signs up (invites no longer gate sign-up, decision 0048), and a member can send a friend request to an email from a person page. Once both sides accept, each side's person account fills in the other's name, email and UPI ID, and IOUs with that person are shared by default. Either side can unlink (decision 0016) | Must |
 | ACC-10 | First run is a short wizard (welcome, consent, name and UPI ID, SMS permission and import range), then a "Finish setting up" card on Home for the rest (UPI notifications, contacts, CAS import, first budget, invite a friend) that goes away once done or dismissed. Every tab has an empty state that says what fills it (decision 0016) | Must |
 | ACC-11 | Home currency: picked in the first-run wizard (INR by default) and changeable in Settings. Every total (Home, Activity, budgets, net worth, month review) shows in it (decision 0017) | Must |
 | ACC-12 | Each account has its own currency, chosen when it is added (the home currency by default) and changeable only while the account has no entries. Its balance, entries and balance checks are in that currency, with the home value beside a foreign balance (decision 0017) | Must |
@@ -183,7 +183,7 @@ Six flows carry the MVP. Each should feel finished before anything else gets pol
 
 ### First run (target: under 5 minutes)
 
-1. Open the invite a friend shared, install the app and sign in with the invited email (ACC-8).
+1. Install the app (or open the web app on an iPhone) and sign in with an email and a code, after a quick captcha check (ACC-8). Someone a friend invited is linked with that friend on signing up (ACC-9).
 2. Read the consent screen (SMS, sync, AI, what Deva can see) and accept, then add a name and UPI ID.
 3. Android: grant SMS access and pick how far back to read (6 months by default). The app scans that range of bank SMS and lists the accounts and cards it found. iOS (later): follow the guided Shortcuts setup, then add accounts by hand.
 4. Confirm or rename the detected accounts, and enter any opening balances the app couldn't find.
@@ -321,9 +321,8 @@ Every MVP service fits in a free tier except phone OTP, so phone sign-in moves t
 
 ## Open for v2
 
-Decisions 0045 and 0046 settle sign-up, AI, the database, app identity and encryption. These still need Deva's call before their rows change:
+Decisions 0045, 0046 and 0048 settle sign-up, AI, the database, app identity and encryption. These still need Deva's call before their rows change:
 
 - Who the users are and the success targets, now that anyone can sign up
-- Invites and friend links (ACC-9, ACC-10) once sign-up no longer needs an invite
 - Android distribution while there is no Play Store listing
 - The milestones for v2

@@ -1,5 +1,5 @@
 import { type ComponentProps, useEffect, useState } from 'react';
-import { Platform, Pressable, ScrollView, Switch, Text, View } from 'react-native';
+import { Linking, Platform, Pressable, ScrollView, Switch, Text, View } from 'react-native';
 import { router, type Href } from 'expo-router';
 import * as Updates from 'expo-updates';
 import Feather from '@expo/vector-icons/Feather';
@@ -11,6 +11,7 @@ import { hideInRecents, setHideInRecents } from '@/lib/privacy';
 import { setRoundSummaries, useRoundSummaries } from '@/lib/rounding';
 import { signOut } from '@/lib/session';
 import { setThemePreference, useThemePreference, type ThemePreference } from '@/lib/theme';
+import { DELETE_ACCOUNT_URL, PRIVACY_POLICY_URL } from '@/lib/web-app';
 import { setWidgetAmountsShown, widgetAmountsShown } from '@/lib/widget-settings';
 import { refreshWidgets } from '@/widgets';
 
@@ -181,6 +182,8 @@ export default function Settings() {
       <SectionTitle>Your data</SectionTitle>
       <Card style={styles.card}>
         <Link icon="database" title="Export, clear or delete" href="/data" first />
+        <WebLink icon="shield" title="Privacy policy" url={PRIVACY_POLICY_URL} />
+        <WebLink icon="user-x" title="How deleting your account works" url={DELETE_ACCOUNT_URL} />
       </Card>
 
       <SectionTitle>Version</SectionTitle>
@@ -232,6 +235,23 @@ function Link(props: { icon: ComponentProps<typeof Feather>['name']; title: stri
       <Feather name={props.icon} size={18} color={colors.muted} />
       <Text style={[styles.name, styles.grow]}>{props.title}</Text>
       <Feather name="chevron-right" size={18} color={colors.muted} />
+    </Pressable>
+  );
+}
+
+/** A page on the web app (decision 0048), opened in the browser. */
+function WebLink(props: { icon: ComponentProps<typeof Feather>['name']; title: string; url: string }) {
+  const colors = useColors();
+  const styles = useStyles();
+  return (
+    <Pressable
+      accessibilityRole="link"
+      onPress={() => void Linking.openURL(props.url).catch(() => {})}
+      style={({ pressed }) => [styles.row, styles.divided, pressed && styles.pressed]}
+    >
+      <Feather name={props.icon} size={18} color={colors.muted} />
+      <Text style={[styles.name, styles.grow]}>{props.title}</Text>
+      <Feather name="external-link" size={16} color={colors.muted} />
     </Pressable>
   );
 }

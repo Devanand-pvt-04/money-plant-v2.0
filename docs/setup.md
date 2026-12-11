@@ -41,10 +41,21 @@ API:
 Both are public by design: they ship inside the app, and row-level security
 protects the data. Never use the secret or `service_role` key here.
 
-EAS builds read the same two names from the EAS project: expo.dev → the
-Money Plant organisation → `money-plant-v2` → Environment variables. Add both
-to the development, preview and production environments with visibility
-Plain text or Sensitive, not Secret.
+Two more are optional for local development (decision 0048):
+
+- `EXPO_PUBLIC_TURNSTILE_SITE_KEY`: the sign-in captcha's site key (4.7).
+  Leave it empty locally: the app then shows no captcha, and the local
+  Supabase has captcha off.
+- `EXPO_PUBLIC_WEB_APP_URL`: the web app's address, where the privacy policy
+  and account deletion page live. Defaults to
+  `https://money-plant-v2.pages.dev`; set it only if the web app moves.
+
+EAS builds read the same names from the EAS project: expo.dev → the
+Money Plant organisation → `money-plant-v2` → Environment variables. Add the
+Supabase pair to the development, preview and production environments, and
+the Turnstile site key at least to production, all with visibility Plain text
+or Sensitive, not Secret. The web app's build reads the production
+environment too (section 7).
 
 ## 4. Supabase (once per project)
 
@@ -56,15 +67,9 @@ Plain text or Sensitive, not Secret.
    ```
    The project ref is the part of the project URL before `.supabase.co`. Run
    this from the v2 clone, so it never reaches v1's project.
-2. **First account.** The migrations still carry v1's invite-only sign-up
-   until open sign-up is built (ACC-8). On an empty project nobody can invite
-   anyone, so the first sign-in is refused. On a project with no real users,
-   turn the check off in the SQL editor:
-   ```sql
-   create or replace function public.require_invite() returns trigger
-   language plpgsql security definer set search_path = '' as $$
-   begin return new; end; $$;
-   ```
+2. **First account.** Anyone can sign up (decision 0048), so the first
+   sign-in makes the first account. Set up the captcha, rate limits and
+   privacy pages (4.7 to 4.9) before telling anyone the address.
 3. **Email sender.** Supabase lets you edit email templates only with custom
    SMTP, and its own sender allows a few emails an hour. Gmail is free:
    1. Turn on 2-Step Verification for the Google account.
@@ -75,6 +80,11 @@ Plain text or Sensitive, not Secret.
       host `smtp.gmail.com`, port `587`, username and sender email both the
       full Gmail address, sender name `Money Plant`, password the 16-character
       app password without spaces.
+
+   Gmail sends about 500 emails a day, and each sign-in is one email. If
+   sign-ups outgrow that, a free transactional sender such as Brevo (300 a
+   day) or Resend (100 a day, 3,000 a month) can take its place in the same
+   SMTP settings. That adds a new service, so it waits for Deva's word.
 4. **Code emails.** Authentication → Emails → Templates: set **Confirm sign
    up** and **Magic link** to the HTML in `supabase/templates/`, with the
    subject "Your Money Plant sign-in code". Without this the email has a link
@@ -84,6 +94,38 @@ Plain text or Sensitive, not Secret.
 6. **Code expiry.** Authentication → Sign In / Providers → Email: set the
    email OTP expiry to 600 seconds. The rest of `docs/security.md`'s one-time
    setup applies too.
+7. **Captcha** (decision 0048). Anyone can sign up, so each request for a
+   code passes Cloudflare Turnstile first:
+   1. In [dash.cloudflare.com](https://dash.cloudflare.com) (the account the
+      web app uses), open Turnstile → Add widget. Name it `Money Plant
+      sign-in`, add the hostname `money-plant-v2.pages.dev` (the web app's
+      address, or its own domain if it has one; the Android app's captcha
+      runs as a page of the same address), widget mode **Managed**, and no
+      pre-clearance.
+   2. Copy the **site key** into the EAS project's production environment as
+      `EXPO_PUBLIC_TURNSTILE_SITE_KEY` (section 3), and into `apps/mobile/.env`
+      only if you want the captcha locally. It is public; it ships in the app.
+   3. Copy the **secret key** into Supabase → Authentication → Attack
+      Protection → Enable Captcha protection, provider Cloudflare Turnstile.
+      It goes nowhere else: not the repo, not EAS, not GitHub.
+   4. Order matters: build and ship an app that has the site key (2.0.7 or
+      later, and the web app) before turning the captcha on in Supabase.
+      Older builds send no token and can't sign in once it is on.
+   5. Check: sign in on the phone and on the web app. Turnstile → Analytics
+      in Cloudflare shows the checks.
+8. **Rate limits.** Authentication → Rate Limits: set the numbers in
+   `supabase/config.toml` under `[auth.rate_limit]` (20 code emails an hour,
+   20 code requests and 30 code checks per 5 minutes per IP address). Keep
+   emails an hour within what the email sender allows. `supabase config push`
+   could set these, but it pushes the whole `[auth]` section of a file written
+   for local development (localhost site URL, captcha off), so set them by
+   hand.
+9. **Privacy pages.** Before telling anyone the address, replace
+   `privacy@example.com` in `apps/mobile/public/privacy.html` and
+   `delete-account.html` with a real contact address, and name the Supabase
+   project's region (Project Settings → General) where `privacy.html` marks
+   it. Both pages are served with the web app at `/privacy` and
+   `/delete-account`.
 
 ## 5. Get the app on your phone
 
@@ -171,9 +213,10 @@ artifacts, then run
 3. My Profile → API Tokens → Create Token → Create Custom Token. Give it one
    permission, Account → Cloudflare Pages → Edit, for your account. Copy the
    token (shown once) as `CLOUDFLARE_API_TOKEN`.
-4. The first deploy makes the project. The build takes the Supabase URL and
-   anon key from the EAS project's production environment (section 3), so it
-   also needs `EXPO_TOKEN`.
+4. The first deploy makes the project. The build takes the Supabase URL,
+   anon key and Turnstile site key from the EAS project's production
+   environment (section 3), so it also needs `EXPO_TOKEN`. The same deploy
+   publishes the privacy policy and account deletion page (4.9).
 
 On an iPhone (iOS 16.4 or later), open the address in Safari, tap Share →
 Add to Home Screen, then open the app from the home screen and sign in.
@@ -233,6 +276,8 @@ allowances need no card; when both are used up for the day, AI jobs wait.
 | Symptom | Fix |
 | --- | --- |
 | The email has a link, or the link opens localhost | The templates or Site URL weren't set (4.4, 4.5) |
+| "The check that you're a person didn't go through" on every try | The app's site key and Supabase's secret key are from different Turnstile widgets, or the app's address isn't in the widget's hostnames (4.7) |
+| No captcha on the sign-in screen, and sign-in fails | The build has no `EXPO_PUBLIC_TURNSTILE_SITE_KEY` while Supabase has captcha on. Add the key to EAS and build again, or turn the captcha off until then (4.7) |
+| "Too many codes were asked for just now" | A rate limit was reached (4.8). Wait, or raise the limit if real sign-ups hit it |
 | "Error sending magic link email" or "Error sending confirmation email" | Check Supabase → Logs → Auth. `535 ... Username and Password not accepted` means the app password or username is wrong: make a new app password for the same Gmail account the username names (4.3) |
-| "This email can't sign up yet" | The invite check is on and nobody invited that email (4.2) |
 | A build stops asking to install `expo-dev-client` or `expo-updates` | Pull main: both are in `apps/mobile/package.json` |
