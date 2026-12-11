@@ -225,6 +225,41 @@ Safari's own tab keeps separate data. To build it yourself, run
 with the headers in `apps/mobile/public/_headers`; without them the database
 can't start.
 
+**AI runner** (decision 0047). The `ai-runner` edge function deploys with
+the others; it needs these secrets on v2's Supabase project, and two Vault
+entries so the database can start it. Until they are set, AI jobs simply wait.
+
+1. **Groq.** Sign up at [console.groq.com](https://console.groq.com) (free, no
+   card). API Keys → Create API Key. Then Settings → Data Controls → turn on
+   Zero Data Retention.
+2. **Cloudflare Workers AI.** In the same Cloudflare account as the web app:
+   copy the Account ID (Workers & Pages, on the right). My Profile → API
+   Tokens → Create Token → use the **Workers AI** template, for your account
+   only. Copy the token (shown once).
+3. **A runner secret.** Make a long random value, for example with
+   `openssl rand -hex 32`. Keep it only in the two places below.
+4. **Function secrets.** Supabase → Edge Functions → Secrets (or from the
+   repo root, after `npx supabase link`):
+   ```
+   npx supabase secrets set GROQ_API_KEY=<groq key> CLOUDFLARE_AI_ACCOUNT_ID=<account id> CLOUDFLARE_AI_TOKEN=<cloudflare token> AI_RUNNER_SECRET=<runner secret>
+   ```
+   Optional: `GROQ_MODEL` or `CLOUDFLARE_AI_MODEL` to try another model
+   without a code change.
+5. **Vault.** Supabase → SQL Editor, with your project ref and the same
+   runner secret:
+   ```sql
+   select vault.create_secret('https://<project-ref>.supabase.co/functions/v1/ai-runner', 'ai_runner_url', 'Where the database starts the AI runner');
+   select vault.create_secret('<runner secret>', 'ai_runner_secret', 'Sent to the AI runner as X-Runner-Secret');
+   ```
+   To change one later:
+   `select vault.update_secret(id, '<new value>') from vault.secrets where name = 'ai_runner_secret';`
+   (and set `AI_RUNNER_SECRET` to the same value).
+6. **Check.** The migrations already scheduled the sweep:
+   `select jobname, schedule from cron.job;` shows `ai-runner-sweep` every 5
+   minutes. After a pull to refresh with unknown shops, Edge Functions →
+   ai-runner → Logs shows lines like `... categorise jobs done together by groq`.
+   `no AI keys set` there means step 4 is missing.
+
 **Running by hand.** Use Actions → Deploy → Run workflow. It applies
 migrations, deploys every function and publishes an update. Tick "Build a
 production APK" to also build. Actions → Database migrations, Edge functions
@@ -233,7 +268,8 @@ and Weekly backup each run on their own too.
 **Free tiers.** A private repo gets 2,000 Actions minutes a month, and checks
 plus deploys use a few hundred. EAS's free plan covers 15 Android builds a
 month. Edge function secrets (parser URL and token, AI keys) stay in the
-Supabase dashboard: GitHub never sees them.
+Supabase dashboard: GitHub never sees them. Groq's and Cloudflare's free AI
+allowances need no card; when both are used up for the day, AI jobs wait.
 
 ## Troubleshooting
 

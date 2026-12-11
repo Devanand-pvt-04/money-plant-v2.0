@@ -5,6 +5,7 @@ import * as Updates from 'expo-updates';
 import Feather from '@expo/vector-icons/Feather';
 import { Avatar, useMe } from '@/components/avatar';
 import { Card, SectionTitle, makeStyles, useColors } from '@/components/ui';
+import { aiEnabled, setAiEnabled } from '@/lib/ai-settings';
 import { lockAvailable, lockEnabled, setLockEnabled, unlock } from '@/lib/lock';
 import { hideInRecents, setHideInRecents } from '@/lib/privacy';
 import { setRoundSummaries, useRoundSummaries } from '@/lib/rounding';
@@ -33,9 +34,11 @@ export default function Settings() {
   const lock = useLockSetting();
   const [hidden, setHidden] = useState<boolean | null>(null);
   const [widgetAmounts, setWidgetAmounts] = useState<boolean | null>(null);
+  const [ai, setAi] = useState<boolean | null>(null);
   useEffect(() => {
     hideInRecents().then(setHidden, () => setHidden(true));
     widgetAmountsShown().then(setWidgetAmounts, () => setWidgetAmounts(true));
+    aiEnabled().then(setAi, () => setAi(false));
   }, []);
 
   return (
@@ -142,6 +145,25 @@ export default function Settings() {
             )}
           </>
         )}
+        <View style={[styles.row, styles.divided]}>
+          <Feather name="cpu" size={18} color={colors.muted} />
+          <View style={styles.grow}>
+            <Text style={styles.name}>AI suggestions</Text>
+            <Text style={styles.meta}>
+              Categories for shops the app doesn't know, icons for new categories and a write-up of your month review, from a hosted AI service. It
+              never gets SMS text, account numbers or phone numbers.
+            </Text>
+          </View>
+          <Switch
+            accessibilityLabel="AI suggestions"
+            value={ai === true}
+            disabled={ai === null}
+            onValueChange={(next) => {
+              setAi(next);
+              void setAiEnabled(next).catch(() => setAi(!next));
+            }}
+          />
+        </View>
         <Link icon="tag" title="Categories" href="/categories" />
         <Link icon="layers" title="Account types" href="/account-types" />
         <Link icon="repeat" title="Recurring payments" href="/recurring" />

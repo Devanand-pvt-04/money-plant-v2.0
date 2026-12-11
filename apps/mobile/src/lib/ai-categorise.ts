@@ -11,18 +11,14 @@ import {
 } from '@money-plant/categoriser';
 import { DEFAULT_CURRENCY } from '@money-plant/core';
 import { merchantCache, transactions } from '@money-plant/db-schema';
+import { refreshIconJobs } from './ai-icons';
+import { aiEnabled, onAiEnabledChange } from './ai-settings';
 import { MERCHANT_RECHECK_DAYS, entryFeatures, flatten, listCategories, ownedAccountIds, recategoriseHistory } from './categories';
 import { getDb } from './db';
 import { loadTransactions } from './ledger-store';
 import { supabase } from './supabase';
 
 const BATCH = 25;
-/**
- * Only the shared dictionary answers for now: nothing is queued for the AI
- * until the AI runner, its switch in Settings and its line on the consent
- * screen come over (ACC-5).
- */
-const AI_ON = false;
 const DAY = 24 * 60 * 60 * 1000;
 
 /** Digits that could be an account or phone number never leave the phone. */
@@ -48,26 +44,30 @@ function setWaiting(count: number) {
   for (const listener of waitingListeners) listener();
 }
 
+// Turning AI off clears the count straight away; nothing of the user's is queued after that.
+onAiEnabledChange((on) => {
+  if (!on) setWaiting(0);
+});
+
 /**
  * How many merchants are waiting for the AI to answer, so a slow or capped
- * AI reads as waiting, not as a bug. Always 0 while the AI is off.
+ * AI reads as waiting, not as a bug. 0 while the AI is off.
  */
 export function useAiWaiting(): number {
-  const count = useSyncExternalStore(
+  return useSyncExternalStore(
     (listener) => {
       waitingListeners.add(listener);
       return () => waitingListeners.delete(listener);
     },
     () => waitingNow,
   );
-  return AI_ON ? count : 0;
 }
 
 /**
  * The last layer of CAT-2. Collects merchants on uncategorised business
  * entries that the phone hasn't asked about recently, asks the categorise
- * edge function (the shared dictionary, then the hosted AI, decisions 0012
- * and 0045), caches the answers on the phone and re-runs the categoriser
+ * edge function (the shared dictionary, then the hosted AI, decisions 0012,
+ * 0045 and 0047), caches the answers on the phone and re-runs the categoriser
  * over those entries. Merchants the AI hasn't answered yet aren't cached, so
  * they are asked about again on the next run. Payments to people are never
  * sent (CAT-4), and neither is anything but a cleaned shop name, a business
@@ -77,7 +77,7 @@ export function useAiWaiting(): number {
 export function categoriseWithAi(): Promise<AiRunResult> {
   running ??= run()
     .then((result) => {
-      setWaiting(AI_ON ? result.waiting : 0);
+      setWaiting(result.waiting);
       return result;
     })
     .finally(() => {
@@ -89,7 +89,10 @@ export function categoriseWithAi(): Promise<AiRunResult> {
 async function run(): Promise<AiRunResult> {
   const { data } = await supabase.auth.getSession();
   if (!data.session) return { asked: 0, categorised: 0, capped: false, waiting: 0 };
-  const ai = AI_ON;
+  // With AI off the function answers from the dictionary only and queues nothing (ACC-5).
+  const ai = await aiEnabled();
+  // CAT-1: icon suggestions for new categories ride along with each run.
+  if (ai) await refreshIconJobs().catch(() => {});
   const db = await getDb();
   const owned = ownedAccountIds(db);
   const cached = new Map(db.select().from(merchantCache).all().map((row) => [row.merchant, row]));

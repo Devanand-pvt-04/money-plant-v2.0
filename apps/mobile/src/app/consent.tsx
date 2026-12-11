@@ -19,9 +19,7 @@ import { hasSmsPermission, isSmsReaderAvailable } from '../../modules/sms-reader
 
 type Icon = ComponentProps<typeof Feather>['name'];
 
-// A protection or control is named here only once the app has it (ACC-5): the
-// AI point comes with the AI runner and its switch, and export and delete with
-// their screens.
+// A protection or control is named here only once the app has it (ACC-5).
 const POINTS: { icon: Icon; title: string; body: string }[] = [
   {
     icon: 'message-square',
@@ -42,6 +40,11 @@ const POINTS: { icon: Icon; title: string; body: string }[] = [
     icon: 'users',
     title: 'Contacts are matched on the phone',
     body: 'If you allow contacts, payees are matched to names on this phone. Your contacts are never uploaded.',
+  },
+  {
+    icon: 'cpu',
+    title: 'AI from a hosted service',
+    body: "For shops the app doesn't know, new category icons and your month review, an AI model run by Groq, or by Cloudflare when Groq is busy, gets only what each task needs: a shop's name, a rough amount, your category names, or the month's totals. Never SMS text, account numbers or phone numbers. Neither service trains on it. You can turn AI off in Settings.",
   },
   {
     icon: 'file-text',

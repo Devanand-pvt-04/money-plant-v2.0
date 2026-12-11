@@ -16,10 +16,15 @@
 // It never receives raw SMS text, account numbers or phone numbers: only a
 // cleaned merchant label, a business UPI ID, an amount band and a time of day.
 //
+// After queueing it starts the ai-runner function without waiting for it
+// (decision 0047), so answers are usually ready by the phone's next ask.
+//
 // SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase.
 
 import { createClient } from 'npm:@supabase/supabase-js@2.118.0';
 import { serveWithCors } from '../_shared/cors.ts';
+
+declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void } | undefined;
 
 /** Answers at or above this are shared with everyone through the merchants table. */
 const SHARE_CONFIDENCE = 0.8;
@@ -50,9 +55,24 @@ interface Result {
   source: 'dictionary' | 'ai';
 }
 
-const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
+const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
+const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+const admin = createClient(supabaseUrl, serviceKey, {
   auth: { persistSession: false },
 });
+
+/** Starts the AI runner and doesn't wait: it answers 202 at once and works in the background. */
+function startRunner(): void {
+  const call = fetch(`${supabaseUrl}/functions/v1/ai-runner`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${serviceKey}` },
+    body: '{}',
+    signal: AbortSignal.timeout(5000),
+  })
+    .then((response) => response.body?.cancel())
+    .catch(() => console.error('categorise: the AI runner could not be started; the 5-minute sweep will pick the jobs up'));
+  if (typeof EdgeRuntime !== 'undefined') EdgeRuntime.waitUntil(call);
+}
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
@@ -169,8 +189,9 @@ serveWithCors(async (request) => {
 
   // Queue the rest. An open job for the same merchant (from anyone) already covers it.
   if (misses.length > 0) {
-    const { error: queueError } = await admin.rpc('queue_categorise_jobs', { p_user_id: auth.user.id, p_items: misses, p_categories: categories });
+    const { data: queued, error: queueError } = await admin.rpc('queue_categorise_jobs', { p_user_id: auth.user.id, p_items: misses, p_categories: categories });
     if (queueError) return json({ error: 'database' }, 500);
+    if (Number(queued) > 0) startRunner();
   }
   return json({ results, pending: misses.map((m) => m.merchant) });
 });
