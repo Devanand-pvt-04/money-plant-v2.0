@@ -1,258 +1,455 @@
-import { useCallback, useEffect, useState, type ComponentProps } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { Stack, router, useLocalSearchParams } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
+import { formatMoney, type CurrencyCode } from '@money-plant/core';
+import { describePattern, type Rule } from '@money-plant/categoriser';
+import { REVIEW_REASON_LABELS, USER_SET_FIELDS, foreignAmount, isEstimated, type LedgerSource, type UserSetField } from '@money-plant/matcher';
 import { AccountPicker } from '@/components/account-picker';
-import { CategoryIcon } from '@/components/category-icon';
-import { CategoryPicker } from '@/components/category-picker';
-import { pickDateTime } from '@/components/date-fields';
 import { EditFieldSheet, ownLeg, type EditField } from '@/components/edit-field-sheet';
-import { formatAmount, formatWhen } from '@/components/format';
+import { CategoryIcon } from '@/components/category-icon';
+import { pickDateTime } from '@/components/date-fields';
+import { Sheet } from '@/components/sheet';
+import { Button, Card, Initial, MoneyCard, figures, radius, useColors, makeStyles } from '@/components/ui';
+import { formatAmount, formatDay, formatTime } from '@/components/format';
 import { displayAmount, transactionTitle } from '@/components/transaction-item';
-import { Button, ErrorText, figures, makeStyles, useColors } from '@/components/ui';
 import { useCategoryChange } from '@/components/use-category-change';
 import { whyLabel } from '@/components/why';
+import { confirmEntry, editEntry } from '@/lib/entries';
 import { listCategories, type CategoryNode } from '@/lib/categories';
-import { editEntry } from '@/lib/entries';
-import { toError } from '@/lib/errors';
-import { onLedgerChange } from '@/lib/events';
+import { homeCurrency } from '@/lib/home-currency';
 import { deleteTransaction, getTransaction, listAccountBalances, type AccountBalance, type TransactionRow } from '@/lib/ledger';
 import { itemsOnEntry, setEntryCategory, type ItemView } from '@/lib/shared';
+import { CategoryPicker } from '@/components/category-picker';
+import { getRule } from '@/lib/rules-store';
+import { useLedger } from '@/lib/use-ledger';
 
-const SOURCE_LABELS: Record<string, string> = {
+const KIND_LABELS = { expense: 'Money out', income: 'Money in', transfer: 'Transfer', adjustment: 'Adjustment', iou: 'Loan or repayment' } as const;
+
+const FIELD_LABELS: Record<UserSetField, string> = {
+  category: 'category',
+  counterparty: 'payee',
+  amount: 'amount',
+  account: 'account',
+  occurredAt: 'date',
+  note: 'note',
+  kind: 'type',
+};
+
+const SOURCE_BADGES: Record<string, string> = {
   sms: 'Bank SMS',
+  shortcut: 'Bank SMS',
   notification: 'UPI app',
+  app_payment: 'Paid in app',
   statement: 'Statement',
   manual: 'Added by you',
 };
 
 /**
- * LED-2, LED-8: one entry, with a line per field that opens just that field
- * to change it, where it came from, why it has its category (CAT-6), and
- * Delete. Decision 0026: the shared items it is the user's side of, and
- * Split, I lent it or Paid back for a plain payment. The history of changes
- * comes over from v1 later.
+ * LED-2, LED-8, CAT-6 (decision 0015): an entry on a money card, then one line
+ * per field (each opens a sheet for just that field), the things to do with
+ * it, and a short history of where it came from and who changed what.
  */
-export default function Entry() {
+export default function TransactionDetail() {
   const colors = useColors();
   const styles = useStyles();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const [row, setRow] = useState<TransactionRow | null | undefined>(undefined);
+  const { data: row } = useLedger(() => getTransaction(id), null as TransactionRow | null, 'entry');
+  const [rule, setRule] = useState<Rule | null>(null);
   const [editing, setEditing] = useState<EditField | null>(null);
-  const [picking, setPicking] = useState<'account' | null>(null);
-  const [accounts, setAccounts] = useState<AccountBalance[]>([]);
-  // CAT-3: a picked category counts against the rule that guessed, and offers a rule of its own.
-  const { picker, change: changeCategory } = useCategoryChange();
-  const [error, setError] = useState<string | null>(null);
+  const [pickingAccount, setPickingAccount] = useState(false);
+  const [accountChoices, setAccountChoices] = useState<AccountBalance[]>([]);
+  const [more, setMore] = useState(false);
+  const { picker, change } = useCategoryChange();
+  // A refund keeps the entry it gives money back for in categoryRuleId (LED-5).
+  const refundOf = row?.tx.categoryReason === 'refund' ? row.tx.categoryRuleId : null;
+  const ruleId = refundOf ? null : (row?.tx.categoryRuleId ?? null);
+
+  useEffect(() => {
+    if (ruleId) getRule(ruleId).then(setRule);
+    else setRule(null);
+  }, [ruleId]);
+
+  // Decision 0026: the shared items this entry is the user's side of.
   const [items, setItems] = useState<ItemView[]>([]);
   // An entry carrying shared items has people's legs besides its category; its category changes as a whole.
   const [splitCategories, setSplitCategories] = useState<CategoryNode[] | null>(null);
-
-  const load = useCallback(() => {
-    getTransaction(id).then(setRow, () => setRow(null));
-    itemsOnEntry(id).then(setItems, () => setItems([]));
-  }, [id]);
-
+  const rev = row?.tx.postings.map((p) => `${p.accountId}:${p.amount}`).join('|');
   useEffect(() => {
-    load();
-    return onLedgerChange(load);
-  }, [load]);
-
-  if (row === undefined) return <View style={styles.screen} />;
-  if (row === null) {
-    return (
-      <View style={[styles.screen, styles.container]}>
-        <Text style={styles.meta}>This entry was removed.</Text>
-      </View>
+    let live = true;
+    itemsOnEntry(id).then(
+      (found) => live && setItems(found),
+      () => live && setItems([]),
     );
-  }
+    return () => {
+      live = false;
+    };
+  }, [id, rev]);
 
+  if (!row) return null;
   const { tx } = row;
-  const transfer = tx.kind === 'transfer';
-  const own = ownLeg(row);
+  // A refund is money in that sits on a spending category.
+  const flow = tx.kind === 'income' && !refundOf ? 'income' : 'expense';
+  const userSet = USER_SET_FIELDS.filter((f) => tx.userSetFields.includes(f)).map((f) => FIELD_LABELS[f]);
+  const ruleText =
+    rule?.match.kind === 'pattern'
+      ? describePattern(rule.match, row.legs[0]?.accountName ?? null, (row.legs[0]?.currency as CurrencyCode | undefined) ?? homeCurrency())
+      : rule?.match.kind === 'rule'
+        ? (rule.match.merchant ?? rule.match.vpa ?? rule.match.keyword ?? '')
+        : null;
+
   const amount = displayAmount(row, colors);
-  // Only an entry with two postings can have its money changed here (LED-8).
-  const simple = tx.postings.length === 2;
-  // Money out can be split, lent or a repayment; money in a loan or a repayment.
+  const isTransfer = tx.kind === 'transfer';
+  const why = whyLabel(tx);
+  const accounts = [...row.legs].sort((a, b) => a.amount - b.amount).map((leg) => leg.accountName).join(' → ') || 'Paid by someone else';
+  // Decision 0026: an entry carrying shared items has legs for people besides its category.
+  const split = items.length > 0 || (tx.postings.length > 2 && tx.kind === 'expense');
+  const twoLegs = tx.postings.length === 2;
+  const own = ownLeg(row);
+  const foreign = foreignAmount(tx);
+  const firstSource = [...tx.sources].sort((a, b) => a.receivedAt.localeCompare(b.receivedAt))[0];
+  const badge = firstSource ? (SOURCE_BADGES[firstSource.kind] ?? 'Added') : null;
+  // Decision 0026: money out can be split, lent or a repayment; money in a loan or a repayment.
   const plainPayment = (tx.kind === 'expense' || tx.kind === 'income') && row.legs.length === 1;
   const out = plainPayment && row.legs[0]!.amount < 0;
-  const split = items.length > 0 || (tx.postings.length > 2 && tx.kind === 'expense');
   const canSplit = out && tx.kind === 'expense';
-  const canLend = plainPayment && !split && simple;
-
-  async function change(edit: Parameters<typeof editEntry>[1]) {
-    setError(null);
-    try {
-      await editEntry(tx.id, edit);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't save that on this phone. Try again.");
-    }
-  }
-
-  async function openAccounts() {
-    setAccounts(await listAccountBalances());
-    setPicking('account');
-  }
-
-  const openCategories = () => changeCategory(tx.id, tx.kind === 'income' ? 'income' : 'expense', tx.counterparty);
-
+  const canLend = plainPayment && !split && twoLegs;
+  const canRecur = tx.kind === 'expense' && row.legs.length === 1;
   async function openSplitCategories() {
-    const flow = tx.kind === 'income' ? 'income' : 'expense';
     setSplitCategories((await listCategories()).filter((c) => c.flow === flow));
   }
+  async function openAccounts() {
+    setAccountChoices(await listAccountBalances());
+    setPickingAccount(true);
+  }
+  const editCategory = () => (split ? void openSplitCategories() : change(tx.id, flow, tx.counterparty));
 
-  function confirmDelete() {
-    Alert.alert('Delete this entry?', 'Its account balance goes back to what it was without it.', [
+  function remove() {
+    setMore(false);
+    Alert.alert('Remove this entry?', 'It disappears from balances on all your devices. The message will not be imported again.', [
       { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: () => {
-          deleteTransaction(tx.id).then(() => router.back(), () => setError("Couldn't delete it on this phone. Try again."));
-        },
-      },
+      { text: 'Remove', style: 'destructive', onPress: () => deleteTransaction(tx.id).then(() => router.back()) },
     ]);
   }
 
-  const source = tx.sources[0];
   return (
-    <>
-      <ScrollView style={styles.screen} contentContainerStyle={styles.container}>
-        <View style={styles.summary}>
-          <Text style={styles.title} numberOfLines={2}>
-            {transactionTitle(row)}
-          </Text>
-          <Text style={[styles.amount, figures, { color: amount.color }]}>{amount.text}</Text>
-          {source && <Text style={styles.meta}>{SOURCE_LABELS[source.kind] ?? 'Added'}</Text>}
-        </View>
-
-        {simple && <Line icon="hash" label="Amount" value={amount.text} onPress={() => setEditing('amount')} />}
-        {!transfer && <Line icon="user" label="Payee" value={tx.counterparty ?? 'Add a payee'} onPress={() => setEditing('payee')} />}
-        {!transfer && simple && (
-          <Pressable accessibilityRole="button" accessibilityLabel={`Category: ${row.category?.name ?? 'none'}`} onPress={openCategories} style={({ pressed }) => [styles.line, pressed && styles.pressed]}>
-            <CategoryIcon category={row.category?.look ?? null} size={28} />
-            <View style={styles.lineText}>
-              <Text style={styles.label}>Category</Text>
-              <Text style={styles.value}>{row.category?.name ?? 'Pick a category'}</Text>
-              {whyLabel(tx) && <Text style={styles.label}>{whyLabel(tx)}</Text>}
-            </View>
-            <Feather name="chevron-right" size={18} color={colors.muted} />
-          </Pressable>
-        )}
-        {!transfer && !simple && items.length > 0 && (
-          <Line icon="tag" label="Category, your part" value={row.category?.name ?? 'Pick a category'} onPress={() => void openSplitCategories()} />
-        )}
-        {own && (
-          <Line
-            icon="credit-card"
-            label={transfer ? 'From' : own.amount < 0 ? 'Paid from' : 'Into'}
-            value={own.accountName}
-            onPress={simple ? () => void openAccounts() : undefined}
-          />
-        )}
-        {transfer && row.legs.find((l) => l.amount > 0) && <Line icon="arrow-right" label="To" value={row.legs.find((l) => l.amount > 0)!.accountName} />}
-        <Line icon="calendar" label="When" value={formatWhen(tx.occurredAt)} onPress={() => pickDateTime(tx.occurredAt, (at) => void change({ occurredAt: at }))} />
-        <Line icon="edit-3" label="Note" value={tx.note ?? 'Add a note'} onPress={() => setEditing('note')} />
-
-        {items.map((v) => (
-          <Line
-            key={v.id}
-            icon="users"
-            label={formatAmount(v.amount, v.currency)}
-            value={
-              v.kind === 'share'
-                ? `${v.personName}'s share`
-                : v.kind === 'loan'
-                  ? v.flow === 'to_them'
-                    ? `Lent to ${v.personName}`
-                    : `Borrowed from ${v.personName}`
-                  : v.flow === 'to_them'
-                    ? `Paid ${v.personName} back`
-                    : `${v.personName} paid you back`
-            }
-            onPress={() => router.push(`/item/${v.id}`)}
-          />
-        ))}
-        {canSplit && <Line icon="users" label="With others" value={split ? 'Split again' : 'Split'} onPress={() => router.push(`/split?from=${tx.id}`)} />}
-        {canLend && (
-          <Line icon="corner-up-right" label="With someone" value={out ? 'I lent it' : 'I borrowed it'} onPress={() => router.push(`/item/new?from=${tx.id}&kind=loan`)} />
-        )}
-        {canLend && (
-          <Line
-            icon="corner-down-left"
-            label="With someone"
-            value={out ? 'I paid back' : 'Paid me back'}
-            onPress={() => router.push(`/item/new?from=${tx.id}&kind=repayment`)}
-          />
-        )}
-
-        {error && <ErrorText>{error}</ErrorText>}
-        <View style={styles.actions}>
-          <Button title="Delete entry" variant="secondary" onPress={confirmDelete} />
-        </View>
-      </ScrollView>
-
-      <EditFieldSheet row={row} field={editing} onClose={() => setEditing(null)} />
-      <AccountPicker
-        visible={picking === 'account'}
-        title={transfer ? 'From' : own && own.amount < 0 ? 'Paid from' : 'Into'}
-        accounts={accounts.filter((b) => !own || b.account.currency === own.currency)}
-        exclude={own ? [own.accountId] : []}
-        onPick={(b) => {
-          setPicking(null);
-          void change({ accountId: b.account.id });
+    <ScrollView contentContainerStyle={styles.container}>
+      <Stack.Screen
+        options={{
+          title: '',
+          headerRight: () => (
+            <Pressable accessibilityRole="button" accessibilityLabel="More" hitSlop={8} onPress={() => setMore(true)} style={styles.moreButton}>
+              <Feather name="more-vertical" size={20} color={colors.text} />
+            </Pressable>
+          ),
         }}
-        onClose={() => setPicking(null)}
       />
+      {picker}
+
+      <Pressable accessibilityRole="button" accessibilityLabel="Change the payee" disabled={isTransfer} onPress={() => setEditing('payee')}>
+        <MoneyCard style={styles.hero}>
+          <View style={styles.heroTop}>
+            {isTransfer ? (
+              <View style={styles.transferIcon}>
+                <Feather name="repeat" size={20} color={colors.heroText} />
+              </View>
+            ) : row.category ? (
+              <CategoryIcon category={row.category.look} size={44} />
+            ) : (
+              <Initial name={transactionTitle(row)} size={44} />
+            )}
+            <View style={styles.grow}>
+              <Text style={styles.heroTitle} numberOfLines={2}>
+                {transactionTitle(row)}
+              </Text>
+              <Text style={styles.heroMuted} numberOfLines={1}>
+                {isTransfer ? accounts : own ? `${own.amount < 0 ? 'From' : 'Into'} ${own.accountName}` : accounts}
+              </Text>
+            </View>
+            {badge && <Text style={styles.badge}>{badge}</Text>}
+          </View>
+          <Text style={[styles.heroAmount, amount.color === colors.primary && { color: colors.heroAccent }]}>{amount.text}</Text>
+          <Text style={styles.heroMuted}>
+            {KIND_LABELS[tx.kind]} · {formatDay(tx.occurredAt)}, {formatTime(tx.occurredAt)}
+          </Text>
+        </MoneyCard>
+      </Pressable>
+
+      {tx.status === 'pending' && (
+        <View style={styles.banner}>
+          <Text style={styles.bannerText}>{tx.reviewReason ? REVIEW_REASON_LABELS[tx.reviewReason] : 'Waiting for review'}</Text>
+          <Button title="Confirm" onPress={() => confirmEntry(tx.id)} />
+        </View>
+      )}
+
+      <Card>
+        {!isTransfer && (
+          <Line
+            label="Category"
+            value={row.category?.name ?? 'Pick a category'}
+            warn={!row.category}
+            note={row.category && why ? `${why}${ruleText ? `: ${ruleText}` : ''}` : undefined}
+            onPress={editCategory}
+            first
+          />
+        )}
+        {refundOf && <Line label="Refund of" value="The earlier payment" icon="chevron-right" onPress={() => router.push(`/transaction/${refundOf}`)} />}
+        {!isTransfer && <Line label="Payee" value={tx.counterparty?.trim() || transactionTitle(row)} onPress={() => setEditing('payee')} />}
+        <Line
+          label={isTransfer ? 'From account' : 'Account'}
+          value={isTransfer ? accounts : (own?.accountName ?? accounts)}
+          first={isTransfer}
+          onPress={twoLegs ? () => void openAccounts() : undefined}
+        />
+        <Line label="When" value={`${formatDay(tx.occurredAt)} · ${formatTime(tx.occurredAt)}`} onPress={() => pickDateTime(tx.occurredAt, (at) => void editEntry(tx.id, { occurredAt: at }).catch((e: unknown) => Alert.alert("Couldn't change the date", String(e instanceof Error ? e.message : e))))} />
+        <Line label="Note" value={tx.note ?? 'Add a note'} muted={!tx.note} onPress={() => setEditing('note')} />
+        {twoLegs && <Line label="Amount" value={formatAmount(Math.abs(own?.amount ?? 0), (own?.currency as CurrencyCode | undefined) ?? homeCurrency())} onPress={() => setEditing('amount')} />}
+        {foreign && (
+          // CAP-10: the bank sent a foreign amount; the rupee figure is the day's rate until the statement arrives.
+          <Line
+            label={isEstimated(tx) ? 'Paid abroad, estimated rate' : 'Paid abroad'}
+            value={formatAmount(foreign.amount, foreign.currency)}
+          />
+        )}
+      </Card>
+
+      {items.length > 0 && (
+        <Card>
+          {items.map((v, i) => (
+            <Pressable
+              key={v.id}
+              accessibilityRole="button"
+              onPress={() => router.push(`/item/${v.id}`)}
+              style={({ pressed }) => [styles.itemRow, i > 0 && styles.itemDivided, pressed && { opacity: 0.6 }]}
+            >
+              <Feather name="users" size={18} color={colors.secondary} />
+              <Text style={styles.itemText} numberOfLines={2}>
+                {v.kind === 'share' ? `${v.personName}'s share` : v.kind === 'loan' ? (v.flow === 'to_them' ? `Lent to ${v.personName}` : `Borrowed from ${v.personName}`) : v.flow === 'to_them' ? `Paid ${v.personName} back` : `${v.personName} paid you back`}
+              </Text>
+              <Text style={styles.itemAmount}>{formatAmount(v.amount, v.currency)}</Text>
+            </Pressable>
+          ))}
+        </Card>
+      )}
+
+      {(canSplit || canRecur || canLend) && (
+        <View style={styles.actions}>
+          {canSplit && <Action icon="users" title={split ? 'Split again' : 'Split'} onPress={() => router.push(`/split?from=${tx.id}`)} />}
+          {canRecur && <Action icon="repeat" title="Recurring" onPress={() => router.push(`/recurring/new?from=${tx.id}`)} />}
+          {canLend && <Action icon="corner-up-right" title={out ? 'I lent it' : 'I borrowed it'} onPress={() => router.push(`/item/new?from=${tx.id}&kind=loan`)} />}
+          {canLend && <Action icon="corner-down-left" title={out ? 'I paid back' : 'Paid me back'} onPress={() => router.push(`/item/new?from=${tx.id}&kind=repayment`)} />}
+        </View>
+      )}
+
       <CategoryPicker
         visible={splitCategories !== null}
         categories={splitCategories ?? []}
         onPick={(node) => {
           setSplitCategories(null);
-          setEntryCategory(tx.id, node.id).catch((e) => setError(toError(e).message));
+          setEntryCategory(tx.id, node.id).catch((e: unknown) => Alert.alert("Couldn't change it", String(e instanceof Error ? e.message : e)));
         }}
         onClose={() => setSplitCategories(null)}
       />
-      {picker}
-    </>
+
+      <Text style={styles.section}>HISTORY</Text>
+      <View style={styles.timeline}>
+        {[...tx.sources]
+          .sort((a, b) => a.receivedAt.localeCompare(b.receivedAt))
+          .map((s) => (
+            <SourceStep key={s.id} source={s} currency={(own?.currency as CurrencyCode | undefined) ?? homeCurrency()} />
+          ))}
+        {why && !isTransfer && <Step icon="tag" title={`Category: ${why.charAt(0).toLowerCase()}${why.slice(1)}`} detail={ruleText || undefined} />}
+        {userSet.length > 0 && <Step icon="edit-3" title={`You set the ${userSet.join(', ')}`} detail="Automation won't change what you set" last />}
+      </View>
+
+      <EditFieldSheet row={row} field={editing} onClose={() => setEditing(null)} />
+      <AccountPicker
+        visible={pickingAccount}
+        title={isTransfer ? 'From account' : 'Account'}
+        accounts={accountChoices}
+        onPick={(picked) => {
+          setPickingAccount(false);
+          editEntry(tx.id, { accountId: picked.account.id }).catch((e: unknown) => Alert.alert("Couldn't change the account", String(e instanceof Error ? e.message : e)));
+        }}
+        onClose={() => setPickingAccount(false)}
+      />
+      <Sheet visible={more} onClose={() => setMore(false)}>
+        <MenuItem icon="trash-2" title="Remove entry" danger onPress={remove} />
+      </Sheet>
+    </ScrollView>
   );
 }
 
-function Line(props: { icon: ComponentProps<typeof Feather>['name']; label: string; value: string; onPress?: () => void }) {
+type FeatherName = React.ComponentProps<typeof Feather>['name'];
+
+function Line(props: { label: string; value: string; note?: string; muted?: boolean; warn?: boolean; first?: boolean; icon?: FeatherName; onPress?: () => void }) {
   const colors = useColors();
   const styles = useStyles();
   return (
     <Pressable
       accessibilityRole={props.onPress ? 'button' : undefined}
-      accessibilityLabel={`${props.label}: ${props.value}`}
-      onPress={props.onPress}
+      accessibilityLabel={props.onPress ? `${props.label}: ${props.value}. Change` : undefined}
       disabled={!props.onPress}
-      style={({ pressed }) => [styles.line, pressed && styles.pressed]}
+      onPress={props.onPress}
+      style={({ pressed }) => [styles.row, !props.first && styles.divided, pressed && styles.pressed]}
     >
-      <View style={styles.lineIcon}>
-        <Feather name={props.icon} size={16} color={colors.muted} />
+      <Text style={styles.lineLabel}>{props.label}</Text>
+      <View style={styles.grow}>
+        <Text style={[styles.rowValue, props.muted && styles.mutedValue, props.warn && styles.warnValue]}>{props.value}</Text>
+        {props.note && <Text style={styles.small}>{props.note}</Text>}
       </View>
-      <View style={styles.lineText}>
-        <Text style={styles.label}>{props.label}</Text>
-        <Text style={styles.value}>{props.value}</Text>
+      {props.onPress && <Feather name={props.icon ?? 'edit-2'} size={15} color={colors.muted} />}
+    </Pressable>
+  );
+}
+
+function Action({ icon, title, onPress }: { icon: FeatherName; title: string; onPress: () => void }) {
+  const colors = useColors();
+  const styles = useStyles();
+  return (
+    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [styles.action, pressed && styles.pressed]}>
+      <Feather name={icon} size={16} color={colors.text} />
+      <Text style={styles.actionText} numberOfLines={1}>
+        {title}
+      </Text>
+    </Pressable>
+  );
+}
+
+function MenuItem({ icon, title, danger, onPress }: { icon: FeatherName; title: string; danger?: boolean; onPress: () => void }) {
+  const colors = useColors();
+  const styles = useStyles();
+  return (
+    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [styles.menuItem, pressed && styles.pressed]}>
+      <Feather name={icon} size={20} color={danger ? colors.danger : colors.text} />
+      <Text style={[styles.menuText, danger && { color: colors.danger }]}>{title}</Text>
+    </Pressable>
+  );
+}
+
+function Step({ icon, title, detail, last, children }: { icon: FeatherName; title: string; detail?: string; last?: boolean; children?: React.ReactNode }) {
+  const colors = useColors();
+  const styles = useStyles();
+  return (
+    <View style={styles.step}>
+      <View style={styles.stepRail}>
+        <View style={styles.stepDot}>
+          <Feather name={icon} size={12} color={colors.primary} />
+        </View>
+        {!last && <View style={styles.stepLine} />}
       </View>
-      {props.onPress && <Feather name="chevron-right" size={18} color={colors.muted} />}
+      <View style={[styles.grow, styles.stepBody]}>
+        <Text style={styles.stepTitle}>{title}</Text>
+        {detail && <Text style={styles.small}>{detail}</Text>}
+        {children}
+      </View>
+    </View>
+  );
+}
+
+/** Where the entry came from. Tapping an SMS shows what it said; its text never leaves the phone. */
+function SourceStep({ source, currency }: { source: LedgerSource; currency: CurrencyCode }) {
+  const styles = useStyles();
+  const [open, setOpen] = useState(false);
+  const fields = source.parsedFields as { template?: string; reference?: string | null; amount?: number; counterparty?: string | null };
+  const title =
+    source.kind === 'sms' || source.kind === 'shortcut'
+      ? `${source.sender ? `${source.sender} ` : 'Bank '}SMS read`
+      : source.kind === 'notification'
+        ? `${source.sender ?? 'App'} notification read`
+        : source.kind === 'manual'
+          ? 'You added it'
+          : source.kind === 'statement'
+            ? 'From a bank statement'
+            : `From ${source.kind.replace(/_/g, ' ')}`;
+  const detail = [
+    `${formatDay(source.receivedAt)}, ${formatTime(source.receivedAt)}`,
+    source.kind === 'sms' ? 'the text stays on this phone' : null,
+    source.kind !== 'manual' ? `${Math.round(source.confidence * 100)}% sure` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const expandable = source.kind !== 'manual';
+  return (
+    <Pressable accessibilityRole={expandable ? 'button' : undefined} accessibilityState={expandable ? { expanded: open } : undefined} disabled={!expandable} onPress={() => setOpen(!open)}>
+      <Step icon={source.kind === 'manual' ? 'plus' : 'message-circle'} title={title} detail={detail}>
+        {open && (
+          <View style={styles.sourceMore}>
+            {/* LED-8: what the message said, even after the user edited the entry. */}
+            <Text style={styles.small}>
+              Read as {typeof fields.amount === 'number' ? formatMoney(fields.amount, currency) : '?'}
+              {fields.counterparty ? ` · ${fields.counterparty}` : ''}
+              {fields.template ? ` · by ${fields.template}` : ''}
+              {fields.reference ? ` · ref ${fields.reference}` : ''}
+            </Text>
+            {source.rawText && (
+              <Text selectable style={styles.raw}>
+                {source.rawText}
+              </Text>
+            )}
+          </View>
+        )}
+      </Step>
     </Pressable>
   );
 }
 
 const useStyles = makeStyles((colors) => ({
-  screen: { flex: 1, backgroundColor: colors.background },
-  container: { padding: 16, paddingBottom: 48, gap: 4 },
-  summary: { alignItems: 'center', gap: 4, paddingVertical: 16 },
-  title: { fontSize: 17, fontWeight: '600', color: colors.text, textAlign: 'center' },
-  amount: { fontSize: 32, fontWeight: '700' },
-  meta: { fontSize: 13, color: colors.muted },
-  line: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingHorizontal: 4, borderRadius: 12 },
+  container: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 48, gap: 14 },
+  moreButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  hero: { gap: 10 },
+  heroTop: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  transferIcon: { width: 44, height: 44, borderRadius: 13, backgroundColor: colors.heroTrack, alignItems: 'center', justifyContent: 'center' },
+  heroTitle: { fontSize: 17, fontWeight: '600', color: colors.heroText },
+  heroMuted: { fontSize: 13, color: colors.heroMuted, marginTop: 2 },
+  badge: { fontSize: 11, fontWeight: '600', color: colors.heroAccent, backgroundColor: colors.heroPill, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 10, overflow: 'hidden' },
+  heroAmount: { fontSize: 40, fontWeight: '700', letterSpacing: -1, color: colors.heroText, ...figures },
+  small: { fontSize: 12, color: colors.muted, marginTop: 2, lineHeight: 17 },
+  banner: { padding: 16, borderRadius: radius.lg, backgroundColor: colors.warningSurface, gap: 12 },
+  bannerText: { fontSize: 14, fontWeight: '500', color: colors.text },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52, paddingHorizontal: 16, paddingVertical: 12 },
+  divided: { borderTopWidth: 1, borderTopColor: colors.divider },
   pressed: { backgroundColor: colors.pressed },
-  lineIcon: { width: 28, alignItems: 'center' },
-  lineText: { flex: 1, minWidth: 0 },
-  label: { fontSize: 12, color: colors.muted },
-  value: { fontSize: 15, color: colors.text },
-  actions: { marginTop: 24 },
+  grow: { flex: 1, minWidth: 0 },
+  lineLabel: { width: 76, fontSize: 13, color: colors.muted },
+  rowValue: { fontSize: 15, fontWeight: '500', color: colors.text },
+  mutedValue: { fontWeight: '400', color: colors.muted },
+  warnValue: { color: colors.warning, fontWeight: '600' },
+  actions: { flexDirection: 'row', gap: 8 },
+  itemRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52, paddingHorizontal: 16, paddingVertical: 10 },
+  itemDivided: { borderTopWidth: 1, borderTopColor: colors.divider },
+  itemText: { flex: 1, fontSize: 14, color: colors.text },
+  itemAmount: { fontSize: 14, fontWeight: '600', color: colors.text, fontVariant: ['tabular-nums'] },
+  action: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    minHeight: 44,
+    paddingHorizontal: 8,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  actionText: { fontSize: 13, fontWeight: '600', color: colors.text },
+  section: { fontSize: 13, fontWeight: '700', color: colors.muted, letterSpacing: 0.3, marginTop: 4 },
+  timeline: { paddingLeft: 2 },
+  step: { flexDirection: 'row', gap: 12 },
+  stepRail: { alignItems: 'center', width: 24 },
+  stepDot: { width: 24, height: 24, borderRadius: 12, backgroundColor: colors.primarySurface, alignItems: 'center', justifyContent: 'center' },
+  stepLine: { flex: 1, width: 2, minHeight: 12, backgroundColor: colors.divider, marginVertical: 2 },
+  stepBody: { paddingBottom: 14 },
+  stepTitle: { fontSize: 14, fontWeight: '500', color: colors.text, marginTop: 2 },
+  sourceMore: { marginTop: 6, gap: 6 },
+  raw: { fontSize: 13, color: colors.text, lineHeight: 19, padding: 10, borderRadius: radius.sm, backgroundColor: colors.subtle },
+  detailsToggle: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 44 },
+  detailsText: { fontSize: 13, color: colors.muted },
+  postings: { padding: 16, gap: 8 },
+  posting: { flexDirection: 'row', justifyContent: 'space-between', gap: 12 },
+  postingText: { fontSize: 14, color: colors.text, flex: 1 },
+  postingAmount: { fontSize: 14, color: colors.text, ...figures },
+  menuItem: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 52, paddingHorizontal: 4 },
+  menuText: { fontSize: 15, fontWeight: '500', color: colors.text },
 }));

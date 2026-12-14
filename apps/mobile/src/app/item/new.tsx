@@ -301,50 +301,55 @@ export default function NewItem() {
         })}
       </ScrollView>
 
-      <View style={styles.actions}>
-        {actions.map((a) => {
-          const on = a === action;
-          return (
-            <Pressable
-              key={a}
-              accessibilityRole="radio"
-              accessibilityState={{ selected: on }}
-              onPress={() => {
-                setAction(a);
-                setError(null);
-              }}
-              style={styles.action}
-            >
-              <View style={[styles.actionIcon, on && styles.actionIconOn]}>
-                <Feather name={ACTIONS[a].icon} size={20} color={on ? colors.primary : colors.text} />
-              </View>
-              <Text style={[styles.actionLabel, on && styles.actionLabelOn]} numberOfLines={1}>
-                {ACTIONS[a].label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      {/* While the keyboard is up for "What for", the choice of action steps aside so the note never slides under the chips. */}
+      {!typing && (
+        <>
+          <View style={styles.actions}>
+            {actions.map((a) => {
+              const on = a === action;
+              return (
+                <Pressable
+                  key={a}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: on }}
+                  onPress={() => {
+                    setAction(a);
+                    setError(null);
+                  }}
+                  style={styles.action}
+                >
+                  <View style={[styles.actionIcon, on && styles.actionIconOn]}>
+                    <Feather name={ACTIONS[a].icon} size={20} color={on ? colors.primary : colors.text} />
+                  </View>
+                  <Text style={[styles.actionLabel, on && styles.actionLabelOn]} numberOfLines={1}>
+                    {ACTIONS[a].label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
 
-      {action === 'back' && !fromTx ? (
-        <View style={styles.segment}>
-          {(['to_me', 'to_them'] as const).map((f) => (
-            <Pressable key={f} accessibilityRole="radio" accessibilityState={{ selected: flowBack === f }} onPress={() => setBackFlow(f)} style={[styles.segmentItem, flowBack === f && styles.segmentOn]}>
-              <Text style={[styles.segmentText, flowBack === f && styles.segmentTextOn]}>{f === 'to_me' ? 'They paid me' : 'I paid them'}</Text>
+          {action === 'back' && !fromTx ? (
+            <View style={styles.segment}>
+              {(['to_me', 'to_them'] as const).map((f) => (
+                <Pressable key={f} accessibilityRole="radio" accessibilityState={{ selected: flowBack === f }} onPress={() => setBackFlow(f)} style={[styles.segmentItem, flowBack === f && styles.segmentOn]}>
+                  <Text style={[styles.segmentText, flowBack === f && styles.segmentTextOn]}>{f === 'to_me' ? 'They paid me' : 'I paid them'}</Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : (
+            <Text style={styles.meaning}>{meaning[action]}</Text>
+          )}
+          {!fromTx && (
+            <Pressable
+              accessibilityRole="link"
+              onPress={() => router.replace(paidByThem && personId ? `/split?person=${personId}&payer=${personId}` : splitHref)}
+              hitSlop={6}
+            >
+              <Text style={styles.splitLink}>{paidByThem && personId && short ? `Split a bill ${short} paid` : 'Split a bill you paid'}</Text>
             </Pressable>
-          ))}
-        </View>
-      ) : (
-        <Text style={styles.meaning}>{meaning[action]}</Text>
-      )}
-      {!fromTx && (
-        <Pressable
-          accessibilityRole="link"
-          onPress={() => router.replace(paidByThem && personId ? `/split?person=${personId}&payer=${personId}` : splitHref)}
-          hitSlop={6}
-        >
-          <Text style={styles.splitLink}>{paidByThem && personId && short ? `Split a bill ${short} paid` : 'Split a bill you paid'}</Text>
-        </Pressable>
+          )}
+        </>
       )}
 
       <View style={styles.amountBox}>
@@ -467,7 +472,7 @@ const useStyles = makeStyles((colors) => ({
   segmentText: { fontSize: 13, fontWeight: '600', color: colors.muted },
   segmentTextOn: { color: colors.onInk },
   splitLink: { fontSize: 12, color: colors.primary, textAlign: 'center', marginTop: 4 },
-  amountBox: { flex: 1, minHeight: 80, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, gap: 8 },
+  amountBox: { flexGrow: 1, flexShrink: 0, minHeight: 80, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, gap: 8 },
   amount: { fontSize: 48, fontWeight: '700', letterSpacing: -1.5, color: colors.text, ...figures },
   amountEmpty: { color: colors.placeholder },
   hint: { fontSize: 12, color: colors.muted },

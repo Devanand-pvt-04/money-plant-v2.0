@@ -222,6 +222,13 @@ export async function listTransactions(range: { from: string; to: string }): Pro
   return withLegs(loadTransactions(db, rows));
 }
 
+/** The newest `limit` entries, for Home (HOME-1). */
+export async function listLatestTransactions(limit: number): Promise<TransactionRow[]> {
+  const db = await getDb();
+  const rows = db.select().from(transactions).where(isNull(transactions.deletedAt)).orderBy(desc(transactions.occurredAt)).limit(limit).all();
+  return withLegs(loadTransactions(db, rows));
+}
+
 /**
  * One account's entries newest first between `from` (inclusive) and `to`
  * (exclusive), as ISO times, for its page (LED-7).

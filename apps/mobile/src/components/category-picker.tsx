@@ -1,19 +1,24 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { FlatList, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
 import type { CategoryFlow } from '@money-plant/categoriser';
 import { wantIcon } from '@/lib/ai-icons';
 import { createCategory, flatten, listCategories, type CategoryNode } from '@/lib/categories';
 import { toError } from '@/lib/errors';
+import { kvGet, kvSet } from '@/lib/kv';
 import { CategoryIcon } from './category-icon';
 import { Sheet } from './sheet';
 import { Button, Chip, Chips, ErrorText, Field, makeStyles, radius, useColors } from './ui';
 
+/** The user's latest picks, newest first, kept on this phone. */
+const RECENT_KEY = 'picker.recentCategories';
+const RECENT_SHOWN = 4;
+
 const FLOW_LABELS: Record<CategoryFlow, string> = { expense: 'Spending', moved: 'Not spending', income: 'Income' };
 
 /**
- * NAV-2: pick a category, with search. Sub-categories show under their
- * parent. "New category" at the end makes one without leaving the screen and
+ * NAV-2: pick a category, with search. Recent picks come first, then every
+ * category with sub-categories under their parent. "New category" at the end makes one without leaving the screen and
  * picks it; screens that only choose among existing ones turn it off.
  */
 export function CategoryPicker(props: {
@@ -28,7 +33,16 @@ export function CategoryPicker(props: {
   const styles = useStyles();
   const [query, setQuery] = useState('');
   const [creating, setCreating] = useState(false);
+  const [recentIds, setRecentIds] = useState<string[]>([]);
   const allowCreate = props.allowCreate ?? true;
+
+  useEffect(() => {
+    if (!props.visible) return;
+    kvGet(RECENT_KEY).then(
+      (value) => setRecentIds(value ? (JSON.parse(value) as string[]) : []),
+      () => setRecentIds([]),
+    );
+  }, [props.visible]);
   const q = query.trim().toLowerCase();
   const rows = props.categories
     .flatMap((root) => [root, ...root.children])
@@ -37,6 +51,22 @@ export function CategoryPicker(props: {
   // A new category can go in any group the list offers; Uncategorised can't hold one.
   const parents = props.categories.filter((c) => !c.system && c.parentId === null);
   const flows = (Object.keys(FLOW_LABELS) as CategoryFlow[]).filter((f) => props.categories.some((c) => c.flow === f));
+
+  const byId = new Map(flatten(props.categories).map((c) => [c.id, c]));
+  const recent = q
+    ? []
+    : recentIds
+        .map((id) => byId.get(id))
+        .filter((c): c is CategoryNode => !!c)
+        .slice(0, RECENT_SHOWN);
+
+  function pick(node: CategoryNode) {
+    const next = [node.id, ...recentIds.filter((id) => id !== node.id)].slice(0, 12);
+    setRecentIds(next);
+    kvSet(RECENT_KEY, JSON.stringify(next)).catch(() => {});
+    setQuery('');
+    props.onPick(node);
+  }
 
   function close() {
     setQuery('');
@@ -48,7 +78,7 @@ export function CategoryPicker(props: {
     const made = flatten(await listCategories()).find((c) => c.id === id);
     setQuery('');
     setCreating(false);
-    if (made) props.onPick(made);
+    if (made) pick(made);
     else props.onClose();
   }
 
@@ -84,14 +114,29 @@ export function CategoryPicker(props: {
         data={rows}
         keyExtractor={(c) => c.id}
         keyboardShouldPersistTaps="handled"
+        ListHeaderComponent={
+          recent.length > 0 ? (
+            <View>
+              <Text style={styles.section}>Recent</Text>
+              <View style={styles.recent}>
+                {recent.map((c) => (
+                  <Pressable key={c.id} accessibilityRole="button" onPress={() => pick(c)} style={({ pressed }) => [styles.tile, pressed && styles.pressed]}>
+                    <CategoryIcon category={c} size={36} />
+                    <Text style={styles.tileText} numberOfLines={1}>
+                      {c.name}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+              <Text style={styles.section}>All</Text>
+            </View>
+          ) : undefined
+        }
         renderItem={({ item }) => (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={item.parent ? `${item.parent.name}, ${item.name}` : item.name}
-            onPress={() => {
-              setQuery('');
-              props.onPick(item);
-            }}
+            onPress={() => pick(item)}
             style={({ pressed }) => [styles.row, item.parentId !== null && styles.child, pressed && styles.pressed]}
           >
             <CategoryIcon category={item} size={item.parentId ? 28 : 32} />
@@ -213,6 +258,17 @@ export function NewCategory(props: {
 }
 
 const useStyles = makeStyles((colors) => ({
+  section: { fontSize: 12, fontWeight: '600', color: colors.muted, marginTop: 8, marginBottom: 6, marginHorizontal: 4 },
+  recent: { flexDirection: 'row', gap: 8 },
+  tile: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    borderRadius: radius.md,
+    backgroundColor: colors.subtle,
+  },
+  tileText: { fontSize: 12, color: colors.text, maxWidth: '90%' },
   search: {
     flexDirection: 'row',
     alignItems: 'center',

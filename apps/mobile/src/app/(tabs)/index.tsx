@@ -1,150 +1,171 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback } from 'react';
 import { AppState, Platform, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Feather from '@expo/vector-icons/Feather';
-import { Avatar, useMe } from '@/components/avatar';
-import { formatAmount, formatSummary } from '@/components/format';
-import { OfflineNote } from '@/components/offline-note';
+import { formatMonth, formatAmount, reviewTime, formatSummary } from '@/components/format';
 import { SetupCard } from '@/components/setup-card';
 import { TransactionItem } from '@/components/transaction-item';
-import { Button, SectionTitle, figures, makeStyles, radius, useColors } from '@/components/ui';
-import { onLedgerChange } from '@/lib/events';
-import { countPending, listTransactions, type TransactionRow } from '@/lib/ledger';
+import { Avatar, useMe } from '@/components/avatar';
+import { OfflineNote } from '@/components/offline-note';
+import { ErrorText, MoneyCard, ProgressBar, figures, radius, useColors, makeStyles } from '@/components/ui';
+import { gapIsDue } from '@/lib/cards';
+import { ensureDefaultCategories } from '@/lib/categories';
+import { currentMonth, incomeThisMonth, monthOverview, type BudgetLine } from '@/lib/budgets';
+import { hasImportedInbox } from '@/lib/capture';
+import { countPending, listAccountBalances, listLatestTransactions, type AccountBalance, type TransactionRow } from '@/lib/ledger';
+import { displayName } from '@/lib/me';
+import { owedSummary, type OwedSummary } from '@/lib/shared';
+import { catchUpDue, usePullToRefresh } from '@/lib/use-sync';
 import { captureQuestions } from '@/lib/senders';
 import { setupState, type SetupState } from '@/lib/setup';
-import { owedSummary, type OwedSummary } from '@/lib/shared';
-import { useSync } from '@/lib/use-sync';
+import { useLedger } from '@/lib/use-ledger';
 import { dueDayLabel, dueSoon, weekAhead, type DueItem } from '@/lib/week';
+import { hasSmsPermission, isSmsReaderAvailable } from '../../../modules/sms-reader';
 
-/** How far back Home looks for the latest entries. */
-const RECENT_DAYS = 30;
-const RECENT_COUNT = 5;
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+let categoriesReady = false;
+
+async function loadHome() {
+  if (!categoriesReady) {
+    await ensureDefaultCategories();
+    categoriesReady = true;
+  }
+  const month = currentMonth();
+  const [balances, pending, imported, overview, income, week, recent, owed, setup] = await Promise.all([
+    listAccountBalances(),
+    // LED-6: entries waiting for a look, and senders waiting for their account.
+    Promise.all([countPending(), captureQuestions().then((q) => q.senders.length, () => 0)]).then(([a, b]) => a + b),
+    hasImportedInbox(),
+    monthOverview(month),
+    incomeThisMonth(month),
+    weekAhead(),
+    listLatestTransactions(3),
+    owedSummary(),
+    setupState().catch(() => null),
+  ]);
+  return { balances, pending, imported, month: overview.overall, outside: overview.outside, elapsed: overview.elapsed, income, week, recent, owed, setup };
+}
 
 function greeting(now: Date): string {
   const hour = now.getHours();
   return hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
 }
 
-/**
- * HOME-1, a first version: a quick way to add an entry (and, on Android, to
- * scan and pay: PAY-1), what needs a look in
- * Review, the optional setup steps (ACC-10), what is due this week, the latest
- * entries, and what is owed with people. The month's budget joins as budgets
- * move over from v1. The avatar opens Settings.
- */
+/** HOME-1: is this month on track, what needs a look, and what's coming up (decision 0015). */
 export default function Home() {
   const colors = useColors();
   const styles = useStyles();
-  const [recent, setRecent] = useState<TransactionRow[]>([]);
-  const [waiting, setWaiting] = useState(0);
-  const [owed, setOwed] = useState<OwedSummary | null>(null);
-  const [week, setWeek] = useState<DueItem[] | null>(null);
-  const [setup, setSetup] = useState<SetupState | null>(null);
-  const { sync, refresh, refreshing, syncError } = useSync();
+  const insets = useSafeAreaInsets();
+  const { data, reload } = useLedger(
+    loadHome,
+    {
+      balances: [] as AccountBalance[],
+      pending: 0,
+      imported: true,
+      month: null as BudgetLine | null,
+      outside: 0,
+      elapsed: 0,
+      income: 0,
+      week: { days: [] as string[], items: [] as DueItem[] },
+      recent: [] as TransactionRow[],
+      owed: null as OwedSummary | null,
+      setup: null as SetupState | null,
+    },
+    'home',
+  );
   const me = useMe();
+  const { refreshing, onRefresh, error } = usePullToRefresh(reload);
 
-  const load = useCallback(() => {
-    const now = new Date();
-    const from = new Date(now.getTime() - RECENT_DAYS * 86_400_000);
-    // A minute ahead, so an entry saved just now is in range.
-    const to = new Date(now.getTime() + 60_000);
-    listTransactions({ from: from.toISOString(), to: to.toISOString() }).then((rows) => setRecent(rows.slice(0, RECENT_COUNT)), () => {});
-    // LED-6: entries waiting for a look, and senders waiting for their account.
-    Promise.all([countPending(), captureQuestions()]).then(([pending, questions]) => setWaiting(pending + questions.senders.length), () => {});
-    owedSummary().then(setOwed, () => {});
-    weekAhead().then((w) => setWeek(w.items), () => {});
-  }, []);
-
-  const loadSetup = useCallback(() => {
-    setupState().then(setSetup, () => setSetup(null));
-  }, []);
-
-  // A setup step can be done elsewhere (a budget, an invite) or in Android
-  // settings (payment alerts), so the card is checked again on coming back.
   useFocusEffect(
     useCallback(() => {
-      loadSetup();
+      const catchUp = () => {
+        if (catchUpDue()) void onRefresh();
+      };
+      catchUp();
       const subscription = AppState.addEventListener('change', (state) => {
-        if (state === 'active') loadSetup();
+        if (state === 'active') catchUp();
       });
       return () => subscription.remove();
-    }, [loadSetup]),
+    }, [onRefresh]),
   );
 
-  useEffect(() => {
-    load();
-    // Opening the app brings in what changed on the user's other phones.
-    void sync();
-    return onLedgerChange(load);
-  }, [load, sync]);
+  const smsReady = !isSmsReaderAvailable || (hasSmsPermission() && data.imported);
+  const now = new Date();
+  const flagged = data.balances.filter((b) => gapIsDue(b)).length;
 
   return (
-    <SafeAreaView style={styles.safe} edges={['top']}>
+    <View style={styles.screen}>
       <ScrollView
-        contentContainerStyle={styles.container}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} colors={[colors.primary]} />}
+        contentContainerStyle={[styles.container, { paddingTop: insets.top + 20 }]}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} progressViewOffset={insets.top} />}
       >
-        <View style={styles.header}>
-          <Text style={styles.title}>{greeting(new Date())}</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="Settings" hitSlop={8} onPress={() => router.push('/settings')}>
+        <View style={styles.between}>
+          <View style={styles.headerText}>
+            <Text style={styles.date}>
+              {DAYS[now.getDay()]}, {now.getDate()} {MONTHS[now.getMonth()]}
+            </Text>
+            <Text style={styles.hello} numberOfLines={1}>
+              {greeting(now)}
+              {me?.name ? `, ${displayName(me).split(' ')[0]}` : ''}
+            </Text>
+          </View>
+          <Pressable accessibilityRole="button" accessibilityLabel="Profile and settings" hitSlop={8} onPress={() => router.push('/settings')}>
             <Avatar me={me} />
           </Pressable>
         </View>
-        <OfflineNote />
-        {syncError && <Text style={styles.note}>{syncError}</Text>}
 
-        <View style={styles.actions}>
-          <View style={styles.action}>
-            <Button title="Add entry" onPress={() => router.push('/quick-add')} />
-          </View>
-          {Platform.OS === 'android' && (
-            <View style={styles.action}>
-              <Button title="Scan & pay" variant="secondary" onPress={() => router.push('/pay')} />
-            </View>
-          )}
-        </View>
-
-        {waiting > 0 && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`Review, ${waiting} waiting`}
-            onPress={() => router.push('/review')}
-            style={({ pressed }) => [styles.review, pressed && styles.pressed]}
-          >
-            <Feather name="check-square" size={20} color={colors.warning} />
-            <Text style={styles.reviewText}>
-              {waiting} {waiting === 1 ? 'thing needs' : 'things need'} a look
+        {!smsReady && (
+          <Pressable accessibilityRole="button" style={styles.callout} onPress={() => router.push('/capture')}>
+            <Text style={styles.calloutTitle}>Read your bank SMS</Text>
+            <Text style={styles.calloutText}>
+              Money Plant can fill your ledger from your bank's SMS, whichever bank it is. The text stays on this phone.
             </Text>
-            <Feather name="chevron-right" size={18} color={colors.muted} />
           </Pressable>
         )}
 
-        {setup && <SetupCard state={setup} onChange={loadSetup} />}
-        {week && <ComingUp items={week} />}
+        {data.month && <MonthCard line={data.month} outside={data.outside} income={data.income} elapsed={data.elapsed} />}
 
-        <View style={styles.sectionRow}>
-          <SectionTitle>Latest</SectionTitle>
-          {recent.length > 0 && (
-            <Pressable accessibilityRole="link" hitSlop={8} onPress={() => router.push('/activity')}>
-              <Text style={styles.link}>See all</Text>
-            </Pressable>
-          )}
-        </View>
-        {recent.length === 0 ? (
-          <Text style={styles.note}>Nothing in the last {RECENT_DAYS} days. Entries you add show here.</Text>
-        ) : (
-          recent.map((row) => <TransactionItem key={row.tx.id} row={row} />)
+        <Shortcuts pending={data.pending} />
+
+        {data.setup && <SetupCard state={data.setup} onChange={reload} />}
+
+        {flagged > 0 && (
+          <Pressable accessibilityRole="button" onPress={() => router.push('/accounts')} style={({ pressed }) => [styles.notice, pressed && styles.pressed]}>
+            <Feather name="alert-circle" size={20} color={colors.warning} />
+            <Text style={[styles.rowTitle, styles.grow]}>
+              {flagged === 1 ? '1 account is' : `${flagged} accounts are`} off from the bank
+            </Text>
+            <Feather name="chevron-right" size={20} color={colors.muted} />
+          </Pressable>
         )}
 
-        {owed && (owed.owedToMe > 0 || owed.iOwe > 0 || owed.toAnswer > 0) && (
-          <Pressable accessibilityRole="button" onPress={() => router.push('/people')} style={({ pressed }) => [styles.owed, pressed && styles.pressed]}>
+        {data.week.days.length > 0 && <ComingUp items={data.week.items} />}
+
+        {data.recent.length > 0 && (
+          <View>
+            <View style={styles.sectionHead}>
+              <Text style={styles.sectionTitle}>Recent</Text>
+              <Pressable accessibilityRole="link" hitSlop={8} onPress={() => router.push('/activity')}>
+                <Text style={styles.sectionLink}>See all</Text>
+              </Pressable>
+            </View>
+            {data.recent.map((row) => (
+              <TransactionItem key={row.tx.id} row={row} showTime />
+            ))}
+          </View>
+        )}
+
+        {data.owed && (data.owed.owedToMe > 0 || data.owed.iOwe > 0 || data.owed.toAnswer > 0) && (
+          <Pressable accessibilityRole="button" onPress={() => router.push('/people')} style={({ pressed }) => [styles.notice, pressed && styles.pressed]}>
             <Feather name="users" size={18} color={colors.muted} />
-            <Text style={styles.owedText} numberOfLines={2}>
+            <Text style={[styles.owedText, styles.grow]} numberOfLines={2}>
               {[
-                owed.owedToMe > 0 ? `Owed to you ${formatSummary(owed.owedToMe)}` : null,
-                owed.iOwe > 0 ? `You owe ${formatSummary(owed.iOwe)}` : null,
-                owed.toAnswer > 0 ? `${owed.toAnswer} to answer` : null,
+                data.owed.owedToMe > 0 ? `Owed to you ${formatSummary(data.owed.owedToMe)}` : null,
+                data.owed.iOwe > 0 ? `You owe ${formatSummary(data.owed.iOwe)}` : null,
+                data.owed.toAnswer > 0 ? `${data.owed.toAnswer} to answer` : null,
               ]
                 .filter(Boolean)
                 .join(' · ')}
@@ -153,42 +174,160 @@ export default function Home() {
           </Pressable>
         )}
 
+        {error && <ErrorText>{error}</ErrorText>}
+        <OfflineNote />
       </ScrollView>
-    </SafeAreaView>
+
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Quick add"
+        onPress={() => router.push('/quick-add')}
+        style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]}
+      >
+        <Feather name="plus" size={26} color={colors.onInk} />
+      </Pressable>
+    </View>
   );
 }
 
-/** HOME-1: bills, EMIs and card bills due in the next 7 days, as small cards to scroll sideways. */
+/**
+ * HOME-1 and BUD-1, on the money card. With budgets: what's left of the total
+ * budget (the sum of the category budgets), with a tick at an even pace.
+ * Without: what was spent. Money in counts income categories only, so
+ * transfers and repayments never inflate it.
+ */
+function MonthCard({ line, outside, income, elapsed }: { line: BudgetLine; outside: number; income: number; elapsed: number }) {
+  const colors = useColors();
+  const styles = useStyles();
+  const status = line.pace?.status ?? 'ok';
+  const monthName = formatMonth(currentMonth()).split(' ')[0];
+  const today = new Date();
+  const daysLeft = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate() - today.getDate() + 1;
+  const budgeted = line.limit !== null;
+  const left = budgeted ? line.limit! - line.spent : 0;
+  const pill = status === 'over' ? 'Over budget' : status === 'pace' ? 'Spending fast' : 'On track';
+  const note = !budgeted
+    ? 'Tap to set budgets on the categories you want to track.'
+    : status === 'over'
+      ? `Over by ${formatSummary(line.spent - line.limit!)}`
+      : status === 'pace'
+        ? `On pace for ${formatSummary(line.pace!.projected)}`
+        : null;
+  const outsideNote = budgeted && outside > 0 ? `${formatSummary(outside)} spent outside your budgets` : null;
+  return (
+    <Pressable accessibilityRole="button" onPress={() => router.push('/budgets')} style={({ pressed }) => pressed && styles.pressed}>
+      <MoneyCard>
+        <View style={styles.between}>
+          <Text style={styles.heroLabel}>{budgeted ? `Left to spend in ${monthName}` : `Spent in ${monthName}`}</Text>
+          {budgeted && <Text style={[styles.pill, status === 'ok' ? styles.pillOk : styles.pillWarn]}>{pill}</Text>}
+        </View>
+        <View style={styles.heroLine}>
+          <Text style={[styles.heroValue, left < 0 && { color: colors.heroDanger }]} numberOfLines={1} adjustsFontSizeToFit>
+            {formatSummary(budgeted ? left : line.spent)}
+          </Text>
+          {budgeted && <Text style={styles.heroOf}>of {formatSummary(line.limit!)}</Text>}
+        </View>
+        {budgeted && <ProgressBar value={line.spent / line.limit!} status={status} marker={elapsed} onHero />}
+        <View style={styles.stats}>
+          {budgeted && <Stat label="Spent" value={formatSummary(line.spent)} />}
+          <Stat label="Money in" value={formatSummary(income)} color={income > 0 ? colors.heroAccent : undefined} />
+          <Stat label="Days left" value={String(daysLeft)} />
+        </View>
+        {(note || outsideNote) && <Text style={styles.heroNote}>{[note, outsideNote].filter(Boolean).join(' · ')}</Text>}
+      </MoneyCard>
+    </Pressable>
+  );
+}
+
+function Stat({ label, value, color }: { label: string; value: string; color?: string }) {
+  const styles = useStyles();
+  return (
+    <View style={styles.stat}>
+      <Text style={styles.statLabel}>{label}</Text>
+      <Text style={[styles.statValue, color ? { color } : null]} numberOfLines={1} adjustsFontSizeToFit>
+        {value}
+      </Text>
+    </View>
+  );
+}
+
+type FeatherName = React.ComponentProps<typeof Feather>['name'];
+
+/** HOME-1: the four things a user starts from Home. Scan & pay needs the Android UPI hand-off. */
+function Shortcuts({ pending }: { pending: number }) {
+  const colors = useColors();
+  const styles = useStyles();
+  // Adding an entry is the floating + on every tab, so it isn't repeated here.
+  const items: { icon: FeatherName; label: string; href: '/pay' | '/review' | '/split'; count?: number }[] = [
+    ...(Platform.OS === 'android' ? [{ icon: 'maximize' as const, label: 'Scan & pay', href: '/pay' as const }] : []),
+    { icon: 'check-square', label: 'Review', href: '/review', count: pending },
+    { icon: 'users' as const, label: 'Split', href: '/split' as const },
+  ];
+  return (
+    <View style={styles.shortcuts}>
+      {items.map((item) => {
+        const waiting = (item.count ?? 0) > 0;
+        return (
+          <Pressable
+            key={item.href}
+            accessibilityRole="button"
+            accessibilityLabel={waiting ? `${item.label}, ${item.count} waiting` : item.label}
+            onPress={() => router.push(item.href)}
+            style={({ pressed }) => [styles.shortcut, pressed && styles.pressed]}
+          >
+            <View style={[styles.shortcutIcon, waiting && styles.shortcutWaiting]}>
+              <Feather name={item.icon} size={22} color={waiting ? colors.warning : colors.text} />
+            </View>
+            {waiting && (
+              <View style={styles.badge}>
+                <Text style={styles.badgeText}>{item.count! > 99 ? '99+' : item.count}</Text>
+              </View>
+            )}
+            <Text style={styles.shortcutLabel} numberOfLines={1}>
+              {item.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+/** HOME-1: bills, EMIs and IOUs due in the next 7 days, as small cards to scroll sideways. */
 function ComingUp({ items }: { items: DueItem[] }) {
   const colors = useColors();
   const styles = useStyles();
   const now = new Date();
   return (
     <View>
-      <View style={styles.sectionRow}>
-        <SectionTitle>Coming up</SectionTitle>
+      <View style={styles.sectionHead}>
+        <Text style={styles.sectionTitle}>Coming up</Text>
         <Pressable accessibilityRole="link" hitSlop={8} onPress={() => router.push('/recurring')}>
-          <Text style={styles.link}>All</Text>
+          <Text style={styles.sectionLink}>All</Text>
         </Pressable>
       </View>
       {items.length === 0 ? (
-        <Text style={styles.note}>Nothing due this week.</Text>
+        <Text style={styles.meta}>Nothing due this week.</Text>
       ) : (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.dueCards} style={styles.dueScroll}>
-          {items.map((item) => (
-            <Pressable
-              key={item.href}
-              accessibilityRole="button"
-              onPress={() => router.push(item.href)}
-              style={({ pressed }) => [styles.dueCard, pressed && styles.pressed]}
-            >
-              <Text style={[styles.dueWhen, dueSoon(item, now) && styles.dueSoon]}>{dueDayLabel(item, now)}</Text>
-              <Text style={styles.dueTitle} numberOfLines={1}>
-                {item.title}
-              </Text>
-              <Text style={[styles.dueAmount, item.incoming && styles.incoming]}>{formatAmount(item.amount, item.currency)}</Text>
-            </Pressable>
-          ))}
+          {items.map((item) => {
+            const label = dueDayLabel(item, now);
+            const soon = dueSoon(item, now);
+            return (
+              <Pressable
+                key={item.href}
+                accessibilityRole="button"
+                onPress={() => router.push(item.href)}
+                style={({ pressed }) => [styles.dueCard, pressed && styles.pressed]}
+              >
+                <Text style={[styles.dueWhen, soon && { color: colors.warning }]}>{label}</Text>
+                <Text style={styles.dueTitle} numberOfLines={1}>
+                  {item.title}
+                </Text>
+                <Text style={[styles.dueAmount, item.incoming && { color: colors.primary }]}>{formatAmount(item.amount, item.currency)}</Text>
+              </Pressable>
+            );
+          })}
         </ScrollView>
       )}
     </View>
@@ -196,27 +335,101 @@ function ComingUp({ items }: { items: DueItem[] }) {
 }
 
 const useStyles = makeStyles((colors) => ({
-  safe: { flex: 1, backgroundColor: colors.background },
-  container: { padding: 16, paddingBottom: 48, gap: 12 },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 },
-  title: { fontSize: 28, fontWeight: '700', color: colors.text },
-  note: { fontSize: 14, color: colors.muted, lineHeight: 20 },
-  sectionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12 },
-  link: { fontSize: 14, fontWeight: '600', color: colors.primary },
-  actions: { flexDirection: 'row', gap: 10 },
-  action: { flex: 1 },
-  review: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingHorizontal: 16, borderRadius: 14, backgroundColor: colors.warningSurface },
-  reviewText: { flex: 1, fontSize: 15, fontWeight: '600', color: colors.text },
-  owed: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52, paddingHorizontal: 16, borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  owedText: { flex: 1, fontSize: 14, color: colors.text },
-  pressed: { opacity: 0.7 },
+  screen: { flex: 1, backgroundColor: colors.background },
+  container: { paddingHorizontal: 16, paddingBottom: 112, gap: 20 },
+  date: { fontSize: 13, color: colors.muted },
+  hello: { fontSize: 24, fontWeight: '700', color: colors.text, marginTop: 2, letterSpacing: -0.3 },
+  callout: { padding: 16, borderRadius: radius.lg, backgroundColor: colors.warningSurface, gap: 4 },
+  calloutTitle: { fontSize: 15, fontWeight: '600', color: colors.text },
+  calloutText: { fontSize: 13, color: colors.secondary, lineHeight: 19 },
+  // A long name is cut with "..." instead of pushing the avatar off the screen.
+  headerText: { flex: 1, minWidth: 0 },
+  between: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
+  heroLabel: { flexShrink: 1, fontSize: 13, fontWeight: '500', color: colors.heroMuted },
+  heroLine: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
+  heroValue: { flexShrink: 1, fontSize: 40, fontWeight: '700', color: colors.heroText, letterSpacing: -1, ...figures },
+  heroOf: { fontSize: 14, color: colors.heroMuted, ...figures },
+  heroNote: { fontSize: 13, color: colors.heroMuted, lineHeight: 19 },
+  pill: { fontSize: 12, fontWeight: '600', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, overflow: 'hidden' },
+  pillOk: { color: colors.heroAccent, backgroundColor: colors.heroPill },
+  pillWarn: { color: colors.heroWarning, backgroundColor: 'rgba(240,163,94,0.16)' },
+  stats: { flexDirection: 'row', gap: 8 },
+  stat: { flex: 1, gap: 2 },
+  statLabel: { fontSize: 12, color: colors.heroMuted },
+  statValue: { fontSize: 16, fontWeight: '600', color: colors.heroText, ...figures },
+  shortcuts: { flexDirection: 'row', justifyContent: 'space-around' },
+  shortcut: { flex: 1, alignItems: 'center', gap: 6 },
+  shortcutIcon: {
+    width: 52,
+    height: 52,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  shortcutWaiting: { borderColor: colors.warningSurface, backgroundColor: colors.warningSurface },
+  shortcutLabel: { fontSize: 12, fontWeight: '500', color: colors.text },
+  badge: {
+    position: 'absolute',
+    top: -4,
+    left: '50%',
+    marginLeft: 14,
+    minWidth: 20,
+    height: 20,
+    paddingHorizontal: 5,
+    borderRadius: 10,
+    backgroundColor: colors.warning,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  badgeText: { fontSize: 11, fontWeight: '700', color: colors.onInk, ...figures },
+  notice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    minHeight: 52,
+    paddingHorizontal: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.lg,
+    backgroundColor: colors.surface,
+  },
+  grow: { flex: 1 },
+  rowTitle: { fontSize: 15, fontWeight: '600', color: colors.text },
+  meta: { fontSize: 13, color: colors.muted },
+  sectionHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 10 },
+  sectionTitle: { fontSize: 16, fontWeight: '700', color: colors.text },
+  sectionLink: { fontSize: 13, fontWeight: '600', color: colors.primary },
   // The cards run to the screen's edges while scrolling.
-  dueScroll: { marginHorizontal: -16, marginTop: 8 },
+  dueScroll: { marginHorizontal: -16 },
   dueCards: { gap: 10, paddingHorizontal: 16 },
-  dueCard: { width: 140, padding: 12, gap: 4, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  dueCard: {
+    width: 140,
+    padding: 12,
+    gap: 4,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
   dueWhen: { fontSize: 12, fontWeight: '600', color: colors.muted },
-  dueSoon: { color: colors.warning },
   dueTitle: { fontSize: 14, fontWeight: '500', color: colors.text },
   dueAmount: { fontSize: 16, fontWeight: '700', color: colors.text, ...figures },
-  incoming: { color: colors.primary },
+  owedText: { fontSize: 14, color: colors.text },
+  pressed: { opacity: 0.85 },
+  fab: {
+    position: 'absolute',
+    right: 16,
+    bottom: 20,
+    width: 56,
+    height: 56,
+    borderRadius: 20,
+    backgroundColor: colors.ink,
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 4,
+  },
+  fabPressed: { opacity: 0.85 },
 }));
