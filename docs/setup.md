@@ -180,6 +180,7 @@ Actions. Secrets go on the **Secrets** tab, variables on the **Variables** tab.
 | `GDRIVE_SERVICE_ACCOUNT_KEY` | Secret | See "Drive upload" below |
 | `GDRIVE_APK_FILE_ID` | Variable | The shared APK's Drive link, the part between `/d/` and `/view` |
 | `SUPABASE_DB_URL` | Secret | Supabase → Connect → Session pooler connection string, with the database password filled in. Migrations and backups use it. It must be the pooler, not the direct connection: GitHub's runners have no IPv6. A password with `@`, `/`, `:` or `#` needs them URL-encoded |
+| `V1_DB_URL` | Secret | Switch day only: v1's Session pooler connection string (project `dywcmxixmzeqhzifuhwm`), with its password. Delete it once v1 is paused |
 | `BACKUP_AGE_RECIPIENT` | Secret | See "Backups" below |
 | `CLOUDFLARE_API_TOKEN` | Secret | See "Web app" below |
 | `CLOUDFLARE_ACCOUNT_ID` | Secret | See "Web app" below |
@@ -270,6 +271,35 @@ plus deploys use a few hundred. EAS's free plan covers 15 Android builds a
 month. Edge function secrets (parser URL and token, AI keys) stay in the
 Supabase dashboard: GitHub never sees them. Groq's and Cloudflare's free AI
 allowances need no card; when both are used up for the day, AI jobs wait.
+
+## 8. Switch day (once)
+
+Moves everyone from v1 to v2 (decision 0046) with Actions → **Switch day**
+(`.github/workflows/switch-day.yml`, scripts in `scripts/switch-day/`). It
+needs `V1_DB_URL` and `SUPABASE_DB_URL`.
+
+1. **rehearse.** Copies v1 into a throwaway local database on the runner and
+   checks it. v1 is only read. Run it until it passes.
+2. Everyone opens v1 and pulls to refresh on Home until it says synced.
+3. **switch**, with `SWITCH` typed in confirm. It:
+   - freezes v1: takes away the app's write grants (saved in
+     `switch_day.frozen_grants` on v1) and the security definer functions
+     that write. Reading still works;
+   - copies `auth.users`, `auth.identities` and every public table except
+     `ai_jobs`, `ai_usage`, `app_errors` and `pdf_usage` into v2, after
+     clearing v2, in one transaction with triggers off. Any error rolls the
+     load back;
+   - checks both sides: row counts and a fingerprint per table, account
+     balances per currency, unbalanced transactions, transactions without a
+     source. The two reports must match. The run's summary shows v2's report.
+4. Each person uninstalls v1, installs v2, signs in with an email code, links
+   their SMS senders in Review, sets their settings again and imports their
+   latest CAS (fund history from CAS was only on the phone).
+5. To go back: **thaw-v1** with `THAW` typed in confirm gives v1 its writes
+   back exactly. Run it before people uninstall v1 if the check fails.
+
+Logs show only table names, counts and fingerprints; the dump stays in a
+private temp folder on the runner and is deleted when the job ends.
 
 ## Troubleshooting
 
