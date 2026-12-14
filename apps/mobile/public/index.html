@@ -38,17 +38,75 @@
         height: 100%;
         flex: 1;
       }
+      #repair {
+        position: fixed;
+        left: 16px;
+        right: 16px;
+        bottom: calc(24px + env(safe-area-inset-bottom));
+        z-index: 100;
+        padding: 16px;
+        border-radius: 16px;
+        background: #1d1f1e;
+        color: #f3f4f2;
+        font: 15px/1.4 -apple-system, system-ui, sans-serif;
+      }
+      #repair[hidden] {
+        display: none;
+      }
+      #repair p {
+        margin: 0 0 10px;
+      }
+      #repair button {
+        width: 100%;
+        min-height: 44px;
+        border: 0;
+        border-radius: 999px;
+        background: #f3f4f2;
+        color: #1d1f1e;
+        font: 600 15px -apple-system, system-ui, sans-serif;
+      }
     </style>
   </head>
 
   <body>
     <noscript>You need to enable JavaScript to run Money Plant.</noscript>
     <div id="root"></div>
+    <div id="repair" hidden>
+      <p>Money Plant is taking longer than usual to open.</p>
+      <p>If it stays stuck, repair it. This clears the app's stored files and loads the latest version. Your entries stay on this device.</p>
+      <button type="button" id="repair-button">Repair and reload</button>
+    </div>
     <script>
       // Opens with no signal (decision 0039). The build id is filled in by scripts/web-precache.mjs.
+      window.moneyPlantBuild = '__SW_VERSION__';
       if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-        addEventListener('load', () => navigator.serviceWorker.register('/sw.js?v=__SW_VERSION__').catch(() => {}));
+        addEventListener('load', () =>
+          navigator.serviceWorker.register('/sw.js?v=__SW_VERSION__', { updateViaCache: 'none' }).catch(() => {}),
+        );
       }
+      // Decision 0050: if the app hasn't started after a while (a stored file is
+      // broken, say), offer a repair instead of a frozen screen. The app calls
+      // moneyPlantStarted() once it is running. Only the app's own files are
+      // cleared: the ledger lives in the site's file storage, which stays.
+      (() => {
+        const box = document.getElementById('repair');
+        const timer = setTimeout(() => (box.hidden = false), 20000);
+        window.moneyPlantStarted = () => {
+          clearTimeout(timer);
+          box.hidden = true;
+        };
+        document.getElementById('repair-button').addEventListener('click', async (event) => {
+          event.target.disabled = true;
+          event.target.textContent = 'Repairing…';
+          try {
+            const registrations = (await navigator.serviceWorker?.getRegistrations()) ?? [];
+            await Promise.all(registrations.map((r) => r.unregister()));
+            if (self.caches) await Promise.all((await caches.keys()).filter((k) => k.startsWith('money-plant-')).map((k) => caches.delete(k)));
+          } finally {
+            location.reload();
+          }
+        });
+      })();
     </script>
   </body>
 </html>

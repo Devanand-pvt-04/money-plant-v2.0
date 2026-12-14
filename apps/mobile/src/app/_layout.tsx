@@ -15,6 +15,7 @@ import { watchSharedItems } from '@/lib/realtime';
 import { startedAt, startedFromRestart } from '@/lib/restart-log';
 import { useSession } from '@/lib/session';
 import { followSystemScheme, useScheme } from '@/lib/theme';
+import { markStarted } from '@/lib/web-update';
 import { refreshWidgets, startWidgetUpdates } from '@/widgets';
 import { onWidgetTarget, takePendingWidgetTarget } from '@/widgets/links';
 
@@ -45,6 +46,8 @@ export default function RootLayout() {
   }, [scheme, colors]);
 
   useEffect(() => followSystemScheme(), []);
+  // The web page offers a repair if the app never gets this far (decision 0050).
+  useEffect(() => markStarted(), []);
   // The window behind the app, so screen transitions never flash white in dark mode.
   // It follows the scheme when it switches, not only at start.
   useEffect(() => {
