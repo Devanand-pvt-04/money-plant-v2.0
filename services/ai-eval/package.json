@@ -1,0 +1,21 @@
+{
+  "name": "@money-plant/ai-eval",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "eval": "tsx src/main.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@money-plant/categoriser": "workspace:*",
+    "@money-plant/matcher": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.0.0",
+    "typescript": "~7.0.2",
+    "vitest": "^5.1.0"
+  }
+}
