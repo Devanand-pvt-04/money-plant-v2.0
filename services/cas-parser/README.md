@@ -5,7 +5,11 @@ A small Python service that reads PDFs for the app's imports (decision 0010):
 - `POST /statement`: a bank or card statement PDF, read by its transaction
   table's shape with pdfplumber (`statement.py`, CAP-5). Any bank whose table
   has a date column, amount columns and a balance column can be read; the
-  layouts in `tests/` are the ones with anonymised fixtures.
+  layouts in `tests/` are the ones with anonymised fixtures. Statements that
+  draw their text as pictures (HSBC India) have no text layer; those pages are
+  read with Tesseract through `tesserocr`, whose wheel bundles the engine, and
+  the English model in `tessdata/eng.traineddata` (tessdata_fast 4.1.0,
+  Apache-2.0), decision 0049. Nothing extra is installed on Render.
 - `POST /cas`: a CAMS or KFintech CAS, or an NSDL or CDSL statement, read with
   [casparser](https://github.com/codereverser/casparser) (CAP-6, NW-3, NW-5).
 - `GET /health`: answers `{"ok": true}`, to wake the service.
