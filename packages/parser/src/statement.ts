@@ -39,11 +39,35 @@ const toPaise = (text: string | null): Paise | null => {
 const CHANNELS: Record<string, Channel> = { UPI: 'upi', IMPS: 'imps', MMT: 'imps', NEFT: 'neft', RTGS: 'rtgs', ATM: 'atm', NFS: 'atm', VPS: 'card', IPS: 'card', POS: 'card' };
 
 /**
+ * Rows whose remarks are stacked one item per line with no slashes, as HSBC
+ * prints them: `UPI20261116000123456` (UPI, the date and a serial), then the
+ * 12-digit UPI reference, then the payee; or `TRANSFER FROM`, an account
+ * number, then the sender. The payee is the first line with letters after the
+ * first line of digits.
+ */
+const STACKED_CODE = /^[\d][\d\- ]{5,}$/;
+const isStacked = (lines: string[]): boolean =>
+  lines.length >= 2 && !lines[0]!.includes('/') && !lines[1]!.includes('/') && (/^UPI\s*\d{8}/i.test(lines[0]!) || STACKED_CODE.test(lines[1]!));
+
+function parseStacked(lines: string[]): { channel: Channel; counterparty: string | null; reference: string | null } {
+  const kind = /^(UPI|NEFT|IMPS|RTGS|ATM|POS)/i.exec(lines[0] ?? '')?.[1]?.toUpperCase() ?? '';
+  const named = (line: string) => /[A-Za-z]{2,}/.test(line) && !/^UPI\s*\d/i.test(line);
+  const code = lines.findIndex((line) => STACKED_CODE.test(line));
+  const payee = (code >= 0 ? lines.slice(code + 1).find(named) : undefined) ?? lines.find(named) ?? '';
+  return {
+    channel: CHANNELS[kind] ?? 'other',
+    counterparty: cleanCounterparty(payee),
+    reference: lines.find((line) => /^\d{12}$/.test(line)) ?? null,
+  };
+}
+
+/**
  * Reads one statement row (CAP-5). ICICI prints the payee on the first line
  * and remarks like `UPI/ANNA IDLI/XX123a@pty/UPI/YES BANK/600000000099/ICI…`
  * after it, wrapped mid-word, so the wrapped lines are joined without spaces.
  * Statements without that payee line (PNB ONE) start straight with the remarks,
- * like `UPI/DR/600000000098/TEA STALL/YESB/q000000001@ybl/S`.
+ * like `UPI/DR/600000000098/TEA STALL/YESB/q000000001@ybl/S`. Stacked remarks
+ * without slashes (HSBC) are read by `parseStacked`.
  * Null when the row moves no money.
  */
 export function parseStatementRow(bank: BankId | null, row: StatementRowInput): ParsedStatementRow | null {
@@ -51,6 +75,12 @@ export function parseStatementRow(bank: BankId | null, row: StatementRowInput): 
   const credit = toPaise(row.credit);
   const amount = debit && debit > 0 ? debit : credit && credit > 0 ? credit : null;
   if (amount === null || !/^\d{4}-\d{2}-\d{2}$/.test(row.date)) return null;
+  const direction: Direction = debit && debit > 0 ? 'debit' : 'credit';
+  if (isStacked(row.lines)) {
+    const cardBill = extractCardBill(row.lines.join(' '), direction, 'account');
+    // A UPI ID printed here is often the holder's own, so none is taken.
+    return { bank, date: row.date, direction, amount, vpa: null, balance: toPaise(row.balance), ...parseStacked(row.lines), ...(cardBill ? { cardBill } : {}) };
+  }
   // A first line like "UPI/DR/…" is already remarks, not a payee line.
   const hasTitle = row.lines.length > 1 && !/^[A-Z]{2,5}\//i.test(row.lines[0] ?? '');
   const [title = '', ...rest] = hasTitle ? row.lines : ['', ...row.lines];
@@ -65,7 +95,6 @@ export function parseStatementRow(bank: BankId | null, row: StatementRowInput): 
   const reference = parts.find((part) => /^\d{12}$/.test(part)) ?? parts.find((part) => /^[A-Z0-9]{10,22}$/.test(part) && /\d/.test(part) && part !== 'BANK') ?? null;
   // The first line is the payee cut to 10 letters, or a label like "Credit trxn"; the remarks have it in full.
   const counterparty = cleanCounterparty(payee || title || remarks);
-  const direction: Direction = debit && debit > 0 ? 'debit' : 'credit';
   // Remarks wrap mid-word, so the joined remarks come first; the spaced lines catch a phrase split between title and remarks.
   const cardBill = extractCardBill(remarks, direction, 'account') ?? extractCardBill(row.lines.join(' '), direction, 'account');
   return {
