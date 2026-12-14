@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, RefreshControl, SectionList, Text, TextInput, View } from 'react-native';
+import { Pressable, RefreshControl, SectionList, StyleSheet, Text, TextInput, View } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
 import { addDays, addMonths, currencyInfo, monthBounds, monthOf, startOfDate, type CurrencyCode, type DateKey, type MonthKey } from '@money-plant/core';
 import { FilterSheet, NO_FILTERS, activeChips, passes, type ActivityFilters, type FilterContext } from '@/components/activity-filters';
@@ -355,7 +355,17 @@ export default function Activity() {
             </Text>
           </View>
         )}
-        renderItem={({ item }) => <TransactionItem row={item} showTime />}
+        renderItem={({ item, index, section }) => {
+          const first = index === 0;
+          const last = index === section.data.length - 1;
+          return (
+            <View style={[styles.cardRow, first && styles.cardFirst, last && styles.cardLast]}>
+              <View style={!last && styles.cardDivider}>
+                <TransactionItem row={item} showTime />
+              </View>
+            </View>
+          );
+        }}
         ListEmptyComponent={
           <Text style={styles.empty}>{query.trim() ? 'Nothing matches your search.' : filterCount > 0 ? 'Nothing matches these filters.' : 'No entries this month.'}</Text>
         }
@@ -445,8 +455,12 @@ const useStyles = makeStyles((colors) => ({
   total: { flex: 1, gap: 4, padding: 14 },
   totalLabel: { fontSize: 12, color: colors.muted },
   totalValue: { fontSize: 20, fontWeight: '700', color: colors.text, ...figures },
-  dayRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, marginTop: 16, marginBottom: 4 },
+  dayRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 12, paddingTop: 18, paddingBottom: 6, backgroundColor: colors.background },
   day: { fontSize: 13, fontWeight: '600', color: colors.muted },
+  cardRow: { paddingHorizontal: 14, backgroundColor: colors.surface, borderLeftWidth: 1, borderRightWidth: 1, borderColor: colors.border },
+  cardFirst: { borderTopWidth: 1, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, paddingTop: 2 },
+  cardLast: { borderBottomWidth: 1, borderBottomLeftRadius: radius.lg, borderBottomRightRadius: radius.lg, paddingBottom: 2 },
+  cardDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
   dayTotal: { fontSize: 13, fontWeight: '600', color: colors.muted, ...figures },
   empty: { fontSize: 14, color: colors.muted, marginTop: 24, textAlign: 'center' },
 }));

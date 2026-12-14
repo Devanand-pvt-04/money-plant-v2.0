@@ -24,10 +24,22 @@ import type { ParsedCardStatement } from '@money-plant/parser';
 import { getDb } from './db';
 import { notifyLedgerChange } from './events';
 import { getBalanceRef, rebaseOpening, setBalanceRef } from './ledger-store';
+import type { AccountBalance } from './ledger';
 
 const DAY = 24 * 60 * 60 * 1000;
 /** A first credit limit turns card SMS from about one billing cycle back into balance checks. */
 export const LIMIT_LOOKBACK_DAYS = 45;
+
+/** Days a card's balance gap waits before it is shown: card SMS often lag the payment (decision 0024). */
+export const CARD_GAP_WAIT_DAYS = 3;
+
+/** Whether an account's balance gap is worth showing now: a card's gap waits a few days (decision 0024). */
+export function gapIsDue(balance: AccountBalance, now = Date.now()): boolean {
+  const r = balance.reconciliation;
+  if (!r?.flagged) return false;
+  if (balance.account.type !== 'credit_card') return true;
+  return r.gapSince !== null && now - Date.parse(r.gapSince) >= CARD_GAP_WAIT_DAYS * DAY;
+}
 
 /**
  * LED-12 (decision 0024): sets a credit card's limit, in the card's currency
