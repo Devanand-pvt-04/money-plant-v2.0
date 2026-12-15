@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(21);
+select plan(25);
 
 set local session_replication_role = replica;
 insert into auth.users (id, email, aud, role) values
@@ -114,6 +114,35 @@ select results_eq(
   $$values (true, true)$$,
   'what was typed, and its answer, are cleared after an hour');
 select is((select payload is not null from ai_jobs where id = 'a9000000-0000-4000-8000-000000000011'), true, 'other jobs keep their payload');
+
+-- ---- AI-2 questions (decision 0051) ----
+
+delete from ai_jobs;
+select pg_temp.act_as('aaaaaaaa-0000-4000-8000-000000000001');
+insert into ai_jobs (id, kind, payload) select gen_random_uuid(), 'ask', '{"question":"food last month"}'::jsonb from generate_series(1, 30);
+select throws_ok(
+  $$insert into ai_jobs (id, kind) values (gen_random_uuid(), 'ask')$$,
+  'P0001', 'ai_limit', 'the 31st question in a day is refused');
+reset role;
+select set_config('request.jwt.claims', '', true);
+
+delete from ai_jobs;
+insert into ai_jobs (id, user_id, kind, payload, created_at) values
+  ('a9000000-0000-4000-8000-000000000021', 'aaaaaaaa-0000-4000-8000-000000000001', 'categorise', '{}', now() - interval '3 minutes'),
+  ('a9000000-0000-4000-8000-000000000022', 'aaaaaaaa-0000-4000-8000-000000000001', 'ask', '{"question":"swiggy since diwali"}', now() - interval '1 minute'),
+  ('a9000000-0000-4000-8000-000000000023', 'aaaaaaaa-0000-4000-8000-000000000001', 'ask', '{"question":"old"}', now() - interval '5 minutes');
+insert into ai_jobs (id, user_id, kind, payload, result, status, attempts, created_at, finished_at) values
+  ('a9000000-0000-4000-8000-000000000024', 'aaaaaaaa-0000-4000-8000-000000000001', 'ask', '{"question":"asked"}', '{"answerable":true}', 'done', 1, now() - interval '61 minutes', now() - interval '60 minutes');
+
+select results_eq(
+  $$select id from claim_ai_jobs(1, array['categorise', 'ask'])$$,
+  $$values ('a9000000-0000-4000-8000-000000000022'::uuid)$$,
+  'a question someone is waiting on is handed out before older categorise jobs');
+select is((select error from ai_jobs where id = 'a9000000-0000-4000-8000-000000000023'), 'expired', 'a question nobody claimed in 2 minutes is dropped');
+select results_eq(
+  $$select payload is null, result is null from ai_jobs where id = 'a9000000-0000-4000-8000-000000000024'$$,
+  $$values (true, true)$$,
+  'a question, and its answer, are cleared after an hour');
 
 select * from finish();
 rollback;

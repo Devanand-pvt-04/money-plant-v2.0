@@ -5,6 +5,7 @@
 // Logs job IDs, kinds, timings and which service answered: never payloads or
 // answers, which hold users' merchant names and amounts.
 
+import { runAsk } from './ask.ts';
 import { runCategorise, type CategorisePayload } from './categorise.ts';
 import { runDraft } from './draft.ts';
 import { runExplain } from './explain.ts';
@@ -12,7 +13,7 @@ import { runIcon } from './icon.ts';
 import { AllUnavailable, type Model } from './model.ts';
 import { runMonthReview } from './month-review.ts';
 
-export type JobKind = 'categorise' | 'month_review' | 'icon' | 'explain' | 'draft_entry';
+export type JobKind = 'categorise' | 'month_review' | 'icon' | 'explain' | 'draft_entry' | 'ask';
 
 export interface Job {
   id: string;
@@ -41,6 +42,7 @@ export const handlers: Record<JobKind, Handler> = {
   month_review: runMonthReview,
   explain: runExplain,
   draft_entry: runDraft,
+  ask: runAsk,
 };
 
 export const KINDS = Object.keys(handlers) as JobKind[];

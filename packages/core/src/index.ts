@@ -20,3 +20,4 @@ export * from './owed';
 export * from './card-bill';
 export * from './health';
 export * from './quick-line';
+export * from './ask';

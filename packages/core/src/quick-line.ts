@@ -211,3 +211,6 @@ export function amountInLine(amountText: string, line: string): boolean {
 export const lineNamesADay = (line: string): boolean =>
   lineWords(line).some((w) => w === 'yesterday' || WEEKDAYS.includes(w) || /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/.test(w) || /^\d{1,2}(st|nd|rd|th)$/.test(w) || /^\d{1,2}[/-]\d{1,2}/.test(w));
 
+
+/** For AI-2's question reader (ask.ts): the same name, amount and word matching as typed lines. */
+export { findNames as findLineNames, readAmount as readLineAmount, stem as stemWord, shiftDays };
