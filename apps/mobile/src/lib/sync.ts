@@ -22,6 +22,7 @@ import {
   fromRemoteRecurring,
   fromRemoteRule,
   fromRemoteSharedItem,
+  fromRemoteSipConfirmation,
   fromRemoteTransaction,
   holdings,
   itemLinks,
@@ -32,6 +33,7 @@ import {
   recurring,
   rules,
   sharedItems,
+  sipConfirmations,
   sources,
   toRemoteAccount,
   toRemoteAccountType,
@@ -45,6 +47,7 @@ import {
   toRemoteRecurring,
   toRemoteRule,
   toRemoteSharedItem,
+  toRemoteSipConfirmation,
   toTransactionPush,
   transactions,
   type RemoteAccount,
@@ -59,6 +62,7 @@ import {
   type RemoteRecurring,
   type RemoteRule,
   type RemoteSharedItem,
+  type RemoteSipConfirmation,
   type RemoteTransaction,
 } from '@money-plant/db-schema';
 import { ensureDefaultCategories } from './categories';
@@ -82,6 +86,7 @@ const RECURRING_CURSOR = 'sync.recurring.cursor';
 const RULES_CURSOR = 'sync.rules.cursor';
 const DEPOSITS_CURSOR = 'sync.deposits.cursor';
 const HOLDINGS_CURSOR = 'sync.holdings.cursor';
+const SIP_CONFIRMATIONS_CURSOR = 'sync.sip_confirmations.cursor';
 const PERSON_IDENTIFIERS_CURSOR = 'sync.person_identifiers.cursor';
 const SHARED_ITEMS_CURSOR = 'sync.shared_items.cursor';
 const ITEM_LINKS_CURSOR = 'sync.item_links.cursor';
@@ -439,6 +444,29 @@ async function pushHoldings(): Promise<number> {
   );
 }
 
+/** Decision 0054: SIP orders the user confirmed. They point at entries and fund accounts, so they go after both. */
+async function pushSipConfirmations(): Promise<number> {
+  const db = await getDb();
+  // One whose entry hasn't reached the server yet (set aside, or new since) waits for it, so it never fails the run.
+  const waiting = new Set(db.select({ id: transactions.id }).from(transactions).where(eq(transactions.dirty, 1)).all().map((row) => row.id));
+  const rows = db.select().from(sipConfirmations).where(eq(sipConfirmations.dirty, 1)).all().filter((row) => !waiting.has(row.transactionId));
+  return pushSimple('sip_confirmations', rows, toRemoteSipConfirmation, (row) =>
+    db.update(sipConfirmations).set({ dirty: 0 }).where(and(eq(sipConfirmations.id, row.id), eq(sipConfirmations.rev, row.rev))).run(),
+  );
+}
+
+async function pullSipConfirmations(): Promise<number> {
+  const db = await getDb();
+  return pullTable<RemoteSipConfirmation>('sip_confirmations', '*', SIP_CONFIRMATIONS_CURSOR, (rows) => {
+    for (const row of rows) {
+      const local = db.select({ dirty: sipConfirmations.dirty }).from(sipConfirmations).where(eq(sipConfirmations.id, row.id)).get();
+      if (local?.dirty === 1) continue;
+      const incoming = fromRemoteSipConfirmation(row);
+      db.insert(sipConfirmations).values(incoming).onConflictDoUpdate({ target: sipConfirmations.id, set: incoming }).run();
+    }
+  });
+}
+
 async function pullDeposits(): Promise<number> {
   const db = await getDb();
   return pullTable<RemoteDeposit>('deposits', '*', DEPOSITS_CURSOR, (rows) => {
@@ -592,7 +620,8 @@ export async function countWaiting(): Promise<number> {
     dirtyIn(sharedItems, or(eq(sharedItems.dirty, 1), isNotNull(sharedItems.myAnswer))) +
     dirtyIn(itemLinks, eq(itemLinks.dirty, 1)) +
     dirtyIn(deposits, eq(deposits.dirty, 1)) +
-    dirtyIn(holdings, eq(holdings.dirty, 1))
+    dirtyIn(holdings, eq(holdings.dirty, 1)) +
+    dirtyIn(sipConfirmations, eq(sipConfirmations.dirty, 1))
   );
 }
 
@@ -643,7 +672,7 @@ async function wipeIfClearedElsewhere(clearedAt: unknown): Promise<void> {
 /**
  * Pushes this phone's changes, then pulls everyone else's (ACC-3). Account
  * types, accounts, category rules, entries, balance checks, budgets,
- * recurring payments, deposits, holdings, people's identifiers, shared items
+ * recurring payments, deposits, holdings, SIP confirmations, people's identifiers, shared items
  * and item links for now; the other tables join in reference order as they move over from v1.
  * Concurrent calls share one run. A failure still reaches the caller;
  * offline, a retry is also scheduled.
@@ -671,6 +700,7 @@ export function syncNow(): Promise<SyncResult> {
         (await pushRecurring()) +
         (await pushDeposits()) +
         (await pushHoldings()) +
+        (await pushSipConfirmations()) +
         (await pushPersonIdentifiers()) +
         (await pushSharedItems(me)) +
         (await pushItemLinks());
@@ -685,6 +715,7 @@ export function syncNow(): Promise<SyncResult> {
         (await pullRecurring()) +
         (await pullDeposits()) +
         (await pullHoldings()) +
+        (await pullSipConfirmations()) +
         (await pullPersonIdentifiers()) +
         (await pullSharedItems()) +
         (await dropHiddenItems(me)) +

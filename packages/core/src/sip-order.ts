@@ -84,9 +84,20 @@ export function learnNavLag(
   return votes[0]! > votes[1]! ? 0 : 1;
 }
 
-export type OrderStage = 'in_progress' | 'allotted' | 'estimated';
+export type OrderStage = 'in_progress' | 'allotted' | 'estimated' | 'confirmed';
+
+/**
+ * Decision 0054: what the user confirmed about one payment: the NAV day it
+ * was priced at and, if they have it, the exact units.
+ */
+export interface OrderConfirmation {
+  navDate: DateKey;
+  unitsE4: number | null;
+}
 
 export interface SipOrder {
+  /** The entry that paid it, when known: the user confirms an order by it (decision 0054). */
+  id?: string;
   /** The day the money left the bank. */
   on: DateKey;
   amount: Paise;
@@ -94,6 +105,7 @@ export interface SipOrder {
    * in_progress: waiting for the NAV of `navDate`; the money counts at cost.
    * allotted: units at the NAV AMFI published for `navDate`.
    * estimated: that NAV never arrived, so units come from the NAV around the day (navOn), as before.
+   * confirmed: the user gave the units, or the NAV day and AMFI's NAV for it is in (decision 0054).
    */
   stage: OrderStage;
   /** The NAV's day: the real one once allotted, otherwise the expected one. */
@@ -108,13 +120,29 @@ export interface SipOrder {
  * the fallback estimate.
  */
 export function sipOrder(
-  payment: { on: DateKey; amount: Paise },
+  payment: { id?: string; on: DateKey; amount: Paise },
   lag: NavLag,
   published: NavPoint | null,
   today: DateKey,
   statement: NavPoint | null,
   latest: NavPoint | null,
+  confirmation?: OrderConfirmation | null,
 ): SipOrder {
+  // Decision 0054: units the user gave stand as they are; a NAV day they gave waits for AMFI's NAV of that day.
+  if (confirmation) {
+    if (confirmation.unitsE4 !== null && confirmation.unitsE4 > 0) {
+      const navE4 = published && published.navE4 > 0 ? published.navE4 : navFromUnits(payment.amount, confirmation.unitsE4);
+      return { ...payment, stage: 'confirmed', navDate: confirmation.navDate, navE4, unitsE4: confirmation.unitsE4 };
+    }
+    if (published && published.navE4 > 0) {
+      return { ...payment, stage: 'confirmed', navDate: published.date, navE4: published.navE4, unitsE4: unitsBought(payment.amount, published.navE4) };
+    }
+    if (daysBetween(confirmation.navDate, today) > ORDER_STALE_DAYS) {
+      const navE4 = navOn(confirmation.navDate, statement, latest);
+      if (navE4 !== null) return { ...payment, stage: 'estimated', navDate: confirmation.navDate, navE4, unitsE4: unitsBought(payment.amount, navE4) };
+    }
+    return { ...payment, stage: 'in_progress', navDate: confirmation.navDate, navE4: null, unitsE4: 0 };
+  }
   if (published && published.navE4 > 0) {
     return { ...payment, stage: 'allotted', navDate: published.date, navE4: published.navE4, unitsE4: unitsBought(payment.amount, published.navE4) };
   }
@@ -135,4 +163,67 @@ export function ordersTotal(orders: readonly SipOrder[]): { unitsE4: number; pen
     else unitsE4 += order.unitsE4;
   }
   return { unitsE4, pending: paise(pending) };
+}
+
+/** The NAV (×10^4) that `unitsE4` units for `amount` works out to, rounded. */
+export function navFromUnits(amount: Paise, unitsE4: number): number {
+  if (unitsE4 <= 0 || amount <= 0) return 0;
+  // paise × 10^6 / units(×10^4) gives NAV × 10^4, the inverse of unitsBought.
+  return Number((BigInt(amount) * 1_000_000n + BigInt(unitsE4) / 2n) / BigInt(unitsE4));
+}
+
+/**
+ * Decision 0054: the SIP day is the day money leaves the bank. The CAS dates
+ * the last SIP by its NAV day (`sip.on`), so this pairs it with the payment
+ * into the fund of the same amount up to 7 days before, and returns that
+ * payment's day of the month. Null when there is no such payment.
+ */
+export function sipDayFromDebits(sip: { on: DateKey; amount: Paise }, payments: readonly { on: DateKey; amount: Paise }[]): number | null {
+  let best: { on: DateKey } | null = null;
+  for (const p of payments) {
+    const gap = daysBetween(p.on, sip.on);
+    if (gap < 0 || gap > 7 || Math.abs(p.amount - sip.amount) > FLOW_TOLERANCE) continue;
+    if (!best || p.on > best.on) best = p;
+  }
+  return best ? Number(best.on.slice(8, 10)) : null;
+}
+
+/** `day` of the month of `month` ("2026-12"), moved back to the month's last day when it has fewer. */
+function dueIn(month: string, day: number): DateKey {
+  const [y, m] = month.split('-').map(Number) as [number, number];
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return `${month}-${String(Math.min(day, last)).padStart(2, '0')}` as DateKey;
+}
+
+function shiftMonth(month: string, by: number): string {
+  const [y, m] = month.split('-').map(Number) as [number, number];
+  const d = new Date(Date.UTC(y, m - 1 + by, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+/** Days after the SIP day a missing debit is called late: weekends and holidays move debits by a day or two. */
+export const SIP_LATE_DAYS = 3;
+
+export interface SipDue {
+  /** The SIP day this is about. */
+  on: DateKey;
+  /** due: still to come, or today and not seen yet. late: past SIP_LATE_DAYS with no debit seen. */
+  state: 'due' | 'late';
+}
+
+/**
+ * Decision 0054: the SIP's next Due stage. The latest SIP day on or before
+ * today still waits while no payment into the fund landed from 3 days before
+ * it to 7 days after: due on the day and for SIP_LATE_DAYS after, late from
+ * then until the next SIP day. Once paid, the next SIP day is due. SIP days
+ * on or before the statement (`asOf`) are covered by it.
+ */
+export function sipDue(day: number, today: DateKey, payments: readonly { on: DateKey }[], asOf: DateKey): SipDue {
+  const month = today.slice(0, 7);
+  const thisMonth = dueIn(month, day);
+  const last = thisMonth <= today ? thisMonth : dueIn(shiftMonth(month, -1), day);
+  const next = thisMonth > today ? thisMonth : dueIn(shiftMonth(month, 1), day);
+  const paid = payments.some((p) => daysBetween(last, p.on) >= -3 && daysBetween(last, p.on) <= 7);
+  if (last > asOf && !paid) return { on: last, state: daysBetween(last, today) > SIP_LATE_DAYS ? 'late' : 'due' };
+  return { on: next, state: 'due' };
 }

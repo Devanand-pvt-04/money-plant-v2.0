@@ -17,6 +17,8 @@ import {
   navFrom,
   DEFAULT_NAV_LAG,
   learnNavLag,
+  lagFromPurchase,
+  sipDayFromDebits,
   FLOW_DAYS_AFTER,
   FLOW_DAYS_BEFORE,
   type CasStatement,
@@ -27,9 +29,10 @@ import {
   type DateKey,
   type NavLag,
   type NavPoint,
+  type OrderConfirmation,
   type Paise,
 } from '@money-plant/core';
-import { accounts, fundTransactions, holdings, navAfter, navs, postings, transactions, type LocalHolding } from '@money-plant/db-schema';
+import { accounts, fundTransactions, holdings, navAfter, navs, postings, sipConfirmations, transactions, type LocalHolding } from '@money-plant/db-schema';
 import type { LedgerPosting, LedgerTransaction } from '@money-plant/matcher';
 import { getDb } from './db';
 import { notifyLedgerChange } from './events';
@@ -47,6 +50,8 @@ const ORDERS_FETCHED_KEY = 'funds.nav_after.fetched';
 const ORDERS_EVERY_MS = 3 * 60 * 60_000;
 /** Decision 0031: the NAV day each fund prices a SIP debit at, learned from its CAS. */
 const lagKey = (accountId: string) => `funds.nav_lag.${accountId}`;
+/** Decision 0054: set when the SIP day is the statement's guess, with no bank debit found to take it from. */
+const sipGuessKey = (accountId: string) => `funds.sip_day_guess.${accountId}`;
 /** The key a holding's NAVs are kept under: its AMFI code, or its ISIN. */
 const schemeKey = (h: { amfiCode: string | null; isin: string | null }) => h.amfiCode ?? h.isin;
 
@@ -157,6 +162,9 @@ export async function importCas(statement: CasStatement): Promise<CasImportResul
   for (const item of items) {
     const accountId = await derivedId(`fund-account:${item.key}`);
     const id = await derivedId(`fund:${item.key}`);
+    // Decision 0054: a SIP the user set or stopped stays as they left it.
+    const saved = db.select().from(holdings).where(eq(holdings.id, id)).get();
+    const userSip = saved?.sipUserSet === 1 && !saved.deletedAt ? saved : null;
     accountOf.set(item.key, accountId);
     const existing = db.select().from(accounts).where(eq(accounts.id, accountId)).get();
     if (!existing || existing.deletedAt) {
@@ -180,8 +188,9 @@ export async function importCas(statement: CasStatement): Promise<CasImportResul
       navE4: item.navE4,
       navDate: item.navDate,
       asOf: item.asOf,
-      sipPaise: item.sip?.amount ?? null,
-      sipDay: item.sip?.day ?? null,
+      sipPaise: userSip ? userSip.sipPaise : (item.sip?.amount ?? null),
+      sipDay: userSip ? userSip.sipDay : (item.sip?.day ?? null),
+      sipUserSet: userSip ? 1 : 0,
       deletedAt: null,
       dirty: 1,
     };
@@ -209,7 +218,7 @@ export async function importCas(statement: CasStatement): Promise<CasImportResul
   const imported = new Set(accountOf.values());
   for (const old of await listHoldings()) {
     if (!end || !old.folio || !folios.has(old.folio) || old.asOf >= end || imported.has(old.accountId)) continue;
-    db.update(holdings).set({ unitsE4: 0, costPaise: 0, asOf: end, sipPaise: null, sipDay: null, dirty: 1, rev: sql`${holdings.rev} + 1` }).where(eq(holdings.id, old.id)).run();
+    db.update(holdings).set({ unitsE4: 0, costPaise: 0, asOf: end, sipPaise: null, sipDay: null, sipUserSet: 0, dirty: 1, rev: sql`${holdings.rev} + 1` }).where(eq(holdings.id, old.id)).run();
     setBalanceRef(db, old.accountId, { kind: 'user', balance: paise(0), at: startOfDate(addDays(end, 1)).toISOString() });
     rebaseOpening(db, old.accountId);
   }
@@ -229,10 +238,14 @@ export async function importCas(statement: CasStatement): Promise<CasImportResul
   }
 
   // Decision 0031: which day's NAV each fund gave its SIPs, from the purchases matched to payments into it.
+  // Decision 0054: and the SIP day, from the bank debit that paid the last SIP rather than its NAV day.
   for (const item of items) {
     const accountId = accountOf.get(item.key)!;
     const purchases = item.flows.filter((f) => f.direction === 'in').map((f) => ({ date: f.date, amount: f.amount }));
-    if (purchases.length === 0) continue;
+    if (purchases.length === 0) {
+      await kvSet(sipGuessKey(accountId), item.sip ? '1' : '');
+      continue;
+    }
     const dates = purchases.map((p) => p.date).sort();
     const payments = db
       .select({ occurredAt: transactions.occurredAt, amount: postings.amountPaise })
@@ -251,6 +264,16 @@ export async function importCas(statement: CasStatement): Promise<CasImportResul
       .map((row) => ({ on: dateOf(row.occurredAt), amount: paise(row.amount) }));
     const lag = learnNavLag(purchases, payments);
     if (lag !== null) await kvSet(lagKey(accountId), String(lag));
+    const holding = db.select().from(holdings).where(eq(holdings.accountId, accountId)).get();
+    if (!item.sip || !holding || holding.sipUserSet === 1) {
+      await kvSet(sipGuessKey(accountId), '');
+      continue;
+    }
+    const day = sipDayFromDebits(item.sip, payments);
+    if (day !== null && day !== holding.sipDay) {
+      db.update(holdings).set({ sipDay: day, dirty: 1, rev: sql`${holdings.rev} + 1` }).where(eq(holdings.id, holding.id)).run();
+    }
+    await kvSet(sipGuessKey(accountId), day === null ? '1' : '');
   }
 
   // The balance on the statement's end date is the cost of the units held then.
@@ -290,20 +313,20 @@ export async function latestNavs(): Promise<Map<string, { navE4: number; date: D
 }
 
 /** Money in and out of each fund account after a date, per account: [date, amount] pairs. */
-async function flowsSince(list: readonly LocalHolding[]): Promise<Map<string, { on: DateKey; amount: Paise }[]>> {
-  const out = new Map<string, { on: DateKey; amount: Paise }[]>();
+async function flowsSince(list: readonly LocalHolding[]): Promise<Map<string, { id: string; on: DateKey; amount: Paise }[]>> {
+  const out = new Map<string, { id: string; on: DateKey; amount: Paise }[]>();
   if (list.length === 0) return out;
   const db = await getDb();
   const from = list.map((h) => h.asOf).sort()[0]!;
   const rows = db
-    .select({ accountId: postings.accountId, occurredAt: transactions.occurredAt, amount: postings.amountPaise })
+    .select({ id: transactions.id, accountId: postings.accountId, occurredAt: transactions.occurredAt, amount: postings.amountPaise })
     .from(postings)
     .innerJoin(transactions, eq(transactions.id, postings.transactionId))
     .where(and(isNull(transactions.deletedAt), inArray(postings.accountId, list.map((h) => h.accountId)), gte(transactions.occurredAt, startOfDate(addDays(from, 1)).toISOString())))
     .all();
   for (const row of rows) {
     const list = out.get(row.accountId) ?? [];
-    list.push({ on: dateOf(row.occurredAt), amount: paise(row.amount) });
+    list.push({ id: row.id, on: dateOf(row.occurredAt), amount: paise(row.amount) });
     out.set(row.accountId, list);
   }
   return out;
@@ -320,11 +343,12 @@ export async function fundValues(balances: ReadonlyMap<string, Paise>): Promise<
   const list = await listHoldings();
   const flows = await flowsSince(list);
   const published = await publishedNavs();
+  const confirmations = await orderConfirmations();
   const on = today();
   const out = new Map<string, FundValue>();
   for (const holding of list) {
     const key = schemeKey(holding);
-    const orders = { lag: await navLag(holding.accountId), published: (key && published.get(key)) || new Map<string, NavPoint>(), today: on };
+    const orders = { lag: await navLag(holding.accountId), published: (key && published.get(key)) || new Map<string, NavPoint>(), today: on, confirmations };
     out.set(holding.accountId, holdingValue(holding, latest, flows.get(holding.accountId) ?? [], balances.get(holding.accountId), orders));
   }
   return out;
@@ -354,26 +378,28 @@ async function publishedNavs(): Promise<Map<string, Map<string, NavPoint>>> {
  * AMFI publishes a day's NAVs late that evening, so an order usually completes
  * that night or the next morning. Returns true when an order got its NAV.
  */
-export async function fetchOrderNavs(): Promise<boolean> {
+export async function fetchOrderNavs(force = false): Promise<boolean> {
   const list = (await listHoldings()).filter((h) => schemeKey(h) !== null);
   if (list.length === 0) return false;
   const db = await getDb();
   const have = new Set(db.select().from(navAfter).all().map((row) => `${row.amfiCode}|${row.fromDate}`));
   const flows = await flowsSince(list);
+  const confirmations = await orderConfirmations();
   const on = today();
   const wanted: { holding: LocalHolding; from: DateKey }[] = [];
   for (const holding of list) {
     const lag = await navLag(holding.accountId);
     for (const flow of flows.get(holding.accountId) ?? []) {
       if (flow.on <= holding.asOf || flow.amount <= 0) continue;
-      const from = navFrom(flow.on, lag);
+      // Decision 0054: a NAV day the user confirmed is asked for instead of the expected one.
+      const from = confirmations.get(flow.id)?.navDate ?? navFrom(flow.on, lag);
       if (firstWeekday(from) > on || have.has(`${schemeKey(holding)}|${from}`)) continue;
       wanted.push({ holding, from });
     }
   }
   if (wanted.length === 0) return false;
   const fetched = await kvGet(ORDERS_FETCHED_KEY);
-  if (fetched && Date.now() - Date.parse(fetched) < ORDERS_EVERY_MS) return false;
+  if (!force && fetched && Date.now() - Date.parse(fetched) < ORDERS_EVERY_MS) return false;
 
   const days = [...new Set(wanted.map((w) => w.from))].sort().slice(-12);
   const holdingsAsked = [...new Set(wanted.filter((w) => days.includes(w.from)).map((w) => w.holding))];
@@ -482,3 +508,64 @@ export async function refreshFunds(): Promise<number> {
   return changed;
 }
 
+
+/** Decision 0054: what the user confirmed about SIP orders, by the paying entry's id. */
+async function orderConfirmations(): Promise<Map<string, OrderConfirmation>> {
+  const db = await getDb();
+  return new Map(
+    db
+      .select()
+      .from(sipConfirmations)
+      .where(isNull(sipConfirmations.deletedAt))
+      .all()
+      .map((row) => [row.transactionId, { navDate: row.navDate as DateKey, unitsE4: row.unitsE4 }]),
+  );
+}
+
+/** Decision 0054: true when a fund's SIP day is the statement's guess, with no bank debit found to take it from. */
+export async function sipDayIsGuess(accountId: string): Promise<boolean> {
+  return (await kvGet(sipGuessKey(accountId))) === '1';
+}
+
+/**
+ * Decision 0054: the user sets a fund's SIP (debit day and amount), or stops
+ * it with null. What they set is kept by later CAS imports.
+ */
+export async function setSip(accountId: string, sip: { day: number; amount: Paise } | null): Promise<void> {
+  if (sip && (!Number.isInteger(sip.day) || sip.day < 1 || sip.day > 31 || sip.amount <= 0)) throw new Error('Enter a day from 1 to 31 and an amount above zero');
+  const db = await getDb();
+  db.update(holdings)
+    .set({ sipPaise: sip?.amount ?? null, sipDay: sip?.day ?? null, sipUserSet: 1, dirty: 1, rev: sql`${holdings.rev} + 1` })
+    .where(and(eq(holdings.accountId, accountId), isNull(holdings.deletedAt)))
+    .run();
+  await kvSet(sipGuessKey(accountId), '');
+  notifyLedgerChange();
+}
+
+/**
+ * Decision 0054: the user confirms one SIP order: the NAV day it was priced
+ * at and, if they have it, the exact units; null takes the order back to the
+ * app's own reckoning. A NAV day given also teaches the fund's lag (decision
+ * 0031), so the next months follow it.
+ */
+export async function confirmOrder(order: { id: string; on: DateKey }, accountId: string, confirmation: OrderConfirmation | null): Promise<void> {
+  if (confirmation && (confirmation.navDate < order.on || (confirmation.unitsE4 !== null && confirmation.unitsE4 <= 0))) {
+    throw new Error('The NAV day is on or after the debit, and units are above zero');
+  }
+  const db = await getDb();
+  const id = await derivedId(`sip-confirmation:${order.id}`);
+  if (confirmation) {
+    const values = { transactionId: order.id, accountId, navDate: confirmation.navDate, unitsE4: confirmation.unitsE4, deletedAt: null, dirty: 1 };
+    db.insert(sipConfirmations)
+      .values({ id, ...values, createdAt: now() })
+      .onConflictDoUpdate({ target: sipConfirmations.id, set: { ...values, rev: sql`${sipConfirmations.rev} + 1` } })
+      .run();
+    const lag = lagFromPurchase(order.on, confirmation.navDate);
+    if (lag !== null) await kvSet(lagKey(accountId), String(lag));
+  } else {
+    db.update(sipConfirmations).set({ deletedAt: now(), dirty: 1, rev: sql`${sipConfirmations.rev} + 1` }).where(eq(sipConfirmations.id, id)).run();
+  }
+  notifyLedgerChange();
+  // The NAV of a day the user picked, if AMFI has it; best effort.
+  if (confirmation && (await fetchOrderNavs(true).catch(() => false))) notifyLedgerChange();
+}

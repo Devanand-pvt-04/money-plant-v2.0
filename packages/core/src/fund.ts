@@ -145,8 +145,13 @@ export function casFlows(transactions: readonly CasTransaction[]): FundFlow[] {
   return flows;
 }
 
-/** A running SIP: the last SIP debit, if one landed in the 45 days before the statement ends. */
-export function detectSip(transactions: readonly CasTransaction[], asOf: DateKey): { amount: Paise; day: number } | null {
+/**
+ * A running SIP: the last SIP purchase, if one landed in the 45 days before
+ * the statement ends. The CAS dates a purchase by its NAV day, which can be a
+ * day or more after the bank debit, so `day` is only a first guess: the import
+ * replaces it with the debit's day when it finds the debit (decision 0054).
+ */
+export function detectSip(transactions: readonly CasTransaction[], asOf: DateKey): { amount: Paise; day: number; on: DateKey } | null {
   const sips = transactions
     .filter((t) => t.type === 'PURCHASE_SIP')
     .map((t) => ({ date: casDate(t.date), amount: rupeesToPaise(t.amount) }))
@@ -157,7 +162,7 @@ export function detectSip(transactions: readonly CasTransaction[], asOf: DateKey
   const stamp = transactions
     .filter((t) => t.type === 'STAMP_DUTY_TAX' && casDate(t.date) === last.date)
     .reduce((sum, t) => sum + Math.abs(rupeesToPaise(t.amount) ?? 0), 0);
-  return { amount: paise(last.amount + stamp), day: Number(last.date.slice(8, 10)) };
+  return { amount: paise(last.amount + stamp), day: Number(last.date.slice(8, 10)), on: last.date };
 }
 
 /** Payees that collect mutual fund money: the exchanges' clearing houses, the RTAs and the AMCs themselves. */

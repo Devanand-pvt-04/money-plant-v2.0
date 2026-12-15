@@ -61,7 +61,7 @@ describe('CAS cash flows', () => {
       tx('2026-09-05', 'PURCHASE_SIP', '2499.88', '30'),
       tx('2026-09-05', 'STAMP_DUTY_TAX', '0.12'),
     ];
-    expect(detectSip(history, '2026-09-30')).toEqual({ amount: 250_000, day: 5 });
+    expect(detectSip(history, '2026-09-30')).toEqual({ amount: 250_000, day: 5, on: '2026-09-05' });
     expect(detectSip(history, '2026-12-31')).toBeNull();
     expect(detectSip([tx('2026-09-05', 'PURCHASE', '5000', '50')], '2026-09-30')).toBeNull();
   });

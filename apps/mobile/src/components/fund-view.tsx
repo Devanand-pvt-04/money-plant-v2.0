@@ -1,58 +1,103 @@
-import { useEffect, type ReactElement } from 'react';
-import { FlatList, Text, View } from 'react-native';
+import { useEffect, useState, type ReactElement } from 'react';
+import { FlatList, Pressable, Text, View } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
 import { Stack } from 'expo-router';
-import type { SipOrder } from '@money-plant/core';
+import { dateKey, daysBetween, paise, sipDue, type SipOrder } from '@money-plant/core';
 import type { LocalHolding } from '@money-plant/db-schema';
 import { fetchNavHistory, type FundPage } from '@/lib/fund-chart';
-import type { FundValue } from '@/lib/funds';
+import { sipDayIsGuess, type FundValue } from '@/lib/funds';
 import type { AccountBalance } from '@/lib/ledger';
 import { formatE4, formatSummary } from './format';
 import { formatPrice, onDate, ordinal, rupees } from './investment-cards';
 import { LineChart } from './line-chart';
+import { OrderSheet, SipSheet } from './sip-sheets';
 import { MoneyCard, figures, makeStyles, radius, useColors } from './ui';
 
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const shortDate = (key: string) => `${Number(key.slice(8, 10))} ${SHORT_MONTHS[Number(key.slice(5, 7)) - 1]}`;
 const units = (e4: number) => formatE4(Math.abs(e4), 3);
-const STEPS = ['Paid', 'In progress', 'Allotted'] as const;
+/** Decision 0054: Due, then the three stages of decision 0031. */
+const STEPS = ['Due', 'Debited', 'In progress', 'Allotted'] as const;
 
-/** Days until the next `day` of the month, today counting as 0. */
-function daysUntil(day: number): number {
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const clamp = (y: number, m: number) => Math.min(day, new Date(y, m + 1, 0).getDate());
-  let next = new Date(today.getFullYear(), today.getMonth(), clamp(today.getFullYear(), today.getMonth()));
-  if (next < today) next = new Date(today.getFullYear(), today.getMonth() + 1, clamp(today.getFullYear(), today.getMonth() + 1));
-  return Math.round((next.getTime() - today.getTime()) / 86_400_000);
+function Steps({ reached }: { reached: number }) {
+  const colors = useColors();
+  const styles = useStyles();
+  return (
+    <View style={styles.orderSteps}>
+      {STEPS.map((step, i) => (
+        <View key={step} style={styles.orderStep}>
+          <View style={[styles.orderDot, { backgroundColor: i <= reached ? colors.primary : colors.divider }]} />
+          <Text style={[styles.orderStepText, i === reached && styles.orderStepOn]}>{step}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function SmallButton({ label, onPress }: { label: string; onPress: () => void }) {
+  const styles = useStyles();
+  return (
+    <Pressable accessibilityRole="button" onPress={onPress} hitSlop={6} style={({ pressed }) => [styles.small, pressed && styles.pressed]}>
+      <Text style={styles.smallText}>{label}</Text>
+    </Pressable>
+  );
 }
 
 /**
  * Decision 0031: where a SIP payment's order stands. Paid and in progress
  * until AMFI publishes the NAV of its day, then units at that NAV.
  */
-function OrderStatus({ order }: { order: SipOrder }) {
-  const colors = useColors();
+function OrderStatus({ order, onConfirm }: { order: SipOrder; onConfirm: (order: SipOrder, focus: 'units' | 'day') => void }) {
   const styles = useStyles();
-  const reached = order.stage === 'in_progress' ? 1 : 2;
+  const reached = order.stage === 'in_progress' ? 2 : 3;
   const bought = `${units(order.unitsE4)} units`;
   const detail =
-    order.stage === 'allotted'
-      ? `${bought} at ${formatPrice(order.navE4!)}, the NAV of ${shortDate(order.navDate)}`
-      : order.stage === 'estimated'
-        ? `About ${bought}, estimated: the NAV of ${shortDate(order.navDate)} didn't arrive`
-        : `Units at the NAV of ${shortDate(order.navDate)}, once it's out`;
+    order.stage === 'confirmed'
+      ? `${bought} at ${formatPrice(order.navE4!)}, the NAV of ${shortDate(order.navDate)} · Confirmed by you`
+      : order.stage === 'allotted'
+        ? `About ${bought} at ${formatPrice(order.navE4!)}, the NAV of ${shortDate(order.navDate)} (worked out)`
+        : order.stage === 'estimated'
+          ? `About ${bought}, estimated: the NAV of ${shortDate(order.navDate)} didn't arrive`
+          : `Units at the NAV of ${shortDate(order.navDate)}, once it's out`;
   return (
     <View style={styles.orderStatus}>
-      <View style={styles.orderSteps}>
-        {STEPS.map((step, i) => (
-          <View key={step} style={styles.orderStep}>
-            <View style={[styles.orderDot, { backgroundColor: i <= reached ? colors.primary : colors.divider }]} />
-            <Text style={[styles.orderStepText, i === reached && styles.orderStepOn]}>{step}</Text>
-          </View>
-        ))}
-      </View>
+      <Steps reached={reached} />
       <Text style={styles.meta}>{detail}</Text>
+      {order.id ? (
+        <View style={styles.orderActions}>
+          {order.stage === 'confirmed' ? (
+            <SmallButton label="Change" onPress={() => onConfirm(order, 'units')} />
+          ) : (
+            <>
+              <SmallButton label="Enter exact units" onPress={() => onConfirm(order, 'units')} />
+              <SmallButton label="Wrong NAV day" onPress={() => onConfirm(order, 'day')} />
+            </>
+          )}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/** Decision 0054: the next SIP's Due stage, or a SIP day that passed with no debit seen. */
+function DueCard({ day, amount, orders, asOf }: { day: number; amount: number; orders: readonly SipOrder[]; asOf: string }) {
+  const styles = useStyles();
+  const today = dateKey(new Date());
+  const due = sipDue(day, today, orders, asOf as typeof today);
+  const days = daysBetween(today, due.on);
+  const when = days === 0 ? 'Due today' : days === 1 ? 'Due tomorrow' : days > 1 ? `Due in ${days} days` : 'Waiting for the debit';
+  return (
+    <View style={styles.due}>
+      <View style={styles.dueHead}>
+        <Text style={styles.historyTitle}>SIP · {shortDate(due.on)}</Text>
+        <Text style={styles.historyAmount}>{rupees(amount)}</Text>
+      </View>
+      <Steps reached={0} />
+      <Text style={styles.meta}>
+        {due.state === 'late'
+          ? `No debit seen for the ${shortDate(due.on)} SIP yet. If it's stopped, mark it stopped above.`
+          : `${when}. It moves to Debited when your bank's message arrives.`}
+      </Text>
     </View>
   );
 }
@@ -88,7 +133,14 @@ export function FundView({ balance: item, fund, page, footer }: { balance: Accou
   const tenths = invested > 0 ? Math.round((value.gain * 1000) / invested) : null;
   const avgCost = unitsE4 > 0 ? Math.round((invested * 10_000) / unitsE4) : null;
   const chart = page.chart;
-  const nextSip = holding.sipDay ? daysUntil(holding.sipDay) : null;
+  const [sipOpen, setSipOpen] = useState(false);
+  const [confirming, setConfirming] = useState<{ order: SipOrder; focus: 'units' | 'day' } | null>(null);
+  const [guess, setGuess] = useState(false);
+  useEffect(() => {
+    sipDayIsGuess(account.id).then(setGuess, () => setGuess(false));
+  }, [account.id, holding.sipDay]);
+  const onConfirm = (order: SipOrder, focus: 'units' | 'day') => setConfirming({ order, focus });
+  const hasSip = !!holding.sipPaise && !!holding.sipDay;
   const first = chart[0];
   const last = chart[chart.length - 1];
   return (
@@ -149,17 +201,30 @@ export function FundView({ balance: item, fund, page, footer }: { balance: Accou
             <Tile label="Invested" value={formatSummary(invested, 'INR')} />
             <Tile label="Average cost" value={avgCost !== null ? `${rupees(avgCost)} a unit` : '–'} />
           </View>
-          {holding.sipPaise && holding.sipDay && holding.unitsE4 > 0 ? (
-            <View style={styles.sip}>
-              <Feather name="repeat" size={18} color={colors.primary} />
-              <View style={styles.grow}>
-                <Text style={styles.sipTitle}>
-                  SIP {rupees(holding.sipPaise)} on the {ordinal(holding.sipDay)}
-                </Text>
-                {nextSip !== null && <Text style={styles.meta}>{nextSip === 0 ? 'Next one today' : nextSip === 1 ? 'Next one tomorrow' : `Next in ${nextSip} days`}</Text>}
+          {hasSip && holding.unitsE4 > 0 ? (
+            <>
+              <View style={styles.sip}>
+                <Feather name="repeat" size={18} color={colors.primary} />
+                <View style={styles.grow}>
+                  <Text style={styles.sipTitle}>
+                    SIP {rupees(holding.sipPaise!)} on the {ordinal(holding.sipDay!)}
+                  </Text>
+                  <Text style={styles.meta}>
+                    {guess ? "From your statement, which may show the day units were priced. Check it's your debit day." : holding.sipUserSet === 1 ? 'Set by you' : 'The day it leaves your bank'}
+                  </Text>
+                </View>
+                <SmallButton label="Change" onPress={() => setSipOpen(true)} />
               </View>
-            </View>
+              <DueCard day={holding.sipDay!} amount={holding.sipPaise!} orders={value.orders} asOf={holding.asOf} />
+            </>
+          ) : holding.unitsE4 > 0 ? (
+            <Pressable accessibilityRole="button" onPress={() => setSipOpen(true)} style={({ pressed }) => [styles.sip, pressed && styles.pressed]}>
+              <Feather name="repeat" size={18} color={colors.muted} />
+              <Text style={[styles.meta, styles.grow]}>{holding.sipUserSet === 1 ? 'SIP stopped. Tap to start it again.' : 'Add a SIP'}</Text>
+            </Pressable>
           ) : null}
+          <SipSheet accountId={account.id} current={{ day: holding.sipDay, amount: holding.sipPaise === null ? null : paise(holding.sipPaise) }} visible={sipOpen} onClose={() => setSipOpen(false)} />
+          <OrderSheet accountId={account.id} order={confirming?.order ?? null} focus={confirming?.focus ?? 'units'} onClose={() => setConfirming(null)} />
           {page.history.length > 0 && <Text style={styles.section}>HISTORY</Text>}
         </View>
       }
@@ -170,7 +235,7 @@ export function FundView({ balance: item, fund, page, footer }: { balance: Accou
               {row.label} · {shortDate(row.date)}
             </Text>
             {row.order ? (
-              <OrderStatus order={row.order} />
+              <OrderStatus order={row.order} onConfirm={onConfirm} />
             ) : (
               <Text style={styles.meta}>
                 {row.estimated ? 'Units estimated until your next CAS' : `${units(row.unitsE4 ?? 0)} units${row.navE4 ? ` at ${formatPrice(row.navE4)}` : ''}`}
@@ -222,7 +287,13 @@ const useStyles = makeStyles((colors) => ({
   historyTitle: { fontSize: 14, fontWeight: '500', color: colors.text },
   historyAmount: { fontSize: 14, fontWeight: '600', color: colors.text, ...figures },
   orderStatus: { gap: 4, marginTop: 2 },
-  orderSteps: { flexDirection: 'row', gap: 10 },
+  orderSteps: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 10, rowGap: 2 },
+  orderActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
+  small: { minHeight: 32, paddingHorizontal: 12, justifyContent: 'center', borderRadius: radius.pill, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  smallText: { fontSize: 13, fontWeight: '600', color: colors.text },
+  pressed: { opacity: 0.75 },
+  due: { gap: 6, padding: 14, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  dueHead: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
   orderStep: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   orderDot: { width: 6, height: 6, borderRadius: 3 },
   orderStepText: { fontSize: 12, color: colors.muted },

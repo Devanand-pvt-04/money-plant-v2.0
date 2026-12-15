@@ -5,7 +5,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(68);
+select plan(71);
 
 -- ---- Structure ----
 
@@ -110,6 +110,9 @@ insert into item_links (id, item_id, person_account_id, transaction_id) values
 -- A carry (decision 0034): last month's leftover in her category, carried into this month.
 insert into budget_carries (id, month, category_account_id, amount_paise) values
   ('a6000000-0000-4000-8000-000000000016', date_trunc('month', current_date)::date, 'a0000000-0000-4000-8000-000000000002', 80000);
+-- A SIP order she confirmed (decision 0054): the NAV day and units of her entry.
+insert into sip_confirmations (id, transaction_id, account_id, nav_date, units_e4) values
+  ('a6000000-0000-4000-8000-000000000018', 'a1000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', current_date, 123410);
 
 select is((select count(*)::int from accounts), 3, 'Asha reads her own accounts');
 select is(
@@ -192,6 +195,12 @@ select throws_ok(
   $$insert into budget_carries (id, month, category_account_id, amount_paise) values
     ('b6000000-0000-4000-8000-000000000016', date_trunc('month', current_date)::date, 'a0000000-0000-4000-8000-000000000002', 1)$$,
   '42501', null, 'Bala cannot carry money into Asha''s category');
+select is((select count(*)::int from sip_confirmations), 0, 'Bala reads none of Asha''s SIP confirmations');
+update sip_confirmations set units_e4 = 1 where id = 'a6000000-0000-4000-8000-000000000018';
+select throws_ok(
+  $$insert into sip_confirmations (id, transaction_id, account_id, nav_date, units_e4) values
+    ('b6000000-0000-4000-8000-000000000018', 'a1000000-0000-4000-8000-000000000001', 'b0000000-0000-4000-8000-000000000016', current_date, 1)$$,
+  '42501', null, 'Bala cannot confirm a SIP order on Asha''s entry');
 
 select throws_ok(
   $$insert into account_types (id, user_id, name, class) values ('b6000000-0000-4000-8000-000000000001', 'aaaaaaaa-0000-4000-8000-000000000001', 'planted', 'asset')$$,
@@ -275,6 +284,7 @@ select is((select note from transactions where id = 'a1000000-0000-4000-8000-000
 select is((select sum(amount_paise)::bigint from postings where transaction_id = 'a1000000-0000-4000-8000-000000000001'), 0::bigint, 'Asha''s postings still sum to zero');
 select is((select amount_paise from ious where id = 'a4000000-0000-4000-8000-000000000001'), 50000::bigint, 'Bala could not change the IOU amount');
 select is((select amount_paise from budget_carries where id = 'a6000000-0000-4000-8000-000000000016'), 80000::bigint, 'Bala could not change Asha''s carry');
+select is((select units_e4 from sip_confirmations where id = 'a6000000-0000-4000-8000-000000000018'), 123410::bigint, 'Bala could not change Asha''s SIP confirmation');
 select isnt((select confirmed_at from ious where id = 'a4000000-0000-4000-8000-000000000001'), null, 'Bala''s confirmation was recorded');
 select is((select count(*)::int from accounts where user_id = 'aaaaaaaa-0000-4000-8000-000000000001'), 3, 'Chitra clearing her data left Asha''s accounts');
 select is(
