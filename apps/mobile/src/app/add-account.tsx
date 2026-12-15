@@ -9,6 +9,7 @@ import { FormScroll } from '@/components/keyboard';
 import { Button, Chip, Chips, ErrorText, Field, radius, useColors, makeStyles } from '@/components/ui';
 import { listAccountTypes } from '@/lib/account-types';
 import { FOREIGN_CAPABLE_TYPES, createAccount } from '@/lib/accounts';
+import { homeCurrency } from '@/lib/home-currency';
 import { syncNow } from '@/lib/sync';
 import { useLedger } from '@/lib/use-ledger';
 
@@ -32,7 +33,7 @@ export default function AddAccount() {
   const [institution, setInstitution] = useState('');
   const [last4, setLast4] = useState('');
   const [balance, setBalance] = useState('');
-  const [currency, setCurrency] = useState<CurrencyCode>(DEFAULT_CURRENCY);
+  const [currency, setCurrency] = useState<CurrencyCode>(() => homeCurrency());
   const [pickingCurrency, setPickingCurrency] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);

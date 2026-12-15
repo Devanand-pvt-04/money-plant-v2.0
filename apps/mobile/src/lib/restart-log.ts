@@ -1,12 +1,13 @@
 import * as SecureStore from './secure-store';
 
 /**
- * The app restarts its own JavaScript for an update. Each restart is noted
+ * The app restarts its own JavaScript for an update, or when a slow start's
+ * Try again is tapped. Each restart is noted
  * here just before it happens, so the next start knows why it began and how
  * many restarts came one after another. Kept in SecureStore (synchronous, no
  * database) because it is read before anything else has loaded.
  */
-export type RestartReason = 'update';
+export type RestartReason = 'update' | 'try-again';
 
 interface RestartNote {
   at: number;

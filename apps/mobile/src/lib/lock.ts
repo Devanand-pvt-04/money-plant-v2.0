@@ -1,11 +1,7 @@
 import * as LocalAuthentication from 'expo-local-authentication';
 import { kvGet, kvSet } from './kv';
 
-/**
- * Back from the background after this long, the app locks again. Paying in a
- * UPI app or picking a file usually takes less.
- */
-export const LOCK_AFTER_MS = 60_000;
+export { LOCK_AFTER_MS } from './lock-pass';
 
 const LOCK_KEY = 'lock.enabled';
 
