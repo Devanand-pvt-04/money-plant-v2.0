@@ -100,7 +100,7 @@ export default function TransactionDetail() {
 
   const amount = displayAmount(row, colors);
   const isTransfer = tx.kind === 'transfer';
-  const why = whyLabel(tx);
+  const why = whyLabel(tx, row.aiConfidence);
   const accounts = [...row.legs].sort((a, b) => a.amount - b.amount).map((leg) => leg.accountName).join(' → ') || 'Paid by someone else';
   // Decision 0026: an entry carrying shared items has legs for people besides its category.
   const split = items.length > 0 || (tx.postings.length > 2 && tx.kind === 'expense');

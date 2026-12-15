@@ -336,7 +336,7 @@ function ReviewRow({
   const isTransfer = tx.kind === 'transfer';
   const amount = displayAmount(row, colors);
   const reason = tx.reviewReason ? REVIEW_REASON_LABELS[tx.reviewReason] : null;
-  const why = whyLabel(tx);
+  const why = whyLabel(tx, row.aiConfidence);
   const title = transactionTitle(row);
   const change = () => onChangeCategory(tx.id, tx.kind === 'income' ? 'income' : 'expense', tx.counterparty);
   const accept = () => confirmEntry(tx.id).catch((e) => onError(errorText(e)));
