@@ -1,5 +1,5 @@
 import * as Crypto from 'expo-crypto';
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { DEFAULT_CURRENCY, currencyInfo, paise, type AccountType, type CurrencyCode, type Paise } from '@money-plant/core';
 import { normaliseMerchant, ruleFromEntry, ruleMatches, widenedPattern, type Rule, type RuleMatch } from '@money-plant/categoriser';
 import { accounts, transactions } from '@money-plant/db-schema';
@@ -13,6 +13,25 @@ import { OWN_TYPES } from './ledger';
 import { loadTransactions, rebaseOpening, writeTransaction } from './ledger-store';
 import { countCorrection, createRule, deleteRule, getRule, learnPatterns, listRules, updateRule } from './rules-store';
 import { supabase } from './supabase';
+
+/** LED-8: the user's latest distinct notes, offered as chips when writing one. */
+export async function recentNotes(limit = 6): Promise<string[]> {
+  const db = await getDb();
+  const rows = db
+    .select({ note: transactions.note })
+    .from(transactions)
+    .where(and(isNull(transactions.deletedAt), isNotNull(transactions.note)))
+    .orderBy(desc(transactions.occurredAt))
+    .limit(200)
+    .all();
+  const out: string[] = [];
+  for (const { note } of rows) {
+    const text = note?.trim();
+    if (text && !out.includes(text)) out.push(text);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
 
 export interface ManualEntry {
   direction: 'debit' | 'credit';

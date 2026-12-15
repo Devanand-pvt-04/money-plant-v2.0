@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, TextInput, View } from 'react-native';
 import { DEFAULT_CURRENCY, formatMoney, paise, parseMoney } from '@money-plant/core';
 import type { TransactionRow } from '@/lib/ledger';
-import { editEntry } from '@/lib/entries';
+import { editEntry, recentNotes } from '@/lib/entries';
 import { Sheet } from './sheet';
 import { transactionTitle, displayAmount } from './transaction-item';
 import { ErrorText, figures, radius, useColors, makeStyles } from './ui';
@@ -25,11 +25,13 @@ export function EditFieldSheet({ row, field, onClose }: { row: TransactionRow; f
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [notes, setNotes] = useState<string[]>([]);
 
   useEffect(() => {
     if (!field) return;
     setError(null);
     setSaving(false);
+    if (field === 'note') recentNotes().then(setNotes, () => setNotes([]));
     const own = ownLeg(row);
     setText(
       field === 'payee'
@@ -97,6 +99,19 @@ export function EditFieldSheet({ row, field, onClose }: { row: TransactionRow; f
         onSubmitEditing={field === 'note' ? undefined : () => void save()}
         style={[styles.input, field === 'amount' && styles.amountInput]}
       />
+      {field === 'note' && notes.length > 0 && (
+        <View style={styles.chips}>
+          {notes
+            .filter((n) => n !== text.trim())
+            .map((n) => (
+              <Pressable key={n} accessibilityRole="button" accessibilityLabel={`Use note ${n}`} onPress={() => setText(n)} style={({ pressed }) => [styles.chip, pressed && styles.pressed]}>
+                <Text style={styles.chipText} numberOfLines={1}>
+                  {n}
+                </Text>
+              </Pressable>
+            ))}
+        </View>
+      )}
       {error && <ErrorText>{error}</ErrorText>}
     </Sheet>
   );
@@ -126,4 +141,7 @@ const useStyles = makeStyles((colors) => ({
     textAlignVertical: 'top',
   },
   amountInput: { fontSize: 24, fontWeight: '700', ...figures },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: { maxWidth: '100%', paddingVertical: 8, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: colors.subtle },
+  chipText: { fontSize: 13, color: colors.text },
 }));

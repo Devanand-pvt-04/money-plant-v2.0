@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider, router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SystemUI from 'expo-system-ui';
-import { ActivityIndicator, View } from 'react-native';
+import { ActivityIndicator, Text, View } from 'react-native';
 import { AppLock } from '@/components/app-lock';
 import { ErrorScreen } from '@/components/error-screen';
-import { useColors } from '@/components/ui';
+import { Button, useColors } from '@/components/ui';
 import { UpdateBanner } from '@/components/update-banner';
 import { useConsent } from '@/lib/consent';
 import { flushErrors, reportError, watchErrors } from '@/lib/errors';
@@ -15,6 +15,7 @@ import { watchSharedItems } from '@/lib/realtime';
 import { startedAt, startedFromRestart } from '@/lib/restart-log';
 import { useSession } from '@/lib/session';
 import { followSystemScheme, useScheme } from '@/lib/theme';
+import { restartApp } from '@/lib/updates';
 import { markStarted } from '@/lib/web-update';
 import { refreshWidgets, startWidgetUpdates } from '@/widgets';
 import { onWidgetTarget, takePendingWidgetTarget } from '@/widgets/links';
@@ -25,6 +26,36 @@ watchErrors();
 export const ErrorBoundary = ErrorScreen;
 
 /** The root of every screen: sign-in until there is a session, then the consent screen until the user agrees (ACC-5), then the app, behind the app lock (ACC-2). Sync joins it later. */
+/** How long the first screen may wait before it says what it's waiting for. */
+const SLOW_START_MS = 8_000;
+
+/**
+ * True once the app has waited too long on one startup step. The step is
+ * logged once (as a non-fatal error with how long it took), so a start that
+ * hangs shows up in the error log even when nothing crashed.
+ */
+function useSlowStart(step: 'session' | 'consent' | null): boolean {
+  const [slow, setSlow] = useState(false);
+  const started = useRef(Date.now());
+  const slowStep = useRef<string | null>(null);
+  useEffect(() => {
+    if (!step) {
+      if (slowStep.current) {
+        reportError(new Error(`Slow start: waited on ${slowStep.current}, ready after ${Math.round((Date.now() - started.current) / 1000)} s`), 'startup');
+        slowStep.current = null;
+      }
+      setSlow(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      slowStep.current = step;
+      setSlow(true);
+    }, SLOW_START_MS);
+    return () => clearTimeout(timer);
+  }, [step]);
+  return slow;
+}
+
 export default function RootLayout() {
   const colors = useColors();
   const scheme = useScheme();
@@ -58,6 +89,8 @@ export default function RootLayout() {
   const signedIn = session !== null;
   const consented = useConsent(session?.user.id);
   const ready = signedIn && consented === true;
+  const waitingFor = loading ? 'session' : signedIn && consented === null ? 'consent' : null;
+  const slow = useSlowStart(waitingFor);
   const userId = ready ? session.user.id : null;
   // Decision 0026: a friend's change to a shared item arrives within seconds.
   useEffect(() => (userId ? watchSharedItems(userId) : undefined), [userId]);
@@ -112,10 +145,20 @@ export default function RootLayout() {
     return onWidgetTarget(openWaiting);
   }, [ready]);
 
-  if (loading || (signedIn && consented === null)) {
+  if (waitingFor) {
     return (
-      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background }}>
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 16, padding: 32, backgroundColor: colors.background }}>
         <ActivityIndicator color={colors.primary} size="large" />
+        {slow && (
+          <>
+            <Text style={{ fontSize: 15, color: colors.text, textAlign: 'center', lineHeight: 21 }}>
+              {waitingFor === 'session'
+                ? 'Still checking your sign-in. After a while away this needs the internet, so a slow connection holds it up.'
+                : 'Still opening your data on this phone.'}
+            </Text>
+            <Button title="Try again" variant="secondary" onPress={() => void restartApp()} />
+          </>
+        )}
       </View>
     );
   }
@@ -152,6 +195,7 @@ export default function RootLayout() {
           <Stack.Screen name="settings" options={headed('Settings')} />
           <Stack.Screen name="profile" options={headed('Profile')} />
           <Stack.Screen name="data" options={headed('Your data')} />
+          <Stack.Screen name="health" options={headed('Health')} />
           <Stack.Screen name="categories" options={headed('Categories')} />
           <Stack.Screen name="category/[id]" options={headed('Category')} />
           <Stack.Screen name="review" options={headed('Review')} />

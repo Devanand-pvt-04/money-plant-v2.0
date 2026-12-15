@@ -42,13 +42,14 @@ export default function QuickAdd() {
   const typing = useKeyboard().height > 0;
   const [defaults, setDefaults] = useState<QuickAddDefaults | null>(null);
   const [tree, setTree] = useState<CategoryNode[]>([]);
-  const params = useLocalSearchParams<{ mode?: string }>();
+  // Review's balance fixes open it on an account, dated at the bank's balance (decision 0024).
+  const params = useLocalSearchParams<{ mode?: string; account?: string; at?: string }>();
   const [mode, setMode] = useState<Mode>(() => (params.mode === 'credit' ? 'credit' : 'debit'));
   const [text, setText] = useState('');
   const [category, setCategory] = useState<CategoryNode | null>(null);
   const [from, setFrom] = useState<AccountBalance | null>(null);
   const [to, setTo] = useState<AccountBalance | null>(null);
-  const [when, setWhen] = useState(() => new Date().toISOString());
+  const [when, setWhen] = useState(() => (params.at && !Number.isNaN(Date.parse(params.at)) ? params.at : new Date().toISOString()));
   const [note, setNote] = useState<string | null>(null);
   const [picking, setPicking] = useState<'category' | 'from' | 'to' | 'payer' | null>(null);
   // Someone else paid (decision 0040): the spend is a share owed to them, not an account's.
@@ -64,7 +65,7 @@ export default function QuickAdd() {
     Promise.all([quickAddDefaults(), listCategories()]).then(([d, t]) => {
       setDefaults(d);
       setTree(t);
-      const account = d.accounts.find((b) => b.account.id === d.accountId) ?? null;
+      const account = d.accounts.find((b) => b.account.id === (params.account ?? d.accountId)) ?? d.accounts.find((b) => b.account.id === d.accountId) ?? null;
       setFrom(account);
       setTo(d.accounts.find((b) => b.account.id !== account?.account.id && b.account.type === 'cash') ?? d.accounts.find((b) => b.account.id !== account?.account.id) ?? null);
       setCategory(d.suggestions[mode === 'credit' ? 'credit' : 'debit'][0] ?? null);

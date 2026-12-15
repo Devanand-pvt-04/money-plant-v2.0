@@ -2,11 +2,14 @@ import { type ComponentProps, useEffect, useState } from 'react';
 import { Linking, Platform, Pressable, ScrollView, Switch, Text, View } from 'react-native';
 import { router, type Href } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
+import type { ReviewEarly } from '@money-plant/core';
 import { Avatar, useMe } from '@/components/avatar';
 import { Card, SectionTitle, makeStyles, useColors } from '@/components/ui';
 import { aiEnabled, setAiEnabled } from '@/lib/ai-settings';
 import { lockAvailable, lockEnabled, setLockEnabled, unlock } from '@/lib/lock';
 import { hideInRecents, setHideInRecents } from '@/lib/privacy';
+import { scheduleMonthReview } from '@/lib/review';
+import { setReviewEarly, useReviewEarly } from '@/lib/review-window';
 import { setRoundSummaries, useRoundSummaries } from '@/lib/rounding';
 import { signOut } from '@/lib/session';
 import { fetchLatestUpdate, restartToUpdate, runningVersion, updatesOn, type UpdateCheck } from '@/lib/updates';
@@ -14,6 +17,14 @@ import { setThemePreference, useThemePreference, type ThemePreference } from '@/
 import { DELETE_ACCOUNT_URL, PRIVACY_POLICY_URL } from '@/lib/web-app';
 import { setWidgetAmountsShown, widgetAmountsShown } from '@/lib/widget-settings';
 import { refreshWidgets } from '@/widgets';
+
+/** BUD-4 (decision 0043): when the month review opens, up to 3 hours before the month ends. */
+const REVIEW_STARTS: { key: ReviewEarly; label: string }[] = [
+  { key: 0, label: 'On the 1st' },
+  { key: 1, label: '1 hr early' },
+  { key: 2, label: '2 hrs' },
+  { key: 3, label: '3 hrs' },
+];
 
 const THEMES: { key: ThemePreference; label: string }[] = [
   { key: 'system', label: 'Phone' },
@@ -30,6 +41,7 @@ export default function Settings() {
   const styles = useStyles();
   const theme = useThemePreference();
   const rounded = useRoundSummaries();
+  const reviewEarly = useReviewEarly();
   const me = useMe();
   const lock = useLockSetting();
   const [hidden, setHidden] = useState<boolean | null>(null);
@@ -89,6 +101,36 @@ export default function Settings() {
             <Text style={styles.meta}>Totals, balances and charts in whole units. Entries and splits stay exact.</Text>
           </View>
           <Switch value={rounded} onValueChange={setRoundSummaries} accessibilityLabel="Round off totals" />
+        </View>
+        <View style={[styles.divided, styles.stack]}>
+          <View style={styles.row}>
+            <Feather name="file-text" size={18} color={colors.muted} />
+            <View style={styles.grow}>
+              <Text style={styles.name}>Month review</Text>
+              <Text style={styles.meta}>
+                {reviewEarly === 0
+                  ? 'Opens at midnight, with a reminder at 9 am on the 1st.'
+                  : `Opens at ${12 - reviewEarly} pm on the last day, so you can choose what to carry, or close the month early once your entries are in.`}
+              </Text>
+            </View>
+          </View>
+          <View style={[styles.segment, styles.segmentFull]}>
+            {REVIEW_STARTS.map((r) => (
+              <Pressable
+                key={r.key}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: reviewEarly === r.key }}
+                onPress={() => {
+                  if (reviewEarly === r.key) return;
+                  setReviewEarly(r.key);
+                  scheduleMonthReview().catch(() => {});
+                }}
+                style={[styles.segmentItem, styles.segmentWide, reviewEarly === r.key && styles.segmentOn]}
+              >
+                <Text style={[styles.segmentText, reviewEarly === r.key && styles.segmentTextOn]}>{r.label}</Text>
+              </Pressable>
+            ))}
+          </View>
         </View>
         {Platform.OS !== 'web' && (
           <>
@@ -182,6 +224,7 @@ export default function Settings() {
       <SectionTitle>Your data</SectionTitle>
       <Card style={styles.card}>
         <Link icon="database" title="Export, clear or delete" href="/data" first />
+        <Link icon="heart" title="Health" href="/health" />
         <WebLink icon="shield" title="Privacy policy" url={PRIVACY_POLICY_URL} />
         <WebLink icon="user-x" title="How deleting your account works" url={DELETE_ACCOUNT_URL} />
       </Card>
@@ -299,6 +342,9 @@ const useStyles = makeStyles((colors) => ({
   segmentOn: { backgroundColor: colors.ink },
   segmentText: { fontSize: 13, fontWeight: '600', color: colors.muted },
   segmentTextOn: { color: colors.onInk },
+  segmentFull: { marginHorizontal: 16 },
+  segmentWide: { flex: 1, alignItems: 'center' },
+  stack: { paddingBottom: 12 },
   signOut: { alignSelf: 'center', marginTop: 24, paddingHorizontal: 20, paddingVertical: 12, borderRadius: 12 },
   signOutText: { fontSize: 15, fontWeight: '600', color: colors.danger },
 }));

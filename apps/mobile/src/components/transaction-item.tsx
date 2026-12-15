@@ -42,9 +42,13 @@ const CHANNEL_IN: Record<string, string> = {
 };
 
 /** The entry's amount as shown in lists, in its own currency (decision 0017): transfers unsigned, money out with a minus, money in with a plus. */
-export function displayAmount({ tx, legs }: TransactionRow, colors: Palette): { text: string; color: string } {
-  const amount = legs[0]?.amount ?? 0;
+export function displayAmount({ tx, legs, settled }: TransactionRow, colors: Palette): { text: string; color: string } {
+  // Someone else paid (SPL-2): no account of the user's moved, so their share shows as money out.
+  const moved = tx.postings.reduce((sum, p) => sum + Math.max(0, p.amount), 0);
+  const amount = legs[0]?.amount ?? -moved;
   const currency = legs[0]?.currency ?? tx.postings[0]?.currency ?? 'INR';
+  // Settled another way or from before the app (decisions 0027, 0032): nothing moved, so the amount is muted and unsigned.
+  if (settled) return { text: formatAmount(moved, currency), color: colors.muted };
   if (tx.kind === 'transfer') {
     // Between currencies: what left and what arrived, "₹83,500 → $1,000".
     const into = legs.find((leg) => leg.amount > 0 && leg.currency !== currency);
@@ -68,7 +72,7 @@ export function TransactionItem({ row, showTime }: { row: TransactionRow; showTi
   const note = tx.note?.trim() || null;
   const title = note ?? payee;
   const { text, color } = displayAmount(row, colors);
-  const detail = tx.kind === 'transfer' ? 'Transfer' : (row.category?.name ?? 'No category');
+  const detail = tx.kind === 'transfer' ? 'Transfer' : row.fromBefore ? 'From before the app' : row.settled ? 'Settled another way' : (row.category?.name ?? 'No category');
   const pick = tx.kind !== 'transfer' && tx.status === 'pending' && !row.category;
   const where = showTime ? formatTime(tx.occurredAt) : tx.kind !== 'transfer' ? legs[0]?.accountName : undefined;
   return (
@@ -77,9 +81,9 @@ export function TransactionItem({ row, showTime }: { row: TransactionRow; showTi
       onPress={() => router.push(`/transaction/${tx.id}`)}
       style={({ pressed }) => [styles.row, pressed && styles.pressed]}
     >
-      {tx.kind === 'transfer' ? (
+      {tx.kind === 'transfer' || row.settled ? (
         <View style={styles.transfer}>
-          <Feather name="repeat" size={16} color={colors.muted} />
+          <Feather name={row.fromBefore ? 'clock' : row.settled ? 'check-circle' : 'repeat'} size={16} color={colors.muted} />
         </View>
       ) : row.category ? (
         <CategoryIcon category={row.category.look} size={40} />

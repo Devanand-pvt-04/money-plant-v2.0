@@ -1,16 +1,16 @@
 import { useEffect, useState } from 'react';
-import { Pressable, Text, View, useWindowDimensions } from 'react-native';
+import { Platform, Pressable, Text, View, useWindowDimensions } from 'react-native';
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { buildUpiUri, formatMoney, paise, type Paise } from '@money-plant/core';
 import { formatAmount } from '@/components/format';
 import { FormScroll } from '@/components/keyboard';
 import { QrCode } from '@/components/qr-code';
-import { Button, Card, ErrorText, MoneyCard, SectionTitle, figures, useColors, makeStyles } from '@/components/ui';
+import { Button, Card, ErrorText, MoneyCard, SectionTitle, figures, radius, useColors, makeStyles } from '@/components/ui';
 import { toError } from '@/lib/errors';
 import { extraVpasOf, getPerson, phoneOf, type Person } from '@/lib/people';
 import { payLink } from '@/lib/shared';
-import { copyText, openUpiLink } from '@/lib/upi';
+import { copyText, openUpiApp, openUpiLink, UPI_APPS, type UpiApp } from '@/lib/upi';
 
 interface Target {
   key: string;
@@ -71,6 +71,15 @@ export default function PayPerson() {
     }
   }
 
+  async function copyAndOpen(app: UpiApp) {
+    if (target) copy(target.key, target.value);
+    try {
+      await openUpiApp(app);
+    } catch (e) {
+      setError(toError(e).message);
+    }
+  }
+
   return (
     <FormScroll contentContainerStyle={styles.container}>
       <MoneyCard>
@@ -119,10 +128,35 @@ export default function PayPerson() {
             })}
           </Card>
 
-          <Text style={styles.hint}>
-            Tap one to copy it, then open your UPI app, choose "Pay UPI ID or number" and paste it
-            {amount !== null ? `, and enter ${formatAmount(amount, 'INR')}` : ''}. UPI apps trust this more than a payment link from another app.
-          </Text>
+          {Platform.OS === 'android' ? (
+            <>
+              <SectionTitle>Copy and open</SectionTitle>
+              <View style={styles.apps}>
+                {UPI_APPS.map((app) => (
+                  <Pressable
+                    key={app.packageName}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Copy and open ${app.name}`}
+                    onPress={() => void copyAndOpen(app)}
+                    style={({ pressed }) => [styles.app, pressed && styles.pressed]}
+                  >
+                    <Text style={styles.appName} numberOfLines={1}>
+                      {app.name}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+              <Text style={styles.hint}>
+                Copies the {target?.key === 'phone' ? 'mobile number' : 'UPI ID'} and opens the app. Choose "Pay UPI ID or number" there, paste it
+                {amount !== null ? `, and enter ${formatAmount(amount, 'INR')}` : ''}. UPI apps trust this more than a payment link from another app.
+              </Text>
+            </>
+          ) : (
+            <Text style={styles.hint}>
+              Tap one to copy it, then open your UPI app, choose "Pay UPI ID or number" and paste it
+              {amount !== null ? `, and enter ${formatAmount(amount, 'INR')}` : ''}. UPI apps trust this more than a payment link from another app.
+            </Text>
+          )}
         </>
       )}
 
@@ -174,6 +208,20 @@ const useStyles = makeStyles((colors) => ({
   rowLabel: { fontSize: 12, color: colors.muted },
   rowValue: { fontSize: 15, fontWeight: '600', color: colors.text, marginTop: 2 },
   copy: { fontSize: 14, fontWeight: '600', color: colors.primary },
+  apps: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  app: {
+    flexGrow: 1,
+    flexBasis: '45%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 48,
+    paddingHorizontal: 12,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  appName: { fontSize: 15, fontWeight: '600', color: colors.text },
   hint: { fontSize: 12, color: colors.muted, lineHeight: 17 },
   qrCard: { alignItems: 'center', gap: 12, paddingVertical: 20 },
   qrNote: { fontSize: 13, color: colors.muted, textAlign: 'center', paddingHorizontal: 16 },

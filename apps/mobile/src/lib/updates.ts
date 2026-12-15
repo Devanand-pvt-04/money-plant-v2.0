@@ -1,5 +1,7 @@
+import { DevSettings, Platform } from 'react-native';
 import * as Updates from 'expo-updates';
 import { formatDay, formatTime } from '@/components/format';
+import { passUnlockToRestart } from './lock-pass';
 import { noteRestart } from './restart-log';
 import { restartScreenColor } from './theme';
 
@@ -41,9 +43,24 @@ export function fetchLatestUpdate(force = false): Promise<UpdateCheck> {
 
 /** Restarts the app on the downloaded update. */
 export function restartToUpdate(): Promise<void> {
+  passUnlockToRestart();
   noteRestart('update');
   // The reload screen is white unless told otherwise.
   return Updates.reloadAsync({ reloadScreenOptions: { backgroundColor: restartScreenColor(), fade: true, spinner: { enabled: false } } });
+}
+
+/** Restarts the JavaScript on whatever update is newest, for a start that seems stuck. */
+export function restartApp(): Promise<void> {
+  if (Platform.OS === 'web') {
+    window.location.reload();
+    return Promise.resolve();
+  }
+  if (__DEV__ || !Updates.isEnabled) {
+    DevSettings.reload();
+    return Promise.resolve();
+  }
+  noteRestart('try-again');
+  return Updates.reloadAsync({ reloadScreenOptions: { backgroundColor: restartScreenColor(), spinner: { enabled: true } } });
 }
 
 /** What is running, for Settings: "2.0.7 · production · updated Mon, 15 Dec, 10:30 am". */

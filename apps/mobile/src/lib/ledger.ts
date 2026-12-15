@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, gte, inArray, isNull, lt, notInArray, sql } from 'drizzle-orm';
-import type { CategoryLook } from '@money-plant/categoriser';
+import { normaliseMerchant, type CategoryLook } from '@money-plant/categoriser';
 import {
   ACCOUNT_TYPE_LABELS,
   DEFAULT_CURRENCY,
@@ -13,7 +13,7 @@ import {
   type Paise,
   type Reconciliation,
 } from '@money-plant/core';
-import { accountTypes, accounts, balanceAnchors, balanceRefs, captureLog, postings, sources, transactions, type LocalAccount } from '@money-plant/db-schema';
+import { accountTypes, accounts, balanceAnchors, balanceRefs, captureLog, merchantCache, postings, sources, transactions, type LocalAccount } from '@money-plant/db-schema';
 import type { LedgerTransaction } from '@money-plant/matcher';
 import { getDb } from './db';
 import { marketValues } from './demat';
@@ -163,8 +163,14 @@ export interface TransactionRow {
   tx: LedgerTransaction;
   /** The category the entry counts toward, as "Food › Lunch" (CAT-5), with what its icon needs. */
   category: { id: string; name: string; look: CategoryLook } | null;
+  /** For AI-categorised entries: how sure the AI was (CAT-6). */
+  aiConfidence: number | null;
   /** The postings on the user's own accounts, for display. */
   legs: { accountId: string; accountName: string; amount: Paise; currency: CurrencyCode }[];
+  /** A debt settled another way (decision 0027) or from before the app (decision 0032): no money moved in any account. */
+  settled: boolean;
+  /** A share or loan from before the app (decision 0032): only what the person owes, no money moved now. */
+  fromBefore: boolean;
 }
 
 async function withLegs(txs: LedgerTransaction[]): Promise<TransactionRow[]> {
@@ -176,6 +182,9 @@ async function withLegs(txs: LedgerTransaction[]): Promise<TransactionRow[]> {
   const parents = parentIds.length > 0 ? db.select().from(accounts).where(inArray(accounts.id, parentIds)).all() : [];
   const byId = new Map([...touched, ...parents].map((a) => [a.id, a]));
   const own = new Set<string>(OWN_TYPES);
+  const merchants = txs.some((tx) => tx.categoryReason === 'ai')
+    ? new Map(db.select().from(merchantCache).all().map((m) => [m.merchant, m.confidence]))
+    : new Map<string, number>();
   return txs.map((tx) => {
     const categoryLeg = tx.kind === 'transfer' ? undefined : tx.postings.find((p) => byId.get(p.accountId)?.type === 'category');
     const category = categoryLeg ? byId.get(categoryLeg.accountId) : undefined;
@@ -202,6 +211,9 @@ async function withLegs(txs: LedgerTransaction[]): Promise<TransactionRow[]> {
           amount: p.amount,
           currency: p.currency ?? DEFAULT_CURRENCY,
         })),
+      aiConfidence: tx.categoryReason === 'ai' && tx.counterparty ? (merchants.get(normaliseMerchant(tx.counterparty)) ?? null) : null,
+      settled: tx.postings.some((p) => byId.get(p.accountId)?.type === 'settled'),
+      fromBefore: tx.sources.some((s) => typeof s.parsedFields.before === 'string'),
     };
   });
 }

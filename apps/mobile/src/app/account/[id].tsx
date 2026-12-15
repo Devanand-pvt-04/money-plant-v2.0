@@ -7,7 +7,7 @@ import type { LocalDeposit, LocalHolding } from '@money-plant/db-schema';
 import { accountLabel } from '@/components/account-picker';
 import { formatAmount, formatDate, formatDay, formatSummary, formatTime } from '@/components/format';
 import { FundView } from '@/components/fund-view';
-import { DepositCard, HoldingsCard } from '@/components/investment-cards';
+import { DepositCard, HoldingsCard, ordinal } from '@/components/investment-cards';
 import { TransactionItem } from '@/components/transaction-item';
 import { Button, ErrorText, MoneyCard, figures, makeStyles, radius, useColors } from '@/components/ui';
 import { deleteAccount } from '@/lib/accounts';
@@ -19,6 +19,7 @@ import { fundPage, type FundPage } from '@/lib/fund-chart';
 import { fundValues, listHoldings, type FundValue } from '@/lib/funds';
 import { homeCurrency } from '@/lib/home-currency';
 import { accountHistory, adoptBankBalance, listAccountBalances, listAccountTransactions, type AccountBalance, type TransactionRow } from '@/lib/ledger';
+import { recurringOverview, type UpcomingPayment } from '@/lib/recurring';
 import { statementTargets } from '@/lib/statements';
 
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -41,6 +42,8 @@ interface Loaded {
   fund: { holding: LocalHolding; value: FundValue; page: FundPage } | null;
   /** A demat or NPS account's holdings at their latest prices (NW-5, NW-6). */
   market: MarketAccountValue | null;
+  /** REC-3: recurring payments due from this account. */
+  upcoming: UpcomingPayment[];
 }
 
 const DEPOSIT_TYPES: readonly AccountType[] = ['fd', 'rd', 'savings_scheme'];
@@ -66,10 +69,15 @@ async function loadInvestment(balance: AccountBalance | null): Promise<Pick<Load
 async function load(id: string, month: Date): Promise<Loaded> {
   const from = month.toISOString();
   const to = monthStart(month, 1).toISOString();
-  const [balances, rows, history] = await Promise.all([listAccountBalances(), listAccountTransactions(id, { from, to }), accountHistory(id, to)]);
+  const [balances, rows, history, recurring] = await Promise.all([
+    listAccountBalances(),
+    listAccountTransactions(id, { from, to }),
+    accountHistory(id, to),
+    recurringOverview().catch(() => ({ upcoming: [] as UpcomingPayment[] })),
+  ]);
   const balance = balances.find((b) => b.account.id === id) ?? null;
   const [cycle, investment] = await Promise.all([balance?.account.type === 'credit_card' ? cardCycle(id) : null, loadInvestment(balance)]);
-  return { balance, rows, monthEnd: history.balanceBefore, firstEntryAt: history.firstEntryAt, cycle, ...investment };
+  return { balance, rows, monthEnd: history.balanceBefore, firstEntryAt: history.firstEntryAt, cycle, ...investment, upcoming: recurring.upcoming.filter((u) => u.item.accountId === id) };
 }
 
 const legOf = (row: TransactionRow, id: string) => row.legs.find((l) => l.accountId === id)?.amount ?? 0;
@@ -224,6 +232,20 @@ export default function AccountPage() {
           {isCard && data.cycle && <CardBillCard accountId={account.id} cycle={data.cycle} currency={currency} />}
           {isCard && account.creditLimitPaise === null && (
             <Text style={styles.meta}>Add the card's credit limit so its SMS can tell the app what the card really owes.</Text>
+          )}
+          {data.upcoming.length > 0 && (
+            <View style={styles.paidFrom}>
+              <Text style={styles.section}>PAID FROM HERE</Text>
+              <View style={styles.chips}>
+                {data.upcoming.map((u) => (
+                  <Pressable key={u.item.id} accessibilityRole="button" onPress={() => router.push(`/recurring/${u.item.id}`)} style={styles.chip}>
+                    <Text style={styles.chipText}>
+                      {u.item.name} {formatAmount(u.item.amount, u.item.currency ?? currency)} · {ordinal(Number(u.item.nextDue.slice(8, 10)))}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
           )}
           {error && <ErrorText>{error}</ErrorText>}
 
@@ -389,4 +411,9 @@ const useStyles = makeStyles((colors) => ({
   cardLast: { borderBottomWidth: 1, borderBottomLeftRadius: radius.lg, borderBottomRightRadius: radius.lg, paddingBottom: 2 },
   cardDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
   footer: { marginTop: 24 },
+  section: { fontSize: 13, fontWeight: '700', color: colors.muted, letterSpacing: 0.3, marginTop: 4 },
+  paidFrom: { gap: 8 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: { paddingVertical: 6, paddingHorizontal: 10, borderRadius: radius.pill, backgroundColor: colors.subtle },
+  chipText: { fontSize: 12, color: colors.text, ...figures },
 }));

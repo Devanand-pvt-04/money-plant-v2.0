@@ -237,6 +237,7 @@ export function FilterSheet(props: {
         visible={picking === 'account'}
         title="Account"
         accounts={props.accounts}
+        canCreate={false}
         onPick={(b) => {
           set({ account: { id: b.account.id, name: accountLabel(b.account) } });
           setPicking(null);
