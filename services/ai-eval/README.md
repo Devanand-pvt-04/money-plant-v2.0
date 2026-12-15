@@ -14,12 +14,15 @@ pnpm --filter @money-plant/ai-eval eval                     # both services
 pnpm --filter @money-plant/ai-eval eval -- --service groq   # one
 pnpm --filter @money-plant/ai-eval eval -- --review         # month review write-ups on a made-up month
 pnpm --filter @money-plant/ai-eval eval -- --explain        # "What is this?" (AI-3) on cryptic payees
+pnpm --filter @money-plant/ai-eval eval -- --draft          # "Type it" (AI-1) on typed lines
 ```
 
 Use the same keys as the Supabase edge function secrets. A run takes about 4
 requests per service from the day's free allowance. No one's data is sent.
 
 `--explain` scores "What is this?" (AI-3) on 12 made-up cryptic payees: "Right" counts a sure answer in the right parent, or "Not sure" for a payee nobody could place; "Sure but wrong" is the costly mistake. It uses 12 requests per service.
+
+`--draft` scores "Type it" (AI-1) on 10 made-up typed lines, masked as the phone sends them: "All right" needs the amount, category parent, date and who paid all right; "A field filled wrong" counts drafts with a wrong (not empty) field, which the user must notice. It uses 10 requests per service.
 
 The printed summary has no shop names. The full report, with each wrong
 answer, goes to `eval-data/`, which git ignores.
