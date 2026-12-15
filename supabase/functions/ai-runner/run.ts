@@ -6,11 +6,12 @@
 // answers, which hold users' merchant names and amounts.
 
 import { runCategorise, type CategorisePayload } from './categorise.ts';
+import { runExplain } from './explain.ts';
 import { runIcon } from './icon.ts';
 import { AllUnavailable, type Model } from './model.ts';
 import { runMonthReview } from './month-review.ts';
 
-export type JobKind = 'categorise' | 'month_review' | 'icon';
+export type JobKind = 'categorise' | 'month_review' | 'icon' | 'explain';
 
 export interface Job {
   id: string;
@@ -37,6 +38,7 @@ export const handlers: Record<JobKind, Handler> = {
   categorise: runCategorise,
   icon: runIcon,
   month_review: runMonthReview,
+  explain: runExplain,
 };
 
 export const KINDS = Object.keys(handlers) as JobKind[];

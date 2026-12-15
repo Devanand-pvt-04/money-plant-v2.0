@@ -5,5 +5,5 @@
     "lib": ["ES2022", "DOM"],
     "types": []
   },
-  "include": ["*.ts", "../../functions/ai-runner/model.ts", "../../functions/ai-runner/run.ts", "../../functions/ai-runner/categorise.ts", "../../functions/ai-runner/icon.ts", "../../functions/ai-runner/month-review.ts"]
+  "include": ["*.ts", "../../functions/ai-runner/model.ts", "../../functions/ai-runner/run.ts", "../../functions/ai-runner/categorise.ts", "../../functions/ai-runner/icon.ts", "../../functions/ai-runner/month-review.ts", "../../functions/ai-runner/explain.ts"]
 }

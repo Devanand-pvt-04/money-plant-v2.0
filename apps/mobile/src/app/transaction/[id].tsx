@@ -7,6 +7,7 @@ import { describePattern, type Rule } from '@money-plant/categoriser';
 import { REVIEW_REASON_LABELS, USER_SET_FIELDS, foreignAmount, isEstimated, type LedgerSource, type UserSetField } from '@money-plant/matcher';
 import { AccountPicker } from '@/components/account-picker';
 import { EditFieldSheet, ownLeg, type EditField } from '@/components/edit-field-sheet';
+import { ExplainCard } from '@/components/explain-card';
 import { CategoryIcon } from '@/components/category-icon';
 import { pickDateTime } from '@/components/date-fields';
 import { Sheet } from '@/components/sheet';
@@ -53,7 +54,7 @@ const SOURCE_BADGES: Record<string, string> = {
 export default function TransactionDetail() {
   const colors = useColors();
   const styles = useStyles();
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, explain } = useLocalSearchParams<{ id: string; explain?: string }>();
   const { data: row } = useLedger(() => getTransaction(id), null as TransactionRow | null, 'entry');
   const [rule, setRule] = useState<Rule | null>(null);
   const [editing, setEditing] = useState<EditField | null>(null);
@@ -212,6 +213,9 @@ export default function TransactionDetail() {
           />
         )}
       </Card>
+
+      {/* AI-3: shown only while AI is on, for a business payee nothing else explained. */}
+      {!isTransfer && !split && <ExplainCard tx={tx} askNow={explain === '1'} />}
 
       {items.length > 0 && (
         <Card>

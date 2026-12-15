@@ -11,9 +11,10 @@ import {
 } from '@money-plant/categoriser';
 import { DEFAULT_CURRENCY } from '@money-plant/core';
 import { merchantCache, transactions } from '@money-plant/db-schema';
+import type { LedgerTransaction } from '@money-plant/matcher';
 import { refreshIconJobs } from './ai-icons';
 import { aiEnabled, onAiEnabledChange } from './ai-settings';
-import { MERCHANT_RECHECK_DAYS, entryFeatures, flatten, listCategories, ownedAccountIds, recategoriseHistory } from './categories';
+import { MERCHANT_RECHECK_DAYS, entryFeatures, flatten, listCategories, ownedAccountIds, recategoriseHistory, type EntryFeatures } from './categories';
 import { getDb } from './db';
 import { loadTransactions } from './ledger-store';
 import { supabase } from './supabase';
@@ -23,6 +24,31 @@ const DAY = 24 * 60 * 60 * 1000;
 
 /** Digits that could be an account or phone number never leave the phone. */
 const cleanLabel = (label: string) => label.replace(/\d{4,}/g, ' ').replace(/\s+/g, ' ').trim();
+
+/**
+ * What the AI may know about one payee: a cleaned shop name, a business UPI
+ * ID, an amount band in the entry's own currency, a time of day and money in
+ * or out. Shared by categorise and explain jobs (AI-3).
+ */
+export function aiItem(tx: LedgerTransaction, features: EntryFeatures, merchant = normaliseMerchant(tx.counterparty ?? '')): AiCategoriseItem {
+  const { minuteOfDay } = localTime(tx.occurredAt, -new Date(tx.occurredAt).getTimezoneOffset());
+  return {
+    merchant,
+    label: cleanLabel(tx.counterparty ?? ''),
+    vpa: shareableVpa(features.vpa),
+    // In the entry's own currency, never assumed to be rupees.
+    amountBand: amountBand(features.amount, tx.postings[1 - features.categoryPostingIndex]?.currency ?? DEFAULT_CURRENCY),
+    timeOfDay: timeOfDay(minuteOfDay),
+    direction: features.direction,
+  };
+}
+
+/** The category keys and names the AI picks from: the user's own, without system and custom ones. */
+export async function aiCategories(): Promise<{ key: string; name: string }[]> {
+  return flatten(await listCategories())
+    .filter((c) => !c.system && c.key && !c.key.endsWith('custom'))
+    .map((c) => ({ key: c.key!, name: c.name }));
+}
 
 export interface AiRunResult {
   asked: number;
@@ -112,16 +138,7 @@ async function run(): Promise<AiRunResult> {
     if (merchant.length < 2 || /\d{6,}/.test(merchant) || items.has(merchant)) continue;
     const known = cached.get(merchant);
     if (known && (known.categoryKey !== null || Date.parse(known.checkedAt) > recheckBefore)) continue;
-    const { minuteOfDay } = localTime(tx.occurredAt, -new Date(tx.occurredAt).getTimezoneOffset());
-    items.set(merchant, {
-      merchant,
-      label: cleanLabel(tx.counterparty),
-      vpa: shareableVpa(features.vpa),
-      // In the entry's own currency, never assumed to be rupees.
-      amountBand: amountBand(features.amount, tx.postings[1 - features.categoryPostingIndex]?.currency ?? DEFAULT_CURRENCY),
-      timeOfDay: timeOfDay(minuteOfDay),
-      direction: features.direction,
-    });
+    items.set(merchant, aiItem(tx, features, merchant));
   }
 
   // Cached answers from an earlier run may not have been applied yet.
@@ -130,9 +147,7 @@ async function run(): Promise<AiRunResult> {
     return { asked: 0, categorised, capped: false, waiting: 0 };
   }
 
-  const categories = flatten(await listCategories())
-    .filter((c) => !c.system && c.key && !c.key.endsWith('custom'))
-    .map((c) => ({ key: c.key!, name: c.name }));
+  const categories = await aiCategories();
   const pending = [...items.values()];
   let capped = false;
   let waiting = 0;

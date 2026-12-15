@@ -44,7 +44,7 @@ const POINTS: { icon: Icon; title: string; body: string }[] = [
   {
     icon: 'cpu',
     title: 'AI from a hosted service',
-    body: "For shops the app doesn't know, new category icons and your month review, an AI model run by Groq, or by Cloudflare when Groq is busy, gets only what each task needs: a shop's name, a rough amount, your category names, or the month's totals. Never SMS text, account numbers or phone numbers. Neither service trains on it. You can turn AI off in Settings.",
+    body: "For shops the app doesn't know, payees you ask about, new category icons and your month review, an AI model run by Groq, or by Cloudflare when Groq is busy, gets only what each task needs: a shop's name, a rough amount, your category names, or the month's totals. Never SMS text, account numbers or phone numbers. Neither service trains on it. You can turn AI off in Settings.",
   },
   {
     icon: 'file-text',

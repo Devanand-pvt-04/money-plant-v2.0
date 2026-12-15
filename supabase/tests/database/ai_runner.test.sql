@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(12);
+select plan(15);
 
 set local session_replication_role = replica;
 insert into auth.users (id, email, aud, role) values
@@ -51,6 +51,12 @@ select throws_ok(
   $$insert into ai_jobs (id, kind) values (gen_random_uuid(), 'icon')$$,
   'P0001', 'ai_limit', 'the 31st icon in a day is refused');
 
+-- AI-3 (decision 0051): a user may ask "What is this charge?" 50 times a day.
+insert into ai_jobs (id, kind, payload) select gen_random_uuid(), 'explain', '{}'::jsonb from generate_series(1, 50);
+select throws_ok(
+  $$insert into ai_jobs (id, kind) values (gen_random_uuid(), 'explain')$$,
+  'P0001', 'ai_limit', 'the 51st explain in a day is refused');
+
 select pg_temp.act_as('bbbbbbbb-0000-4000-8000-000000000002');
 select lives_ok(
   $$insert into ai_jobs (id, kind) values (gen_random_uuid(), 'month_review')$$,
@@ -62,6 +68,21 @@ select set_config('request.jwt.claims', '', true);
 select lives_ok(
   $$insert into ai_jobs (id, user_id, kind) select gen_random_uuid(), 'aaaaaaaa-0000-4000-8000-000000000001', 'month_review' from generate_series(1, 3)$$,
   'jobs queued by the server are not limited by the phone limit');
+
+-- An explain the user just asked for isn't held back by a day's 300 categorise jobs.
+delete from ai_jobs;
+insert into ai_jobs (id, user_id, kind, attempts, claimed_at, status)
+select gen_random_uuid(), 'bbbbbbbb-0000-4000-8000-000000000002', 'categorise', 1, now(), 'done' from generate_series(1, 300);
+insert into ai_jobs (id, user_id, kind, created_at) values
+  ('a9000000-0000-4000-8000-000000000002', 'bbbbbbbb-0000-4000-8000-000000000002', 'categorise', now() - interval '2 minutes'),
+  ('a9000000-0000-4000-8000-000000000003', 'bbbbbbbb-0000-4000-8000-000000000002', 'explain', now() - interval '1 minute');
+select results_eq(
+  $$select kind from claim_ai_jobs(5, array['categorise', 'explain'])$$,
+  $$values ('explain'::text)$$,
+  'past the 300 cap, categorise waits but the explain is handed out');
+select is(
+  (select count(*)::int from ai_jobs where kind = 'explain' and status = 'queued'),
+  0, 'the explain is running');
 
 select * from finish();
 rollback;

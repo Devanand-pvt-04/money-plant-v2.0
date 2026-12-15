@@ -11,7 +11,7 @@ How Money Plant keeps each person's money data private, what is checked before e
 | Secrets | The service role key, AI keys (Groq, Cloudflare), the AI runner's secret, CAS token and SMTP password live only in Supabase: edge function secrets, and Vault for the two values the database needs to start the AI runner. The anon key in the app is public by design |
 | Phone | SQLCipher-encrypted database, app lock, window hidden in recent apps, raw SMS never leaves the phone, Android's cloud backup of app data turned off (`allowBackup: false`). Contacts (read permission only) are read and matched on the phone; only which contact a person is stays, in a local table that never syncs. The camera and a picked photo are read on the phone for a UPI QR and nothing from them is kept. Paying only hands a `upi://pay` link to the user's own UPI app |
 | Sign-in | Email OTP that expires in 10 minutes, at most one code a minute per address. Anyone can sign up (decisions 0045 and 0048, ACC-8). Each request for a code needs a Cloudflare Turnstile token, which Supabase Auth checks with a secret key held only in Supabase. Auth's rate limits cap code emails at 20 an hour for the project, code requests at 20 and code checks at 30 per 5 minutes per IP address (`supabase/config.toml`, set the same in the dashboard) |
-| Rate limits | Required on every edge function (decision 0045). The PDF functions (parse-statement, parse-cas) allow 20 PDFs an hour per person between them, counted in `pdf_usage`. AI work: 300 categorise and icon jobs a day per person reach the model, and a phone may queue 10 month reviews and 30 icon jobs a day (decision 0047). The `ai-runner` function opens only to the service role key or `AI_RUNNER_SECRET`. The other functions don't limit calls per user yet |
+| Rate limits | Required on every edge function (decision 0045). The PDF functions (parse-statement, parse-cas) allow 20 PDFs an hour per person between them, counted in `pdf_usage`. AI work: 300 categorise and icon jobs a day per person reach the model, and a phone may queue 10 month reviews, 30 icon jobs and 50 explains a day (decisions 0047 and 0051). Explains don't count toward the 300. The `ai-runner` function opens only to the service role key or `AI_RUNNER_SECRET`. The other functions don't limit calls per user yet |
 
 ## What the AI services get
 
@@ -22,6 +22,7 @@ AI runs on Groq, and on Cloudflare Workers AI when Groq's free limit is used up 
 | Categorise | A merchant label with long digit runs removed, a business UPI ID (none with 6 or more digits in a row), an amount band such as "₹100 to ₹500", a time of day, money in or out, and the user's category names |
 | Month review | The month's totals per category in whole units of the home currency, the payees and dates behind overspends (digit runs removed), entry IDs, and the habit numbers the phone worked out |
 | Icon | A new category's name |
+| Explain (AI-3) | What categorise sends for the one payee the user asked about, and the user's category names. Only when the user taps "What is this?" |
 
 Never SMS text, account numbers, phone numbers, names of the user's contacts, email addresses or user IDs. The runner checks every payload again before sending, and logs only job IDs, kinds, timings and which service answered.
 
