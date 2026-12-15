@@ -46,6 +46,17 @@ Dependabot is off: nothing in v2 is automated until Deva asks.
 
 Every PR description also says how its change was checked for security.
 
+### A PR that adds or changes an AI feature (AI-0, decision 0051)
+
+Its description answers each of these:
+
+- What does the user do by hand when AI is off, used up or failing, and does the feature fall back to that with at most one line saying so?
+- Does every amount, total or count on screen come from the phone's ledger, never from the model?
+- Is anything saved without the user tapping Save? Only categorise answers at 0.8 or more may be.
+- Does the AI switch in Settings turn it off?
+- What does the new job send to the model? Update the table in "What the AI services get" and the privacy policy in the same PR.
+- How does it score on the model test (`pnpm --filter @money-plant/ai-eval eval`), against the last score in its PR?
+
 ## Deva's one-time setup
 
 v2 has its own Supabase and Expo projects (decision 0046), so steps 3 to 5 are done again on v2's Supabase project, and the EAS signing key is v2's own.

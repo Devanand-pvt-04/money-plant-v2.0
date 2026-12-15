@@ -4,3 +4,9 @@ packages:
   - services/*
   # Node tests for the edge functions' pure logic (Deno code without Deno APIs).
   - supabase/tests/functions
+
+# Build scripts that may run on install. esbuild (from tsx, used by
+# services/ai-eval) works from its prebuilt platform package without its
+# install script, so it stays off.
+allowBuilds:
+  esbuild: false
