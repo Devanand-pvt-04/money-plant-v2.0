@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
-import { addMonths, daysInMonth, paise, standout, type MonthKey, type Paise } from '@money-plant/core';
+import { addMonths, budgetPace, daysInMonth, paise, standout, type MonthKey, type Pace, type Paise } from '@money-plant/core';
 import { askToReplaceBudgets } from '@/components/budget-overlap';
 import { BudgetSheet } from '@/components/budget-sheet';
 import { categoryStyle } from '@/components/category-style';
@@ -10,7 +10,7 @@ import { formatDate, formatDay, formatMonth, formatHome as rupees } from '@/comp
 import { LineChart } from '@/components/line-chart';
 import { CategoryIcon } from '@/components/category-icon';
 import { Sheet } from '@/components/sheet';
-import { Chip, Initial, SectionTitle, radius, useColors, makeStyles, MoneyCard } from '@/components/ui';
+import { Initial, ProgressBar, SectionTitle, radius, useColors, makeStyles, MoneyCard } from '@/components/ui';
 import {
   carryText,
   categoryBreakdown,
@@ -68,6 +68,7 @@ const TOP = 5;
 
 type Tab = 'entries' | 'insights';
 type Order = 'date' | 'place' | 'biggest';
+const ORDERS: Record<Order, string> = { date: 'By date', place: 'By place', biggest: 'Biggest first' };
 type Filter = { kind: 'place' | 'category' | 'account'; id: string } | null;
 
 const shortMonth = (month: MonthKey) => formatMonth(month).slice(0, 3);
@@ -92,6 +93,11 @@ function perDay(line: BudgetLine | null, month: MonthKey): Paise | null {
  * this month only, carry-over, overspends coming off, covering from other
  * sub-categories (decision 0041). Income categories show what came in, with
  * no budget.
+ *
+ * Decision 0053: the amount sits on its own line so it never clips, the
+ * budget is a small button beside "Spent this month", and a category
+ * budgeted through its sub-categories adds theirs up, with pace and a day's
+ * amount. Underline tabs, the order in a menu, one card of entries by day.
  */
 export default function CategoryMonth() {
   const colors = useColors();
@@ -110,6 +116,7 @@ export default function CategoryMonth() {
   const [order, setOrder] = useState<Order>('date');
   const [filter, setFilter] = useState<Filter>(null);
   const [allPlaces, setAllPlaces] = useState(false);
+  const [ordering, setOrdering] = useState(false);
 
   useEffect(() => {
     if (data && data.month !== wanted) {
@@ -152,6 +159,13 @@ export default function CategoryMonth() {
   const categoryName = (id: string) => names.get(id) ?? 'Category';
   const lastMonth = addMonths(month, -1);
   const childBudgets = data.subs.some((c) => c.limit !== null);
+  // BUD-1: a category budgeted only through its sub-categories adds theirs up.
+  const budgetedSubs = data.subs.filter((c) => c.limit !== null);
+  const subLimit = !income && !overall && limit === null && budgetedSubs.length > 0 ? paise(budgetedSubs.reduce((sum, c) => sum + c.limit!, 0)) : null;
+  const subSpent = paise(budgetedSubs.reduce((sum, c) => sum + c.spent, 0));
+  const subPace = subLimit !== null ? budgetPace(subSpent, subLimit, data.elapsed) : null;
+  const subDaily = subLimit !== null && left !== null && subSpent < subLimit ? paise(Math.floor((subLimit - subSpent) / left)) : null;
+  const shortName = (id: string) => categoryName(id).split(' › ').at(-1)!;
   const budgetable = !income && !overall && category !== null && !category.system;
 
   async function edit(target: 'default' | 'month') {
@@ -174,7 +188,7 @@ export default function CategoryMonth() {
   const metaFor = (e: BudgetEntry, withDate: boolean) =>
     [
       e.note ? e.place.name : e.payee && e.payee !== e.place.name ? e.payee : null,
-      tree ? categoryName(e.categoryId) : null,
+      tree ? shortName(e.categoryId) : null,
       e.account?.name ?? null,
       withDate ? formatDate(e.occurredAt) : null,
     ]
@@ -231,32 +245,67 @@ export default function CategoryMonth() {
 
       <MoneyCard>
         <View style={styles.heroRow}>
-          <Text style={styles.heroText}>
-            <Text style={[styles.heroBig, line?.pace?.status === 'over' && limit !== null && { color: colors.heroDanger }]}>{rupees(total)}</Text>
-            {limit !== null && !budgetable && <Text style={styles.heroMeta}> of {rupees(limit)}</Text>}
-            {limit === null && <Text style={styles.heroMeta}>{income ? ' came in' : ' this month'}</Text>}
+          <Text style={styles.heroLabel}>
+            {income ? 'Came in' : 'Spent'} {current ? 'this month' : `in ${monthName(month)}`}
           </Text>
-          {budgetable && limit !== null && (
+          {budgetable && (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`Budget ${rupees(limit)}. Change the budget`}
-              hitSlop={6}
+              accessibilityLabel={limit !== null ? `Budget ${rupees(limit)}. Change the budget` : undefined}
+              hitSlop={8}
               onPress={() => setSettings(true)}
               style={({ pressed }) => [styles.budgetButton, pressed && styles.budgetButtonPressed]}
             >
-              <Text style={styles.budgetButtonText}>of {rupees(limit)}</Text>
-              <Feather name="edit-2" size={13} color={colors.heroAccent} />
+              <Text style={styles.budgetButtonText} numberOfLines={1}>
+                {limit !== null
+                  ? `Budget ${rupees(limit)}`
+                  : childBudgets
+                    ? 'Sub-category budgets'
+                    : line?.inParentBudget
+                      ? `In ${data.parentName}'s budget`
+                      : 'Set a budget'}
+              </Text>
+              <Feather name={limit !== null ? 'edit-2' : 'chevron-right'} size={12} color={colors.heroAccent} />
             </Pressable>
           )}
         </View>
-        {budgetable && limit === null && (
-          <Pressable accessibilityRole="button" onPress={() => setSettings(true)} style={({ pressed }) => [styles.budgetButton, pressed && styles.budgetButtonPressed]}>
-            <Text style={styles.budgetButtonText}>{childBudgets ? 'Sub-category budgets' : line?.inParentBudget ? `In ${data.parentName}'s budget` : 'Set a budget'}</Text>
-            <Feather name="chevron-right" size={14} color={colors.heroAccent} />
-          </Pressable>
+        <View style={styles.amountRow}>
+          <Text style={[styles.heroBig, line?.pace?.status === 'over' && limit !== null && { color: colors.heroDanger }]} numberOfLines={1} adjustsFontSizeToFit>
+            {rupees(total)}
+          </Text>
+          {limit !== null && !budgetable && <Text style={styles.heroOf}>of {rupees(limit)}</Text>}
+        </View>
+        {subLimit !== null && subPace !== null && (
+          <>
+            <ProgressBar onHero value={subSpent / subLimit} status={subPace.status} marker={data.elapsed} />
+            <Text style={styles.heroMeta}>
+              {rupees(subSpent)} of {rupees(subLimit)} in sub-category budgets. {paceText(subSpent, subLimit, current ? subPace : null, left, subDaily)}
+              {total > subSpent ? ` ${rupees(paise(total - subSpent))} went to sub-categories without one.` : ''}
+            </Text>
+            <View style={styles.subList}>
+              {budgetedSubs.map((c) => {
+                const over = c.spent > c.limit!;
+                return (
+                  <Pressable
+                    key={c.category!.id}
+                    accessibilityRole="button"
+                    onPress={() => router.push(`/budget/${c.category!.id}?month=${month}`)}
+                    style={({ pressed }) => [styles.subRow, pressed && styles.budgetButtonPressed]}
+                  >
+                    <Text style={[styles.subName, styles.grow]} numberOfLines={1}>
+                      {c.category!.name}
+                    </Text>
+                    <Text style={[styles.subAmount, over && { color: colors.heroDanger }]}>
+                      {rupees(c.spent)} of {rupees(c.limit!)}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </>
         )}
         {limit !== null && <PaceChart running={detail.running} limit={limit} month={month} projected={projected} status={line?.pace?.status ?? 'ok'} />}
-        {limit !== null && <Text style={styles.heroMeta}>{paceText(line!, left, daily)}</Text>}
+        {limit !== null && <Text style={styles.heroMeta}>{paceText(line!.spent, limit, line!.pace, left, daily)}</Text>}
         {line && carryText(line, month) !== null && <Text style={styles.heroMeta}>{carryText(line, month)}.</Text>}
       </MoneyCard>
 
@@ -266,6 +315,12 @@ export default function CategoryMonth() {
             <Text style={[styles.tabText, tab === t && styles.tabTextOn]}>{t === 'entries' ? `Entries · ${entries.length}` : 'Insights'}</Text>
           </Pressable>
         ))}
+        {tab === 'entries' && entries.length > 0 && (
+          <Pressable accessibilityRole="button" accessibilityLabel={`Order: ${ORDERS[order]}. Change`} hitSlop={8} onPress={() => setOrdering(true)} style={styles.orderButton}>
+            <Text style={styles.orderText}>{ORDERS[order]}</Text>
+            <Feather name="chevron-down" size={14} color={colors.muted} />
+          </Pressable>
+        )}
       </View>
 
       {tab === 'entries' ? (
@@ -274,36 +329,26 @@ export default function CategoryMonth() {
             <Text style={styles.empty}>No entries {income ? 'came in' : 'counted here'} in {formatMonth(month)}.</Text>
           ) : (
             <>
-              <View style={styles.pills}>
-                {(
-                  [
-                    ['date', 'By date'],
-                    ['place', 'By place'],
-                    ['biggest', 'Biggest'],
-                  ] as const
-                ).map(([key, label]) => (
-                  <Chip key={key} label={label} selected={order === key} onPress={() => setOrder(key)} />
-                ))}
-              </View>
-              {(places.length > 1 || tree || accounts.length > 1) && (
+              {(tree || places.length > 1 || accounts.length > 1) && (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters}>
-                  <Chip label="All" selected={filter === null} onPress={() => setFilter(null)} />
-                  {places.length > 1 &&
-                    places.slice(0, TOP).map((p) => (
-                      <Chip key={`p${p.key}`} label={`${p.name} · ${p.count}`} selected={filter?.kind === 'place' && filter.id === p.key} onPress={() => setFilter({ kind: 'place', id: p.key })} />
-                    ))}
-                  {tree &&
-                    detail.byCategory.map((c) => (
-                      <Chip
-                        key={`c${c.categoryId}`}
-                        label={categoryName(c.categoryId)}
-                        selected={filter?.kind === 'category' && filter.id === c.categoryId}
-                        onPress={() => setFilter({ kind: 'category', id: c.categoryId })}
-                      />
-                    ))}
-                  {accounts.length > 1 &&
+                  <Pill label="All" selected={filter === null} onPress={() => setFilter(null)} />
+                  {tree
+                    ? detail.byCategory.map((c) => (
+                        <Pill
+                          key={`c${c.categoryId}`}
+                          label={shortName(c.categoryId)}
+                          selected={filter?.kind === 'category' && filter.id === c.categoryId}
+                          onPress={() => setFilter({ kind: 'category', id: c.categoryId })}
+                        />
+                      ))
+                    : places.length > 1 &&
+                      places.slice(0, TOP).map((p) => (
+                        <Pill key={`p${p.key}`} label={p.name} selected={filter?.kind === 'place' && filter.id === p.key} onPress={() => setFilter({ kind: 'place', id: p.key })} />
+                      ))}
+                  {!tree &&
+                    accounts.length > 1 &&
                     accounts.map((a) => (
-                      <Chip key={`a${a.key}`} label={a.name} selected={filter?.kind === 'account' && filter.id === a.key} onPress={() => setFilter({ kind: 'account', id: a.key })} />
+                      <Pill key={`a${a.key}`} label={a.name} selected={filter?.kind === 'account' && filter.id === a.key} onPress={() => setFilter({ kind: 'account', id: a.key })} />
                     ))}
                 </ScrollView>
               )}
@@ -312,20 +357,21 @@ export default function CategoryMonth() {
                   {shown.length} {shown.length === 1 ? 'entry' : 'entries'} · {rupees(shown.reduce((sum, e) => sum + e.amount, 0))}
                 </Text>
               )}
-              {order === 'date' &&
-                groupBy(shown, (e) => formatDay(e.occurredAt), (e) => formatDay(e.occurredAt), false).map((day) => (
-                  <View key={day.key}>
-                    <View style={styles.dayHead}>
-                      <Text style={styles.dayText}>{day.name}</Text>
-                      <Text style={styles.dayText}>{rupees(day.amount)}</Text>
-                    </View>
-                    <View style={styles.panel}>
-                      {day.items.map((e, i) => (
-                        <EntryRow key={e.key} entry={e} meta={metaFor(e, false)} divided={i > 0} />
+              {order === 'date' && shown.length > 0 && (
+                <View style={styles.panel}>
+                  {groupBy(shown, (e) => formatDay(e.occurredAt), (e) => formatDay(e.occurredAt), false).map((day, d) => (
+                    <View key={day.key}>
+                      <View style={[styles.dayHead, d > 0 && styles.divided]}>
+                        <Text style={styles.dayText}>{day.name}</Text>
+                        <Text style={styles.dayText}>{rupees(day.amount)}</Text>
+                      </View>
+                      {day.items.map((e) => (
+                        <EntryRow key={e.key} entry={e} meta={metaFor(e, false)} divided />
                       ))}
                     </View>
-                  </View>
-                ))}
+                  ))}
+                </View>
+              )}
               {order === 'place' &&
                 groupBy(shown, (e) => e.place.key, (e) => e.place.name).map((p) => (
                   <View key={p.key} style={styles.panel}>
@@ -488,6 +534,25 @@ export default function CategoryMonth() {
         </>
       )}
 
+      <Sheet visible={ordering} onClose={() => setOrdering(false)} title="Order entries">
+        <View style={styles.settings}>
+          {(Object.keys(ORDERS) as Order[]).map((key, i) => (
+            <Pressable
+              key={key}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: order === key }}
+              onPress={() => {
+                setOrder(key);
+                setOrdering(false);
+              }}
+              style={({ pressed }) => [styles.orderRow, i > 0 && styles.divided, pressed && styles.pressed]}
+            >
+              <Text style={[styles.label, styles.grow]}>{ORDERS[key]}</Text>
+              {order === key && <Feather name="check" size={18} color={colors.primary} />}
+            </Pressable>
+          ))}
+        </View>
+      </Sheet>
       <Sheet visible={settings} onClose={() => setSettings(false)} title={`${title} budget`}>
         <BudgetSettings
           data={data}
@@ -618,6 +683,18 @@ function Tile(props: { label: string; value: string; note: string; warn?: boolea
         {props.value}
       </Text>
       <Text style={styles.note2}>{props.note}</Text>
+    </Pressable>
+  );
+}
+
+/** A small filter pill, lighter than a Chip so the row doesn't crowd the entries. */
+function Pill(props: { label: string; selected: boolean; onPress: () => void }) {
+  const styles = useStyles();
+  return (
+    <Pressable accessibilityRole="radio" accessibilityState={{ selected: props.selected }} hitSlop={4} onPress={props.onPress} style={[styles.pill, props.selected && styles.pillOn]}>
+      <Text style={[styles.pillText, props.selected && styles.pillTextOn]} numberOfLines={1}>
+        {props.label}
+      </Text>
     </Pressable>
   );
 }
@@ -783,13 +860,12 @@ function BudgetSettings(props: { data: Data; onEdit: (target: 'default' | 'month
   );
 }
 
-function paceText(line: BudgetLine, left: number | null, daily: Paise | null): string {
-  const limit = line.limit!;
-  if (line.spent > limit) return `Over by ${rupees(line.spent - limit)}.`;
-  const remaining = `${rupees(limit - line.spent)} left${left !== null ? ` for ${left} ${left === 1 ? 'day' : 'days'}` : ''}`;
+function paceText(spent: Paise, limit: Paise, pace: Pace | null, left: number | null, daily: Paise | null): string {
+  if (spent > limit) return `Over by ${rupees(paise(spent - limit))}.`;
+  const remaining = `${rupees(paise(limit - spent))} left${left !== null ? ` for ${left} ${left === 1 ? 'day' : 'days'}` : ''}`;
   const perDay = daily !== null ? `, about ${rupees(daily)} a day` : '';
-  const pace = line.pace && left !== null ? ` At this pace the month ends near ${rupees(line.pace.projected)}.` : '';
-  return `${remaining}${perDay}.${pace}`;
+  const ahead = pace && left !== null ? ` At this pace the month ends near ${rupees(pace.projected)}.` : '';
+  return `${remaining}${perDay}.${ahead}`;
 }
 
 function BudgetRow(props: { title: string; note: string; amount: Paise | null; divided?: boolean; onPress: () => void }) {
@@ -833,11 +909,17 @@ function History({ history, color }: { history: { month: MonthKey; total: Paise 
 const useStyles = makeStyles((colors) => ({
   heroBig: { fontSize: 32, fontWeight: '700', color: colors.heroText, letterSpacing: -1, fontVariant: ['tabular-nums'] },
   heroMeta: { fontSize: 13, color: colors.heroMuted, lineHeight: 19 },
-  heroText: { color: colors.heroText },
+  heroLabel: { flex: 1, fontSize: 13, color: colors.heroMuted },
+  heroOf: { fontSize: 15, color: colors.heroMuted, fontVariant: ['tabular-nums'] },
+  amountRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
+  subList: { gap: 2 },
+  subRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 32 },
+  subName: { fontSize: 13, color: colors.heroText },
+  subAmount: { fontSize: 13, color: colors.heroMuted, fontVariant: ['tabular-nums'] },
   container: { paddingHorizontal: 20, paddingBottom: 48, gap: 10 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   overallIcon: { width: 48, height: 48, borderRadius: 14, backgroundColor: colors.primarySurface, alignItems: 'center', justifyContent: 'center' },
-  arrow: { width: 36, height: 36, borderRadius: 18, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+  arrow: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
   grow: { flex: 1, minWidth: 0 },
   between: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
   title: { fontSize: 22, fontWeight: '700', color: colors.text },
@@ -848,14 +930,20 @@ const useStyles = makeStyles((colors) => ({
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   legendLine: { width: 14, height: 3, borderRadius: 2 },
   legendText: { fontSize: 11, color: colors.heroMuted },
-  tabs: { flexDirection: 'row', gap: 4, padding: 4, marginTop: 4, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  tab: { flex: 1, minHeight: 40, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  tabOn: { backgroundColor: colors.subtle },
+  tabs: { flexDirection: 'row', alignItems: 'center', gap: 20, marginTop: 4, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
+  tab: { minHeight: 40, justifyContent: 'center', borderBottomWidth: 2, borderBottomColor: 'transparent', marginBottom: -StyleSheet.hairlineWidth },
+  tabOn: { borderBottomColor: colors.primary },
   tabText: { fontSize: 14, color: colors.muted, fontWeight: '500' },
   tabTextOn: { color: colors.text, fontWeight: '600' },
-  pills: { flexDirection: 'row', gap: 8 },
-  filters: { gap: 8 },
-  dayHead: { flexDirection: 'row', justifyContent: 'space-between', paddingTop: 8, paddingBottom: 6 },
+  orderButton: { flexDirection: 'row', alignItems: 'center', gap: 4, marginLeft: 'auto', minHeight: 40 },
+  orderText: { fontSize: 13, color: colors.muted, fontWeight: '500' },
+  orderRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52, paddingHorizontal: 4 },
+  filters: { gap: 6 },
+  pill: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.border },
+  pillOn: { borderColor: colors.primary, backgroundColor: colors.primarySurface },
+  pillText: { fontSize: 13, color: colors.secondary },
+  pillTextOn: { color: colors.primary, fontWeight: '600' },
+  dayHead: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 14, paddingTop: 10, paddingBottom: 8, backgroundColor: colors.subtle },
   dayText: { fontSize: 12, color: colors.muted, fontVariant: ['tabular-nums'] },
   panel: { borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, overflow: 'hidden' },
   padded: { padding: 16, gap: 10 },
@@ -875,10 +963,10 @@ const useStyles = makeStyles((colors) => ({
   shareTrack: { height: 4, borderRadius: 2, backgroundColor: colors.track },
   shareFill: { height: 4, borderRadius: 2 },
   settings: { gap: 10, paddingBottom: 8 },
-  heroRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 10 },
-  budgetButton: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6, minHeight: 36, paddingHorizontal: 12, borderRadius: 18, backgroundColor: colors.heroTrack },
+  heroRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  budgetButton: { flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 28, maxWidth: '60%', paddingHorizontal: 10, borderRadius: 14, backgroundColor: colors.heroTrack },
   budgetButtonPressed: { opacity: 0.8 },
-  budgetButtonText: { fontSize: 14, fontWeight: '600', color: colors.heroText, fontVariant: ['tabular-nums'] },
+  budgetButtonText: { fontSize: 13, fontWeight: '600', color: colors.heroText, fontVariant: ['tabular-nums'] },
   budgetRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, paddingHorizontal: 16, paddingVertical: 12 },
   divided: { borderTopWidth: 1, borderTopColor: colors.divider },
   actions: { minHeight: 48, gap: 24 },

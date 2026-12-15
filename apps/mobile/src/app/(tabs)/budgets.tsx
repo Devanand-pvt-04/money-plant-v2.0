@@ -124,15 +124,16 @@ export default function Budgets() {
   // Each top-level category once, with the numbers its budget paces on (decision 0052).
   const views = sortBudgets(roots, sort, rootNumbers).map((l) => rootView(l, children(l.category!.id), overview.elapsed));
   const budgeted = views.filter((v) => v.line.limit !== null);
-  const needsLook = budgeted.filter((v) => v.status !== 'ok' || v.over !== null);
-  const onTrack = budgeted.filter((v) => v.status === 'ok' && v.over === null);
+  // Over, spending fast or with a sub-category over first, then the rest, each group in the chosen order.
+  const needsLook = (v: RootView) => v.status !== 'ok' || v.over !== null;
+  const ordered = [...budgeted.filter(needsLook), ...budgeted.filter((v) => !needsLook(v))];
   // Categories with no budget: those with spending first, then the rest (none of them built in) to set one on.
   const unbudgeted = views
     .filter((v) => v.line.limit === null && (v.line.spent !== 0 || !v.line.category!.system))
     .sort((a, b) => b.line.spent - a.line.spent);
   const spentUnbudgeted = unbudgeted.filter((v) => v.line.spent !== 0);
   const reviewMonth = month < currentMonth() ? month : addMonths(month, -1);
-  const waiting = changes.length + (early ? 1 : 0) + (openCarries > 0 ? 1 : 0) + needsLook.length;
+  const waiting = changes.length + (early ? 1 : 0) + (openCarries > 0 ? 1 : 0);
 
   async function suggest() {
     const suggestions = await suggestBudgets(month);
@@ -203,35 +204,28 @@ export default function Budgets() {
             <Overall line={overview.overall} outside={overview.outside} month={month} elapsed={overview.elapsed} />
 
             {waiting > 0 && (
-              <>
-                <Text style={styles.sectionTitle}>Needs a look · {waiting}</Text>
-                <View style={styles.group}>
-                  {changes.map((c, i) => (
-                    <ChangedRow key={c.month} month={c.month} lines={c.lines} closed={c.closed !== null} first={i === 0} />
-                  ))}
-                  {early && <OpenReviewRow month={month} closed={closed !== null} first={changes.length === 0} />}
-                  {openCarries > 0 && <CarryRow month={addMonths(month, -1)} count={openCarries} first={changes.length === 0 && !early} />}
-                  {needsLook.map((v, i) => (
-                    <NeedRow key={v.line.category!.id} view={v} month={month} overview={overview} first={i === 0 && waiting === needsLook.length} />
-                  ))}
-                </View>
-              </>
+              <View style={styles.group}>
+                {changes.map((c, i) => (
+                  <ChangedRow key={c.month} month={c.month} lines={c.lines} closed={c.closed !== null} first={i === 0} />
+                ))}
+                {early && <OpenReviewRow month={month} closed={closed !== null} first={changes.length === 0} />}
+                {openCarries > 0 && <CarryRow month={addMonths(month, -1)} count={openCarries} first={changes.length === 0 && !early} />}
+              </View>
             )}
 
             <View style={styles.sectionHead}>
-              <Text style={[styles.sectionTitle, styles.grow]}>{budgeted.length > 0 ? `On track · ${onTrack.length}` : 'Categories'}</Text>
+              <Text style={[styles.sectionTitle, styles.grow]}>Categories</Text>
               <Pressable accessibilityRole="button" accessibilityLabel="Order and edit categories" hitSlop={10} onPress={() => setSorting(true)} style={styles.moreButton}>
                 <Feather name="more-horizontal" size={20} color={colors.muted} />
               </Pressable>
             </View>
-            {onTrack.length > 0 && (
+            {ordered.length > 0 && (
               <View style={styles.group}>
-                {onTrack.map((v, i) => (
-                  <TrackRow key={v.line.category!.id} view={v} month={month} first={i === 0} />
+                {ordered.map((v, i) => (
+                  <CategoryRow key={v.line.category!.id} view={v} month={month} overview={overview} first={i === 0} />
                 ))}
               </View>
             )}
-            {budgeted.length > 0 && onTrack.length === 0 && <Text style={styles.meta}>Every budget needs a look this month.</Text>}
             {unbudgeted.length > 0 && (
               <Pressable accessibilityRole="button" accessibilityState={{ expanded: showAll }} onPress={() => setShowAll(!showAll)} style={styles.noBudget}>
                 <Text style={[styles.meta, styles.grow]}>
@@ -477,21 +471,25 @@ function CarryRow({ month, count, first }: { month: MonthKey; count: number; fir
 }
 
 /**
- * BUD-2, BUD-6: a category over its budget or spending fast, in a few words.
- * This month, a Cover button moves money from sub-categories with some left
- * (decision 0041); its page has the rest (pace, carries, sub-categories).
+ * BUD-2, BUD-6 (decision 0053): one budgeted category. What's left or over,
+ * its bar with the tick where an even pace would be today, and a line under it:
+ * why it needs a look, if it does, and what's left a day. This month, Cover
+ * moves money from sub-categories with some left (decision 0041).
  */
-function NeedRow({ view, month, overview, first }: { view: RootView; month: MonthKey; overview: MonthOverview; first: boolean }) {
+function CategoryRow({ view, month, overview, first }: { view: RootView; month: MonthKey; overview: MonthOverview; first: boolean }) {
   const colors = useColors();
   const styles = useStyles();
   const { line, status, over } = view;
   const category = line.category!;
+  const left = line.limit! - line.spent;
+  const daily = perDay(line, month);
   const note =
     status === 'over'
-      ? `${rupees(paise(line.spent - line.limit!))} over`
+      ? 'Over budget'
       : status === 'pace'
-        ? `On pace for ${rupees(line.pace!.projected)} of ${rupees(line.limit!)}`
-        : (over?.split('. ')[0]?.replace(/\.$/, '') ?? '');
+        ? `Spending fast · on pace for ${rupees(line.pace!.projected)}`
+        : (over?.split('. ')[0]?.replace(/\.$/, '') ?? null);
+  const noteColor = status === 'pace' && over === null ? colors.warning : colors.danger;
   const cover =
     overview.month === currentMonth()
       ? (view.subs.map((c) => coverOption(overview, c.category!.id)).find((o) => o !== null) ?? coverOption(overview, category.id))
@@ -509,31 +507,6 @@ function NeedRow({ view, month, overview, first }: { view: RootView; month: Mont
     );
   };
   return (
-    <GroupRow
-      icon={<CategoryIcon category={category} />}
-      title={category.name}
-      note={note}
-      noteColor={status === 'pace' && over === null ? colors.warning : colors.danger}
-      first={first}
-      onPress={() => router.push(budgetHref(category.id, month))}
-      right={
-        cover ? (
-          <Pressable accessibilityRole="button" accessibilityLabel={`Cover from ${coverNames(cover)}`} hitSlop={6} onPress={ask} style={styles.coverButton}>
-            <Text style={styles.link}>Cover</Text>
-          </Pressable>
-        ) : undefined
-      }
-    />
-  );
-}
-
-/** A category within its budget: what's left, with a thin bar under its name (decision 0052). */
-function TrackRow({ view, month, first }: { view: RootView; month: MonthKey; first: boolean }) {
-  const styles = useStyles();
-  const { line } = view;
-  const category = line.category!;
-  const left = paise(line.limit! - line.spent);
-  return (
     <Pressable accessibilityRole="button" onPress={() => router.push(budgetHref(category.id, month))} style={({ pressed }) => [styles.groupRow, !first && styles.divided, pressed && styles.pressed]}>
       <CategoryIcon category={category} />
       <View style={[styles.grow, styles.trackBody]}>
@@ -541,9 +514,25 @@ function TrackRow({ view, month, first }: { view: RootView; month: MonthKey; fir
           <Text style={[styles.rowTitle, styles.grow]} numberOfLines={1}>
             {category.name}
           </Text>
-          <Text style={styles.left}>{rupees(left)} left</Text>
+          <Text style={[styles.left, left < 0 && { color: colors.danger }, status === 'pace' && { color: colors.warning }]}>
+            {left < 0 ? `${rupees(paise(-left))} over` : `${rupees(paise(left))} left`}
+          </Text>
         </View>
-        <ProgressBar value={line.spent / line.limit!} color={categoryStyle(category).color} />
+        <ProgressBar value={line.spent / line.limit!} status={status} color={categoryStyle(category).color} marker={overview.elapsed} />
+        {(note !== null || daily !== null || cover) && (
+          <View style={styles.row}>
+            <Text style={[styles.rowNote, styles.grow, note !== null && { color: noteColor }]} numberOfLines={1}>
+              {note ?? ''}
+            </Text>
+            {cover ? (
+              <Pressable accessibilityRole="button" accessibilityLabel={`Cover from ${coverNames(cover)}`} hitSlop={8} onPress={ask}>
+                <Text style={styles.link}>Cover</Text>
+              </Pressable>
+            ) : (
+              daily !== null && <Text style={styles.rowNote}>{rupees(daily)} a day</Text>
+            )}
+          </View>
+        )}
       </View>
     </Pressable>
   );
@@ -632,8 +621,7 @@ const useStyles = makeStyles((colors) => ({
   rowTitle: { fontSize: 15, color: colors.text },
   rowNote: { fontSize: 13, color: colors.muted, lineHeight: 18, marginTop: 2, ...figures },
   roundIcon: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.subtle, alignItems: 'center', justifyContent: 'center' },
-  coverButton: { minHeight: 32, paddingHorizontal: 12, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
-  trackBody: { gap: 8 },
+  trackBody: { gap: 6 },
   left: { fontSize: 14, color: colors.text, ...figures },
   moreButton: { minWidth: 36, minHeight: 32, alignItems: 'flex-end', justifyContent: 'center' },
   noBudget: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44, paddingHorizontal: 4 },
