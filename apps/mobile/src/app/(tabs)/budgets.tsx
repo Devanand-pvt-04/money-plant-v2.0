@@ -1,20 +1,19 @@
 import { useEffect, useState } from 'react';
-import { Alert, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { BUDGET_SORTS, addMonths, budgetPace, combineBudgets, paise, sortBudgets, type BudgetSort, type MonthKey, type Paise, type SortableBudget } from '@money-plant/core';
 import { askToReplaceBudgets } from '@/components/budget-overlap';
 import { BudgetSheet } from '@/components/budget-sheet';
 import { categoryStyle } from '@/components/category-style';
-import { formatMonth, formatHome, formatSummary } from '@/components/format';
+import { formatMonth, formatSummary } from '@/components/format';
 import { roundingText } from '@/components/budget-sheet';
 import { CategoryIcon } from '@/components/category-icon';
 import { Sheet } from '@/components/sheet';
 import { OfflineNote } from '@/components/offline-note';
-import { ErrorText, Button, MoneyCard, ProgressBar, figures, radius, useColors, makeStyles } from '@/components/ui';
+import { ErrorText, MoneyCard, ProgressBar, figures, radius, useColors, makeStyles } from '@/components/ui';
 import {
   carryChoices,
-  carryText,
   coverNames,
   coverOption,
   coverOverspend,
@@ -101,11 +100,10 @@ export default function Budgets() {
   const styles = useStyles();
   const [month, setMonth] = useState(currentMonth());
   const [segment, setSegment] = useState<Segment>('spending');
+  // The categories with no budget, listed under their one-line summary.
   const [showAll, setShowAll] = useState(false);
-  // Categories the user opened or closed; one with sub-category budgets starts open.
   const [sort, setSort] = useBudgetSort();
   const [sorting, setSorting] = useState(false);
-  const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
   const [editing, setEditing] = useState<{ id: string; name: string; start: Paise | null } | null>(null);
   const { data, reload } = useLedger(() => load(month), null as Awaited<ReturnType<typeof load>> | null, 'budgets');
   const { refresh, refreshing, syncError: error } = useSync();
@@ -123,9 +121,18 @@ export default function Budgets() {
     const subs = children(l.category!.id);
     return subs.some((c) => c.limit !== null) ? combineBudgets(l.category!.name, budgetedSpend(subs), subs.map(sortable)) : sortable(l);
   };
-  const active = (l: BudgetLine) => l.limit !== null || l.spent !== 0;
-  const shown = sortBudgets(roots, sort, rootNumbers).filter((l) => active(l) || children(l.category!.id).some(active) || (showAll && !l.category!.system));
-  const hidden = roots.filter((l) => !l.category!.system).length - shown.filter((l) => !l.category!.system).length;
+  // Each top-level category once, with the numbers its budget paces on (decision 0052).
+  const views = sortBudgets(roots, sort, rootNumbers).map((l) => rootView(l, children(l.category!.id), overview.elapsed));
+  const budgeted = views.filter((v) => v.line.limit !== null);
+  const needsLook = budgeted.filter((v) => v.status !== 'ok' || v.over !== null);
+  const onTrack = budgeted.filter((v) => v.status === 'ok' && v.over === null);
+  // Categories with no budget: those with spending first, then the rest (none of them built in) to set one on.
+  const unbudgeted = views
+    .filter((v) => v.line.limit === null && (v.line.spent !== 0 || !v.line.category!.system))
+    .sort((a, b) => b.line.spent - a.line.spent);
+  const spentUnbudgeted = unbudgeted.filter((v) => v.line.spent !== 0);
+  const reviewMonth = month < currentMonth() ? month : addMonths(month, -1);
+  const waiting = changes.length + (early ? 1 : 0) + (openCarries > 0 ? 1 : 0) + needsLook.length;
 
   async function suggest() {
     const suggestions = await suggestBudgets(month);
@@ -153,23 +160,18 @@ export default function Budgets() {
     if (proceed) setEditing({ id: category.id, name: category.name, start });
   }
 
-  const toggle = (id: string) => setToggled((current) => {
-    const next = new Set(current);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    return next;
-  });
-
   return (
     <>
       <ScrollView contentContainerStyle={styles.container} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} colors={[colors.primary]} />}>
         {error && <ErrorText>{error}</ErrorText>}
         <OfflineNote />
-        <View style={styles.months}>
+        <View style={styles.header}>
           <Pressable accessibilityRole="button" accessibilityLabel="Previous month" hitSlop={8} onPress={() => setMonth(addMonths(month, -1))} style={styles.arrow}>
-            <Feather name="chevron-left" size={22} color={colors.text} />
+            <Feather name="chevron-left" size={20} color={colors.text} />
           </Pressable>
-          <Text style={styles.month}>{month === currentMonth() ? formatMonth(month).split(' ')[0] : formatMonth(month)}</Text>
+          <Text style={styles.month} numberOfLines={1}>
+            {month === currentMonth() ? formatMonth(month).split(' ')[0] : formatMonth(month)}
+          </Text>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Next month"
@@ -178,62 +180,74 @@ export default function Budgets() {
             onPress={() => setMonth(addMonths(month, 1))}
             style={[styles.arrow, month >= currentMonth() && styles.disabled]}
           >
-            <Feather name="chevron-right" size={22} color={colors.text} />
+            <Feather name="chevron-right" size={20} color={colors.text} />
           </Pressable>
-        </View>
-
-        <View style={styles.segment}>
-          {(['spending', 'income'] as const).map((s) => (
-            <Pressable
-              key={s}
-              accessibilityRole="radio"
-              accessibilityState={{ selected: segment === s }}
-              onPress={() => setSegment(s)}
-              style={[styles.segmentItem, segment === s && styles.segmentOn]}
-            >
-              <Text style={[styles.segmentText, segment === s && styles.segmentTextOn]}>{s === 'spending' ? 'Spending' : 'Income'}</Text>
-            </Pressable>
-          ))}
+          <View style={styles.grow} />
+          <View style={styles.segment}>
+            {(['spending', 'income'] as const).map((s) => (
+              <Pressable
+                key={s}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: segment === s }}
+                onPress={() => setSegment(s)}
+                style={[styles.segmentItem, segment === s && styles.segmentOn]}
+              >
+                <Text style={[styles.segmentText, segment === s && styles.segmentTextOn]}>{s === 'spending' ? 'Spending' : 'Income'}</Text>
+              </Pressable>
+            ))}
+          </View>
         </View>
 
         {segment === 'spending' ? (
           <>
             <Overall line={overview.overall} outside={overview.outside} month={month} elapsed={overview.elapsed} />
-            {changes.map((c) => (
-              <ChangedCard key={c.month} month={c.month} lines={c.lines} closed={c.closed !== null} />
-            ))}
-            {early && <OpenReviewCard month={month} closed={closed !== null} />}
-            {openCarries > 0 && <CarryLink month={addMonths(month, -1)} count={openCarries} />}
-            <ReviewLink month={month < currentMonth() ? month : addMonths(month, -1)} />
+
+            {waiting > 0 && (
+              <>
+                <Text style={styles.sectionTitle}>Needs a look · {waiting}</Text>
+                <View style={styles.group}>
+                  {changes.map((c, i) => (
+                    <ChangedRow key={c.month} month={c.month} lines={c.lines} closed={c.closed !== null} first={i === 0} />
+                  ))}
+                  {early && <OpenReviewRow month={month} closed={closed !== null} first={changes.length === 0} />}
+                  {openCarries > 0 && <CarryRow month={addMonths(month, -1)} count={openCarries} first={changes.length === 0 && !early} />}
+                  {needsLook.map((v, i) => (
+                    <NeedRow key={v.line.category!.id} view={v} month={month} overview={overview} first={i === 0 && waiting === needsLook.length} />
+                  ))}
+                </View>
+              </>
+            )}
+
             <View style={styles.sectionHead}>
-              <Text style={[styles.sectionTitle, styles.grow]}>Categories</Text>
-              <Pressable accessibilityRole="button" accessibilityLabel="Change the order" hitSlop={8} onPress={() => setSorting(true)} style={styles.sortButton}>
-                <Text style={styles.sortText}>{BUDGET_SORTS.find((s) => s.key === sort)!.label}</Text>
-                <Feather name="chevron-down" size={14} color={colors.muted} />
-              </Pressable>
-              <Pressable accessibilityRole="button" hitSlop={8} onPress={() => router.push('/categories')}>
-                <Text style={styles.link}>Edit</Text>
+              <Text style={[styles.sectionTitle, styles.grow]}>{budgeted.length > 0 ? `On track · ${onTrack.length}` : 'Categories'}</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Order and edit categories" hitSlop={10} onPress={() => setSorting(true)} style={styles.moreButton}>
+                <Feather name="more-horizontal" size={20} color={colors.muted} />
               </Pressable>
             </View>
-            {shown.length === 0 && <Text style={styles.meta}>No spending this month yet.</Text>}
-            {shown.map((line) => (
-              <CategoryCard
-                key={line.category!.id}
-                line={line}
-                month={month}
-                sub={children(line.category!.id)}
-                elapsed={overview.elapsed}
-                childBudgets={children(line.category!.id).some((c) => c.limit !== null)}
-                open={children(line.category!.id).some((c) => c.limit !== null) !== toggled.has(line.category!.id)}
-                onToggle={() => toggle(line.category!.id)}
-                onSet={() => startBudget(line.category!)}
-                overview={overview}
-              />
-            ))}
-            {hidden > 0 && (
-              <Pressable accessibilityRole="button" onPress={() => setShowAll(true)} style={styles.more}>
-                <Text style={styles.link}>Show {hidden} more {hidden === 1 ? 'category' : 'categories'}</Text>
+            {onTrack.length > 0 && (
+              <View style={styles.group}>
+                {onTrack.map((v, i) => (
+                  <TrackRow key={v.line.category!.id} view={v} month={month} first={i === 0} />
+                ))}
+              </View>
+            )}
+            {budgeted.length > 0 && onTrack.length === 0 && <Text style={styles.meta}>Every budget needs a look this month.</Text>}
+            {unbudgeted.length > 0 && (
+              <Pressable accessibilityRole="button" accessibilityState={{ expanded: showAll }} onPress={() => setShowAll(!showAll)} style={styles.noBudget}>
+                <Text style={[styles.meta, styles.grow]}>
+                  {spentUnbudgeted.length > 0
+                    ? `${spentUnbudgeted[0]!.line.category!.name}${spentUnbudgeted.length > 1 ? ` and ${spentUnbudgeted.length - 1} more` : ''} ${spentUnbudgeted.length === 1 ? 'has' : 'have'} spending but no budget`
+                    : `${unbudgeted.length} ${unbudgeted.length === 1 ? 'category has' : 'categories have'} no budget`}
+                </Text>
+                <Text style={styles.link}>{showAll ? 'Hide' : 'Set'}</Text>
               </Pressable>
+            )}
+            {showAll && unbudgeted.length > 0 && (
+              <View style={styles.group}>
+                {unbudgeted.map((v, i) => (
+                  <UnbudgetedRow key={v.line.category!.id} view={v} month={month} first={i === 0} onSet={() => startBudget(v.line.category!)} />
+                ))}
+              </View>
             )}
             {overview.moved.length > 0 && (
               <Text style={styles.meta}>
@@ -246,8 +260,13 @@ export default function Budgets() {
                 Spends in {overview.missingRates.join(', ')} are left out until the exchange rate loads.
               </Text>
             )}
-            <View style={styles.actions}>
-              <Button title="Suggest budgets from last 3 months" variant="secondary" onPress={suggest} />
+            <View style={styles.footer}>
+              <Pressable accessibilityRole="link" hitSlop={8} onPress={() => router.push(`/month-review?month=${reviewMonth}`)}>
+                <Text style={styles.link}>{formatMonth(reviewMonth).split(' ')[0]} review</Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" hitSlop={8} onPress={suggest}>
+                <Text style={styles.link}>Suggest budgets</Text>
+              </Pressable>
             </View>
           </>
         ) : (
@@ -267,7 +286,7 @@ export default function Budgets() {
         }}
         onClose={() => setEditing(null)}
       />
-      <Sheet visible={sorting} onClose={() => setSorting(false)} title="Order categories by">
+      <Sheet visible={sorting} onClose={() => setSorting(false)} title="Order by">
         {BUDGET_SORTS.map((option) => (
           <Pressable
             key={option.key}
@@ -283,6 +302,17 @@ export default function Budgets() {
             {sort === option.key && <Feather name="check" size={18} color={colors.primary} />}
           </Pressable>
         ))}
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => {
+            setSorting(false);
+            router.push('/categories');
+          }}
+          style={({ pressed }) => [styles.sortOption, styles.sheetDivided, pressed && styles.pressed]}
+        >
+          <Text style={styles.sortOptionText}>Edit categories</Text>
+          <Feather name="chevron-right" size={18} color={colors.muted} />
+        </Pressable>
       </Sheet>
     </>
   );
@@ -343,219 +373,201 @@ function Overall({ line, outside, month, elapsed }: { line: BudgetLine; outside:
   );
 }
 
-/** BUD-4: the month review for a past month, or last month's while viewing this one. */
-function ReviewLink({ month }: { month: MonthKey }) {
+/** A top-level category's numbers on the Budgets tab. */
+interface RootView {
+  /** Its budget line; one budgeted through its sub-categories paces against their budgets added up (BUD-2). */
+  line: BudgetLine;
+  status: 'ok' | 'pace' | 'over';
+  /** BUD-6: what sub-categories going over means for it, or null. */
+  over: string | null;
+  subs: BudgetLine[];
+}
+
+function rootView(root: BudgetLine, subs: BudgetLine[], elapsed: number): RootView {
+  const childBudgets = subs.some((c) => c.limit !== null);
+  const childLimit = childBudgets ? subs.reduce((sum, c) => sum + (c.limit ?? 0), 0) : 0;
+  const counted = childBudgets ? budgetedSpend(subs) : root.spent;
+  const line: BudgetLine =
+    childBudgets && root.limit === null && childLimit > 0
+      ? { ...root, spent: counted, limit: paise(childLimit), pace: budgetPace(counted, paise(childLimit), elapsed) }
+      : root;
+  return { line, status: line.pace?.status ?? 'ok', over: childBudgets ? overText(root.category!.name, subs) : null, subs };
+}
+
+/** One line in a grouped card: an icon, a title with a note under it, and something on the right. */
+function GroupRow(props: { icon: React.ReactNode; title: string; note?: string; noteColor?: string; right?: React.ReactNode; first: boolean; onPress: () => void }) {
   const colors = useColors();
   const styles = useStyles();
   return (
-    <Pressable accessibilityRole="button" onPress={() => router.push(`/month-review?month=${month}`)} style={({ pressed }) => [styles.card, styles.row, pressed && styles.pressed]}>
-      <Feather name="file-text" size={18} color={colors.primary} />
-      <Text style={[styles.name, styles.grow]}>{formatMonth(month).split(' ')[0]} review</Text>
-      <Feather name="chevron-right" size={18} color={colors.muted} />
+    <Pressable accessibilityRole="button" onPress={props.onPress} style={({ pressed }) => [styles.groupRow, !props.first && styles.divided, pressed && styles.pressed]}>
+      {props.icon}
+      <View style={styles.grow}>
+        <Text style={styles.rowTitle} numberOfLines={1}>
+          {props.title}
+        </Text>
+        {props.note && (
+          <Text style={[styles.rowNote, props.noteColor ? { color: props.noteColor } : null]} numberOfLines={2}>
+            {props.note}
+          </Text>
+        )}
+      </View>
+      {props.right ?? <Feather name="chevron-right" size={18} color={colors.muted} />}
     </Pressable>
   );
 }
 
-/** Decision 0043: this month's review, open in its last hours. */
-function OpenReviewCard({ month, closed }: { month: MonthKey; closed: boolean }) {
-  const colors = useColors();
+function RoundIcon({ name, color }: { name: React.ComponentProps<typeof Feather>['name']; color: string }) {
   const styles = useStyles();
-  const name = formatMonth(month).split(' ')[0];
   return (
-    <View style={[styles.card, styles.openReview]}>
-      <View style={styles.row}>
-        <Feather name="file-text" size={18} color={colors.primary} />
-        <Text style={[styles.name, styles.grow]}>{closed ? `You closed ${name}` : `${name} review is open`}</Text>
-      </View>
-      <Text style={styles.meta}>
-        {closed
-          ? 'Your review is ready. A late entry still updates your carries and covers.'
-          : `Look through it now and choose what to carry. If your entries are all in, close ${name} and get the whole review tonight.`}
-      </Text>
-      <View style={styles.openActions}>
-        <Button title="Open the review" onPress={() => router.push(`/month-review?month=${month}`)} />
-      </View>
+    <View style={styles.roundIcon}>
+      <Feather name={name} size={16} color={color} />
     </View>
   );
 }
 
 /** Decision 0043: what late entries changed in a month's answered carries and covers, until OK. */
-function ChangedCard({ month, lines, closed }: { month: MonthKey; lines: string[]; closed: boolean }) {
+function ChangedRow({ month, lines, closed, first }: { month: MonthKey; lines: string[]; closed: boolean; first: boolean }) {
   const colors = useColors();
   const styles = useStyles();
   const name = formatMonth(month).split(' ')[0];
   return (
-    <View style={styles.card}>
-      <View style={styles.row}>
-        <Feather name="alert-circle" size={18} color={colors.warning} />
-        <Text style={[styles.name, styles.grow]}>
-          {name} changed after you {closed ? 'closed it' : 'chose'}
-        </Text>
-      </View>
-      {lines.map((line) => (
-        <Text key={line} style={styles.meta}>
-          {line}
-        </Text>
-      ))}
-      <View style={styles.changedActions}>
-        <Pressable accessibilityRole="button" hitSlop={8} onPress={() => router.push(`/month-review?month=${month}`)}>
-          <Text style={styles.link}>See {name} review</Text>
-        </Pressable>
-        <Pressable accessibilityRole="button" hitSlop={8} onPress={() => void dismissChangeNotes(month)}>
+    <GroupRow
+      icon={<RoundIcon name="alert-circle" color={colors.warning} />}
+      title={`${name} changed after you ${closed ? 'closed it' : 'chose'}`}
+      note={lines.join(' ')}
+      first={first}
+      onPress={() => router.push(`/month-review?month=${month}`)}
+      right={
+        <Pressable accessibilityRole="button" accessibilityLabel={`Dismiss the note on ${name}`} hitSlop={10} onPress={() => void dismissChangeNotes(month)}>
           <Text style={styles.link}>OK</Text>
         </Pressable>
-      </View>
-    </View>
+      }
+    />
+  );
+}
+
+/** Decision 0043: this month's review, open in its last hours. */
+function OpenReviewRow({ month, closed, first }: { month: MonthKey; closed: boolean; first: boolean }) {
+  const colors = useColors();
+  const name = formatMonth(month).split(' ')[0];
+  return (
+    <GroupRow
+      icon={<RoundIcon name="file-text" color={colors.primary} />}
+      title={closed ? `You closed ${name}` : `${name} review is open`}
+      note={closed ? 'Your review is ready. A late entry still updates your carries and covers.' : `Choose what to carry, and close ${name} once your entries are in.`}
+      first={first}
+      onPress={() => router.push(`/month-review?month=${month}`)}
+    />
   );
 }
 
 /** BUD-5: last month's leftovers and overspends still to decide on, opening the review where they're asked. */
-function CarryLink({ month, count }: { month: MonthKey; count: number }) {
+function CarryRow({ month, count, first }: { month: MonthKey; count: number; first: boolean }) {
   const colors = useColors();
-  const styles = useStyles();
   const name = formatMonth(month).split(' ')[0];
   return (
-    <Pressable accessibilityRole="button" onPress={() => router.push(`/month-review?month=${month}`)} style={({ pressed }) => [styles.card, styles.row, pressed && styles.pressed]}>
-      <Feather name="corner-down-right" size={18} color={colors.primary} />
-      <View style={styles.grow}>
-        <Text style={styles.name}>Carry {name}'s leftovers?</Text>
-        <Text style={styles.meta}>
-          {count} {count === 1 ? 'category' : 'categories'} to decide on
-        </Text>
-      </View>
-      <Feather name="chevron-right" size={18} color={colors.muted} />
-    </Pressable>
+    <GroupRow
+      icon={<RoundIcon name="corner-down-right" color={colors.primary} />}
+      title={`Carry ${name}'s leftovers`}
+      note={`${count} ${count === 1 ? 'category' : 'categories'} to decide on`}
+      first={first}
+      onPress={() => router.push(`/month-review?month=${month}`)}
+    />
   );
 }
 
-/** "Over by", "On pace for", and while under budget this month, what's left a day (BUD-2). */
-function PaceNote({ line, month }: { line: BudgetLine; month: MonthKey }) {
-  const styles = useStyles();
-  const daily = perDay(line, month);
-  const note =
-    line.pace?.status === 'over' ? (
-      <Text style={styles.over}>Over by {rupees(line.spent - line.limit!)}</Text>
-    ) : line.pace?.status === 'pace' ? (
-      <Text style={styles.warn}>On pace for {rupees(line.pace.projected)}</Text>
-    ) : null;
-  if (!note && daily === null) return null;
-  return (
-    <View style={styles.paceRow}>
-      <View style={styles.grow}>{note}</View>
-      {daily !== null && <Text style={styles.daily}>{rupees(daily)} a day</Text>}
-    </View>
-  );
-}
-
-function CategoryCard(props: {
-  line: BudgetLine;
-  month: MonthKey;
-  sub: BudgetLine[];
-  elapsed: number;
-  childBudgets: boolean;
-  open: boolean;
-  onToggle: () => void;
-  onSet: () => void;
-  overview: MonthOverview;
-}) {
+/**
+ * BUD-2, BUD-6: a category over its budget or spending fast, in a few words.
+ * This month, a Cover button moves money from sub-categories with some left
+ * (decision 0041); its page has the rest (pace, carries, sub-categories).
+ */
+function NeedRow({ view, month, overview, first }: { view: RootView; month: MonthKey; overview: MonthOverview; first: boolean }) {
   const colors = useColors();
   const styles = useStyles();
-  const { month, sub } = props;
-  // BUD-2: a category budgeted through its sub-categories paces against their budgets added up,
-  // with what those sub-categories spent; the rest counts outside budgets, as in the month's total.
-  const childLimit = props.childBudgets ? sub.reduce((sum, c) => sum + (c.limit ?? 0), 0) : 0;
-  const counted = props.childBudgets ? budgetedSpend(sub) : props.line.spent;
-  const unbudgeted = paise(props.line.spent - counted);
-  const line: BudgetLine =
-    props.childBudgets && props.line.limit === null && childLimit > 0
-      ? { ...props.line, spent: counted, limit: paise(childLimit), pace: budgetPace(counted, paise(childLimit), props.elapsed) }
-      : props.line;
-  const over = props.childBudgets ? overText(props.line.category!.name, sub) : null;
+  const { line, status, over } = view;
   const category = line.category!;
-  const style = categoryStyle(category);
-  const status = line.pace?.status ?? 'ok';
+  const note =
+    status === 'over'
+      ? `${rupees(paise(line.spent - line.limit!))} over`
+      : status === 'pace'
+        ? `On pace for ${rupees(line.pace!.projected)} of ${rupees(line.limit!)}`
+        : (over?.split('. ')[0]?.replace(/\.$/, '') ?? '');
+  const cover =
+    overview.month === currentMonth()
+      ? (view.subs.map((c) => coverOption(overview, c.category!.id)).find((o) => o !== null) ?? coverOption(overview, category.id))
+      : null;
+  const name = formatMonth(month).split(' ')[0];
+  const ask = () => {
+    if (!cover) return;
+    Alert.alert(
+      `Cover ${rupees(cover.total)} from ${coverNames(cover)}?`,
+      `Moves ${rupees(cover.total)} of ${name}'s budget from ${coverNames(cover)} to ${cover.category.name}. Other months stay as they are; reset ${name} on each budget's page to undo.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Cover', onPress: () => void coverOverspend(cover) },
+      ],
+    );
+  };
   return (
-    <Pressable accessibilityRole="button" onPress={() => router.push(budgetHref(category.id, month))} style={({ pressed }) => [styles.card, pressed && styles.pressed]}>
-      <View style={styles.row}>
-        <CategoryIcon category={category} />
-        <Text style={[styles.name, styles.grow]} numberOfLines={1}>
-          {category.name}
-        </Text>
-        <Text style={[styles.amount, status === 'over' && { color: colors.danger }]}>
-          {rupees(line.spent)}
-          {line.limit !== null && <Text style={styles.of}> of {rupees(line.limit)}</Text>}
-        </Text>
-        {line.limit === null && !category.system && !props.childBudgets && (
-          <Pressable accessibilityRole="button" accessibilityLabel={`Set a budget for ${category.name}`} hitSlop={8} onPress={props.onSet}>
-            <Text style={styles.link}>Set budget</Text>
+    <GroupRow
+      icon={<CategoryIcon category={category} />}
+      title={category.name}
+      note={note}
+      noteColor={status === 'pace' && over === null ? colors.warning : colors.danger}
+      first={first}
+      onPress={() => router.push(budgetHref(category.id, month))}
+      right={
+        cover ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={`Cover from ${coverNames(cover)}`} hitSlop={6} onPress={ask} style={styles.coverButton}>
+            <Text style={styles.link}>Cover</Text>
           </Pressable>
-        )}
-        {sub.length > 0 && (
-          <Pressable accessibilityRole="button" accessibilityLabel={props.open ? 'Hide sub-categories' : 'Show sub-categories'} hitSlop={10} onPress={props.onToggle}>
-            <Feather name={props.open ? 'chevron-up' : 'chevron-down'} size={18} color={colors.muted} />
-          </Pressable>
-        )}
-      </View>
-      {line.limit !== null && <ProgressBar value={line.spent / line.limit} status={status} color={style.color} marker={props.elapsed} />}
-      <PaceNote line={line} month={month} />
-      {carryText(line, month) !== null && <Text style={styles.meta}>{carryText(line, month)}</Text>}
-      {over !== null && <Text style={styles.overNote}>{over}</Text>}
-      {props.childBudgets && (
-        <Text style={styles.meta}>
-          Its sub-category budgets added up{unbudgeted !== 0 ? `. ${rupees(unbudgeted)} more in ${props.line.category!.name} has no budget and counts outside your budgets` : ''}
-        </Text>
-      )}
-      {props.open && (
-        <View style={styles.children}>
-          {sub.map((child) => (
-            <Pressable
-              key={child.category!.id}
-              accessibilityRole="button"
-              onPress={() => router.push(budgetHref(child.category!.id, month))}
-              style={({ pressed }) => [styles.childItem, pressed && styles.pressed]}
-            >
-              <View style={styles.child}>
-                <Text style={[styles.childText, styles.grow]} numberOfLines={1}>
-                  {child.category!.name}
-                </Text>
-                <Text style={[styles.childText, child.pace?.status === 'over' && { color: colors.danger }]}>
-                  {rupees(child.spent)}
-                  {child.limit !== null ? ` of ${rupees(child.limit)}` : ''}
-                </Text>
-              </View>
-              {carryText(child, month) !== null && <Text style={styles.meta}>{carryText(child, month)}</Text>}
-              {child.limit !== null && (
-                <ProgressBar value={child.spent / child.limit} status={child.pace?.status ?? 'ok'} color={style.color} marker={props.elapsed} />
-              )}
-              <CoverLink overview={props.overview} line={child} />
-            </Pressable>
-          ))}
+        ) : undefined
+      }
+    />
+  );
+}
+
+/** A category within its budget: what's left, with a thin bar under its name (decision 0052). */
+function TrackRow({ view, month, first }: { view: RootView; month: MonthKey; first: boolean }) {
+  const styles = useStyles();
+  const { line } = view;
+  const category = line.category!;
+  const left = paise(line.limit! - line.spent);
+  return (
+    <Pressable accessibilityRole="button" onPress={() => router.push(budgetHref(category.id, month))} style={({ pressed }) => [styles.groupRow, !first && styles.divided, pressed && styles.pressed]}>
+      <CategoryIcon category={category} />
+      <View style={[styles.grow, styles.trackBody]}>
+        <View style={styles.row}>
+          <Text style={[styles.rowTitle, styles.grow]} numberOfLines={1}>
+            {category.name}
+          </Text>
+          <Text style={styles.left}>{rupees(left)} left</Text>
         </View>
-      )}
+        <ProgressBar value={line.spent / line.limit!} color={categoryStyle(category).color} />
+      </View>
     </Pressable>
   );
 }
 
-/** BUD-6 (decision 0041): this month, an over sub-category can take money left in its siblings' budgets. */
-function CoverLink({ overview, line }: { overview: MonthOverview; line: BudgetLine }) {
+/** A category with no budget yet: what it spent, and a way to set one. */
+function UnbudgetedRow({ view, month, first, onSet }: { view: RootView; month: MonthKey; first: boolean; onSet: () => void }) {
   const styles = useStyles();
-  if (overview.month !== currentMonth()) return null;
-  const option = coverOption(overview, line.category!.id);
-  if (!option) return null;
-  const month = formatMonth(overview.month).split(' ')[0];
-  const cover = () =>
-    Alert.alert(
-      `Cover ${rupees(option.total)} from ${coverNames(option)}?`,
-      `Moves ${rupees(option.total)} of ${month}'s budget from ${coverNames(option)} to ${option.category.name}. Other months stay as they are; reset ${month} on each budget's page to undo.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Cover', onPress: () => void coverOverspend(option) },
-      ],
-    );
+  const category = view.line.category!;
   return (
-    <Pressable accessibilityRole="button" hitSlop={8} onPress={cover} style={styles.coverLink}>
-      <Text style={styles.link}>Cover from {coverNames(option)}</Text>
-    </Pressable>
+    <GroupRow
+      icon={<CategoryIcon category={category} />}
+      title={category.name}
+      note={view.line.spent !== 0 ? `${rupees(view.line.spent)} spent` : 'Nothing spent yet'}
+      first={first}
+      onPress={() => router.push(budgetHref(category.id, month))}
+      right={
+        category.system ? undefined : (
+          <Pressable accessibilityRole="button" accessibilityLabel={`Set a budget for ${category.name}`} hitSlop={8} onPress={onSet}>
+            <Text style={styles.link}>Set budget</Text>
+          </Pressable>
+        )
+      }
+    />
   );
 }
 
@@ -570,22 +582,20 @@ function IncomeList({ month, income }: { month: MonthKey; income: { category: Ca
         <Text style={[styles.bigAmount, total > 0 && { color: colors.heroAccent }]}>{rupees(total)}</Text>
       </MoneyCard>
       {income.length === 0 && <Text style={styles.meta}>No income this month yet.</Text>}
-      {income.map(({ category, amount }) => (
-        <Pressable
-          key={category.id}
-          accessibilityRole="button"
-          onPress={() => router.push(budgetHref(category.id, month))}
-          style={({ pressed }) => [styles.card, pressed && styles.pressed]}
-        >
-          <View style={styles.row}>
-            <CategoryIcon category={category} />
-            <Text style={[styles.name, styles.grow]} numberOfLines={1}>
-              {category.name}
-            </Text>
-            <Text style={styles.amount}>{rupees(amount)}</Text>
-          </View>
-        </Pressable>
-      ))}
+      {income.length > 0 && (
+        <View style={styles.group}>
+          {income.map(({ category, amount }, i) => (
+            <GroupRow
+              key={category.id}
+              icon={<CategoryIcon category={category} />}
+              title={category.name}
+              first={i === 0}
+              onPress={() => router.push(budgetHref(category.id, month))}
+              right={<Text style={styles.left}>{rupees(amount)}</Text>}
+            />
+          ))}
+        </View>
+      )}
       <Pressable accessibilityRole="button" onPress={() => router.push('/categories')} style={styles.more}>
         <Text style={styles.link}>Edit income categories</Text>
       </Pressable>
@@ -595,14 +605,14 @@ function IncomeList({ month, income }: { month: MonthKey; income: { category: Ca
 
 const useStyles = makeStyles((colors) => ({
   container: { paddingHorizontal: 16, paddingBottom: 48, gap: 10 },
-  months: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-  arrow: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  arrow: { width: 36, height: 44, alignItems: 'center', justifyContent: 'center' },
   disabled: { opacity: 0.3 },
-  month: { fontSize: 16, fontWeight: '600', color: colors.text, minWidth: 120, textAlign: 'center' },
-  segment: { flexDirection: 'row', backgroundColor: colors.subtle, borderRadius: radius.sm, padding: 3 },
-  segmentItem: { flex: 1, minHeight: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  month: { fontSize: 18, fontWeight: '600', color: colors.text, textAlign: 'center', flexShrink: 1 },
+  segment: { flexDirection: 'row', backgroundColor: colors.subtle, borderRadius: radius.pill, padding: 3 },
+  segmentItem: { minHeight: 32, paddingHorizontal: 12, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
   segmentOn: { backgroundColor: colors.ink },
-  segmentText: { fontSize: 14, fontWeight: '600', color: colors.muted },
+  segmentText: { fontSize: 13, fontWeight: '600', color: colors.muted },
   segmentTextOn: { color: colors.onInk },
   overall: { gap: 10, paddingVertical: 18 },
   big: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
@@ -612,34 +622,27 @@ const useStyles = makeStyles((colors) => ({
   pill: { fontSize: 12, fontWeight: '600', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, overflow: 'hidden' },
   pillOk: { color: colors.heroAccent, backgroundColor: colors.heroPill },
   pillWarn: { color: colors.heroWarning, backgroundColor: 'rgba(240,163,94,0.16)' },
-  paceRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  daily: { fontSize: 12, color: colors.muted, ...figures },
   sectionHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 16, marginTop: 6 },
-  sortButton: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  sortText: { fontSize: 13, fontWeight: '600', color: colors.muted },
   sortOption: { flexDirection: 'row', alignItems: 'center', minHeight: 52, paddingHorizontal: 4 },
   sortOptionText: { flex: 1, fontSize: 15, color: colors.text },
-  sectionTitle: { fontSize: 15, fontWeight: '600', color: colors.text },
+  sectionTitle: { fontSize: 13, fontWeight: '600', color: colors.muted, marginTop: 6, marginHorizontal: 4 },
+  group: { backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, overflow: 'hidden' },
+  groupRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, paddingHorizontal: 14, paddingVertical: 10 },
+  divided: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+  rowTitle: { fontSize: 15, color: colors.text },
+  rowNote: { fontSize: 13, color: colors.muted, lineHeight: 18, marginTop: 2, ...figures },
+  roundIcon: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.subtle, alignItems: 'center', justifyContent: 'center' },
+  coverButton: { minHeight: 32, paddingHorizontal: 12, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
+  trackBody: { gap: 8 },
+  left: { fontSize: 14, color: colors.text, ...figures },
+  moreButton: { minWidth: 36, minHeight: 32, alignItems: 'flex-end', justifyContent: 'center' },
+  noBudget: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44, paddingHorizontal: 4 },
+  footer: { flexDirection: 'row', justifyContent: 'center', gap: 24, minHeight: 44, alignItems: 'center', marginTop: 4 },
+  sheetDivided: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   link: { fontSize: 13, fontWeight: '600', color: colors.primary },
-  openReview: { backgroundColor: colors.primarySurface, borderColor: colors.primarySurface },
-  openActions: { flexDirection: 'row' },
-  changedActions: { flexDirection: 'row', justifyContent: 'space-between', paddingTop: 4 },
-  card: { paddingVertical: 12, paddingHorizontal: 14, borderRadius: 16, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, gap: 8 },
   pressed: { opacity: 0.85 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   grow: { flex: 1, minWidth: 0 },
-  name: { fontSize: 15, fontWeight: '600', color: colors.text },
-  amount: { fontSize: 14, color: colors.text, fontVariant: ['tabular-nums'] },
-  of: { color: colors.muted },
-  children: { paddingLeft: 46, gap: 2 },
-  childItem: { gap: 6, paddingBottom: 6 },
-  child: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 32 },
-  childText: { fontSize: 13, color: colors.secondary, fontVariant: ['tabular-nums'] },
-  warn: { fontSize: 12, fontWeight: '500', color: colors.warning },
-  over: { fontSize: 12, fontWeight: '500', color: colors.danger },
-  overNote: { fontSize: 13, color: colors.text, lineHeight: 19, backgroundColor: colors.dangerSurface, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8 },
   meta: { fontSize: 13, color: colors.muted, lineHeight: 19 },
-  coverLink: { minHeight: 32, justifyContent: 'center' },
   more: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  actions: { marginTop: 8 },
 }));
