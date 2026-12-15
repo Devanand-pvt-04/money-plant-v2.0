@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Feather from '@expo/vector-icons/Feather';
 import { REVIEW_REASON_LABELS, type RecurringPayment } from '@money-plant/matcher';
 import { describePattern, shouldOfferAutoConfirm, shouldOfferPause, widenedPattern, type PatternMatch, type Rule } from '@money-plant/categoriser';
+import { useAiOn } from '@/components/explain-card';
 import { SwipeRow } from '@/components/swipe-row';
 import { Button, Initial, MoneyCard, ProgressBar, figures, radius, useColors, makeStyles } from '@/components/ui';
 import { formatDate, formatDay, formatHome, formatTime, reviewTime } from '@/components/format';
@@ -166,6 +167,7 @@ export default function Review() {
   const { picker, change } = useCategoryChange();
   const [filter, setFilter] = useState<Filter>('all');
   const [error, setError] = useState<string | null>(null);
+  const aiOn = useAiOn();
 
   const questions = questionCount(data);
   const groups = useMemo(() => payeeGroups(data.pending, data.homeAmounts), [data.pending, data.homeAmounts]);
@@ -298,6 +300,7 @@ export default function Review() {
               first={item.first}
               last={item.last}
               guess={data.guesses.get(item.row.tx.id) ?? null}
+              aiOn={aiOn}
               onChangeCategory={change}
               onError={setError}
             />
@@ -319,6 +322,7 @@ function ReviewRow({
   first,
   last,
   guess,
+  aiOn,
   onChangeCategory,
   onError,
 }: {
@@ -327,6 +331,8 @@ function ReviewRow({
   last: boolean;
   /** IOU-4: someone with an open item of exactly this amount. */
   guess: ItemGuess | null;
+  /** AI-3: offer "What is this?" only while AI is on. */
+  aiOn: boolean;
   onChangeCategory: (id: string, flow: 'expense' | 'income', merchant: string | null) => void;
   onError: (message: string) => void;
 }) {
@@ -383,6 +389,10 @@ function ReviewRow({
               <Chip label={row.category.name} caret onPress={change} />
             ) : (
               <Chip label="Pick category" caret tone="warning" onPress={change} />
+            )}
+            {aiOn && !isTransfer && !row.category && !person && tx.reviewReason !== 'person' && tx.counterparty && (
+              // AI-3: opens the entry and asks straight away.
+              <Chip label="What is this?" tone="primary" onPress={() => router.push(`/transaction/${tx.id}?explain=1`)} />
             )}
             {person && (
               <>

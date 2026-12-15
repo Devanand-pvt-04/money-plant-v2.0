@@ -1,5 +1,7 @@
 import { DEFAULT_CATEGORIES } from '@money-plant/categoriser';
 import { describe, expect, it } from 'vitest';
+import { parseExplainPayload } from '../../../supabase/functions/ai-runner/explain.ts';
+import { explainCases, scoreExplain } from './explain-sample';
 import { models } from './main';
 import { sampleDataset } from './sample';
 import { score, summaryTable } from './score';
@@ -55,5 +57,28 @@ describe('models', () => {
   it('leaves out a service whose keys are missing', () => {
     expect(models(['groq', 'cloudflare'], { GROQ_API_KEY: 'k' }).map((m) => m.name)).toEqual(['groq']);
     expect(models(['groq'], {})).toEqual([]);
+  });
+});
+
+describe('explain cases (AI-3)', () => {
+  const cases = explainCases();
+  const keys = new Set(DEFAULT_CATEGORIES.map((c) => c.key));
+
+  it('expect only categories the app starts with, or "Not sure"', () => {
+    for (const c of cases) if (c.expected) expect(keys.has(c.expected), c.expected).toBe(true);
+    expect(cases.some((c) => c.expected === null)).toBe(true);
+  });
+
+  it('pass the runner\'s own payload check', () => {
+    for (const c of cases) expect(() => parseExplainPayload(c.payload)).not.toThrow();
+  });
+
+  it('counts "Not sure" as right for an unplaceable payee, and a sure wrong answer as costly', () => {
+    const placeable = cases.find((c) => c.expected === 'bills')!;
+    const unplaceable = cases.find((c) => c.expected === null)!;
+    const answer = (key: string | null, confidence: number) => ({ name: null, business: null, key, reason: null, confidence });
+    const s = scoreExplain('fake', [placeable, unplaceable, placeable], [answer('bills', 0.9), answer('shopping', 0.4), answer('shopping', 0.8)], 3);
+    expect(s.right).toBeCloseTo(2 / 3);
+    expect(s.sureButWrong).toBeCloseTo(1 / 3);
   });
 });
