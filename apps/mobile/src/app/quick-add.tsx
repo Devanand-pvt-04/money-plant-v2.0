@@ -7,13 +7,14 @@ import { dateKey, DEFAULT_CURRENCY, formatMoney, paise, parseMoney } from '@mone
 import { AccountPicker, accountIcon, accountLabel } from '@/components/account-picker';
 import { CategoryIcon } from '@/components/category-icon';
 import { CategoryPicker } from '@/components/category-picker';
+import { useAiOn } from '@/components/explain-card';
 import { pickDateTime } from '@/components/date-fields';
 import { formatAmount, formatWhen } from '@/components/format';
 import { KeyboardGap, useKeyboard } from '@/components/keyboard';
 import { Keypad, keypadDisplay as display, toMinor } from '@/components/keypad';
 import { PeopleSheet } from '@/components/people-sheet';
 import { Button, ErrorText, Initial, radius, useColors, makeStyles } from '@/components/ui';
-import { listCategories, type CategoryNode } from '@/lib/categories';
+import { flatten, listCategories, type CategoryNode } from '@/lib/categories';
 import { addManualEntry, addManualTransfer } from '@/lib/entries';
 import { homeCurrency } from '@/lib/home-currency';
 import type { AccountBalance } from '@/lib/ledger';
@@ -21,6 +22,7 @@ import { listPeople, type Person } from '@/lib/people';
 import { quickAddDefaults, rememberAccount, type QuickAddDefaults } from '@/lib/quick-add';
 import { createItem, listItems } from '@/lib/shared';
 import { syncNow } from '@/lib/sync';
+import { readTypedLine, type TypedEntry } from '@/lib/type-it';
 
 type Mode = 'debit' | 'credit' | 'transfer';
 const MODE_LABELS: Record<Mode, string> = { debit: 'Spent', credit: 'Received', transfer: 'Transfer' };
@@ -32,7 +34,9 @@ const MODE_LABELS: Record<Mode, string> = { debit: 'Spent', credit: 'Received', 
  * categories; money in offers income. A spend someone else paid for picks
  * them in the From list: it saves as a share the user owes them (decision
  * 0040, SPL-2). The Got button on the Quick add widget opens it as money in
- * (decision 0036).
+ * (decision 0036). "Type it" (AI-1, decision 0051) fills the same form from a
+ * line like "450 lunch with Gobal, split half": the phone reads what it can,
+ * AI only the rest, and the user still checks it and taps Save.
  */
 export default function QuickAdd() {
   const colors = useColors();
@@ -60,6 +64,13 @@ export default function QuickAdd() {
   const [error, setError] = useState<string | null>(null);
   // LED-11: between accounts in different currencies, what arrived, typed in the to account's currency.
   const [receivedText, setReceivedText] = useState('');
+  // AI-1: the typed line, null while the "Type it" box is closed.
+  const [line, setLine] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
+  const [readNote, setReadNote] = useState<string | null>(null);
+  // A typed "split with Gobal": the split screen opens after Save, on the new entry.
+  const [splitWith, setSplitWith] = useState<string | null>(null);
+  const aiOn = useAiOn();
 
   useEffect(() => {
     Promise.all([quickAddDefaults(), listCategories()]).then(([d, t]) => {
@@ -111,6 +122,53 @@ export default function QuickAdd() {
     if (next !== 'transfer') setCategory(defaults!.suggestions[next][0] ?? null);
   }
 
+  async function readLine() {
+    const typed = line?.trim();
+    if (!typed || reading) return;
+    setReading(true);
+    setError(null);
+    try {
+      await apply(await readTypedLine(typed, defaults!.accounts));
+    } catch {
+      setReadNote("Couldn't read that. Fill in the form instead.");
+    } finally {
+      setReading(false);
+    }
+  }
+
+  async function apply(entry: TypedEntry) {
+    const nextMode: Mode = entry.direction === 'credit' ? 'credit' : 'debit';
+    setMode(nextMode);
+    if (entry.amountText) setText(entry.amountText);
+    const all = flatten(tree);
+    const picked = all.find((c) => c.id === entry.categoryId);
+    const fits = picked && (nextMode === 'credit' ? picked.flow === 'income' : picked.flow !== 'income');
+    setCategory(fits ? picked : (defaults!.suggestions[nextMode][0] ?? null));
+    const account = defaults!.accounts.find((b) => b.account.id === entry.accountId);
+    if (account) setFrom(account);
+    if (entry.date) {
+      // The time of day stays now's; only the day changes.
+      const at = new Date();
+      const [y, m, d] = entry.date.split('-').map(Number);
+      at.setFullYear(y!, m! - 1, d!);
+      setWhen(at.toISOString());
+    }
+    setNote(entry.note.slice(0, 200) || null);
+    const everyone = entry.paidById || entry.peopleIds.length > 0 ? await listPeople() : [];
+    setPayer(nextMode === 'debit' ? (everyone.find((p) => p.account.id === entry.paidById) ?? null) : null);
+    setSplitWith(nextMode === 'debit' && !entry.paidById && entry.split ? (entry.peopleIds[0] ?? null) : null);
+    setReadNote(
+      entry.by === 'ai'
+        ? 'Filled in, partly by AI. Check it, then Save.'
+        : entry.by === 'phone-limit'
+          ? "Filled in what the phone could read. AI's limit of 30 typed lines a day is used up."
+          : entry.by === 'phone-no-answer'
+            ? "Filled in what the phone could read; AI didn't answer. Check it, then Save."
+            : 'Filled in. Check it, then Save.',
+    );
+    setLine(null);
+  }
+
   async function save() {
     if (!ready) return;
     setSaving(true);
@@ -131,8 +189,13 @@ export default function QuickAdd() {
           occurredAt: when,
         });
       } else {
-        await addManualEntry({ direction: mode, amount: paise(amount), accountId: from!.account.id, categoryId: category!.id, note, occurredAt: when });
+        const id = await addManualEntry({ direction: mode, amount: paise(amount), accountId: from!.account.id, categoryId: category!.id, note, occurredAt: when });
         await rememberAccount(from!.account.id);
+        if (mode === 'debit' && splitWith) {
+          syncNow().catch(() => {});
+          router.replace(`/split?from=${id}&person=${splitWith}`);
+          return;
+        }
       }
     } catch (e) {
       setSaving(false);
@@ -227,6 +290,36 @@ export default function QuickAdd() {
         <View style={styles.close} />
       </View>
 
+      {line === null ? (
+        !reading && (
+          <Pressable accessibilityRole="button" onPress={() => setLine('')} style={styles.typePill}>
+            <Feather name="edit-3" size={14} color={colors.primary} />
+            <Text style={styles.typePillText}>Type it instead</Text>
+          </Pressable>
+        )
+      ) : (
+        <View style={styles.typeRow}>
+          <TextInput
+            value={line}
+            onChangeText={setLine}
+            placeholder="450 lunch with Gobal, split half"
+            placeholderTextColor={colors.placeholder}
+            style={styles.typeInput}
+            maxLength={200}
+            autoFocus
+            returnKeyType="done"
+            onSubmitEditing={() => void readLine()}
+            accessibilityLabel="Type the entry"
+          />
+          <Pressable accessibilityRole="button" accessibilityLabel="Fill in the form" hitSlop={8} onPress={() => void readLine()} style={styles.typeGo}>
+            <Feather name="arrow-right" size={18} color={colors.surface} />
+          </Pressable>
+        </View>
+      )}
+      {line !== null && !reading && aiOn && <Text style={styles.readNote}>Your phone reads it first. Words it can't place may go to AI, without your people's or accounts' names.</Text>}
+      {reading && <Text style={styles.readNote}>Reading it…</Text>}
+      {!reading && readNote && <Text style={styles.readNote}>{readNote}</Text>}
+
       <View style={styles.amountBox}>
         <Text
           accessibilityLiveRegion="polite"
@@ -303,6 +396,7 @@ export default function QuickAdd() {
           {transfer ? accountTile('To', to, 'to') : whenTile}
         </View>
         {transfer && whenTile}
+        {splitWith && mode === 'debit' && !paidBy && <Text style={styles.hint}>After Save, the split screen opens to share it.</Text>}
         {paidBy && (
           <Text style={styles.hint}>Counts as your spending. You'll owe {payerFirst} this; no account of yours changes until you pay them back.</Text>
         )}
@@ -381,6 +475,12 @@ const useStyles = makeStyles((colors) => ({
   amount: { fontSize: 56, fontWeight: '700', letterSpacing: -1.5, color: colors.text, fontVariant: ['tabular-nums'] },
   amountEmpty: { color: colors.placeholder },
   amountIn: { color: colors.primary },
+  typePill: { flexDirection: 'row', alignItems: 'center', alignSelf: 'center', gap: 6, minHeight: 36, marginTop: 12, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: colors.primarySurface },
+  typePillText: { fontSize: 13, fontWeight: '600', color: colors.primary },
+  typeRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12, marginHorizontal: 16 },
+  typeInput: { flex: 1, minHeight: 48, paddingHorizontal: 14, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, color: colors.text, fontSize: 15 },
+  typeGo: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
+  readNote: { fontSize: 12, color: colors.muted, textAlign: 'center', marginTop: 6, marginHorizontal: 16 },
   notePill: { minHeight: 34, paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: colors.subtle, justifyContent: 'center' },
   notePillText: { fontSize: 13, color: colors.secondary },
   noteInput: {

@@ -5,6 +5,7 @@
 //   pnpm --filter @money-plant/ai-eval eval -- --service groq
 //   pnpm --filter @money-plant/ai-eval eval -- --review      month review write-ups
 //   pnpm --filter @money-plant/ai-eval eval -- --explain     "What is this?" on cryptic payees (AI-3)
+//   pnpm --filter @money-plant/ai-eval eval -- --draft       "Type it" on typed lines (AI-1)
 //
 // It sends the runner's own prompts, schemas and checks to the services, so a
 // score here is what the app would get. The test set is v1's built-in sample
@@ -15,7 +16,7 @@
 //   GROQ_API_KEY, and optionally GROQ_MODEL
 //   CLOUDFLARE_AI_ACCOUNT_ID, CLOUDFLARE_AI_TOKEN, and optionally CLOUDFLARE_AI_MODEL
 // A run uses about 4 requests per service from the shared free allowance;
-// --explain uses 12.
+// --explain uses 12 and --draft 10.
 //
 // The summary printed at the end has no shop names, so it is safe to paste
 // into a PR. The full report goes to eval-data/, which git ignores.
@@ -24,11 +25,13 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { runCategorise, type CategoriseAnswer } from '../../../supabase/functions/ai-runner/categorise.ts';
+import { runDraft, type DraftResult } from '../../../supabase/functions/ai-runner/draft.ts';
 import { runExplain, type ExplainResult } from '../../../supabase/functions/ai-runner/explain.ts';
 import { cloudflare, groq, type Model } from '../../../supabase/functions/ai-runner/model.ts';
 import { runMonthReview } from '../../../supabase/functions/ai-runner/month-review.ts';
 import { BATCH } from '../../../supabase/functions/ai-runner/run.ts';
 import { SAMPLE_FACTS } from '../../../supabase/tests/functions/sample.ts';
+import { draftCases, draftTable, scoreDrafts, type DraftScore } from './draft-sample';
 import { explainCases, explainTable, scoreExplain, type ExplainScore } from './explain-sample';
 import { sampleDataset, type Dataset } from './sample';
 import { score, summaryTable, type Miss, type Score } from './score';
@@ -106,8 +109,25 @@ async function compareExplains(list: readonly Model[]): Promise<void> {
   console.log(`\n${explainTable(scores)}`);
 }
 
+/** AI-1: each service turns the typed lines into drafts, one at a time, as the phone asks. */
+async function compareDrafts(list: readonly Model[]): Promise<void> {
+  const cases = draftCases();
+  const scores: DraftScore[] = [];
+  for (const model of list) {
+    const answers: (DraftResult | null)[] = [];
+    const started = Date.now();
+    for (const c of cases) {
+      answers.push(await runDraft(model, c.payload).catch(() => null));
+      process.stdout.write(`  ${model.name}: ${answers.length} of ${cases.length}\r`);
+    }
+    process.stdout.write('\n');
+    scores.push(scoreDrafts(model.name, cases, answers, (Date.now() - started) / 1000));
+  }
+  console.log(`\n${draftTable(scores)}`);
+}
+
 async function main(): Promise<void> {
-  const { values } = parseArgs({ options: { service: { type: 'string' }, review: { type: 'boolean', default: false }, explain: { type: 'boolean', default: false } } });
+  const { values } = parseArgs({ options: { service: { type: 'string' }, review: { type: 'boolean', default: false }, explain: { type: 'boolean', default: false }, draft: { type: 'boolean', default: false } } });
   const services: Service[] = values.service === 'groq' || values.service === 'cloudflare' ? [values.service] : ['groq', 'cloudflare'];
   if (values.service && services.length !== 1) throw new Error('--service is groq or cloudflare');
   const list = models(services, process.env);
@@ -115,6 +135,7 @@ async function main(): Promise<void> {
 
   if (values.review) return compareReviews(list);
   if (values.explain) return compareExplains(list);
+  if (values.draft) return compareDrafts(list);
 
   const dataset = sampleDataset();
   const unseen = dataset.merchants.filter((m) => !m.inDictionary);

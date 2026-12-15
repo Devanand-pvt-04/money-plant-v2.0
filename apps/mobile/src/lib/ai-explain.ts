@@ -6,6 +6,7 @@ import { aiEnabled } from './ai-settings';
 import { entryFeatures, flatten, listCategories, recategoriseHistory, type CategoryNode, type EntryFeatures } from './categories';
 import { editEntry, setCategoryForEntries } from './entries';
 import { createRule, updateRule } from './rules-store';
+import { waitForJob } from './ai-jobs';
 import { supabase } from './supabase';
 
 /** How long the phone waits for an answer before the payee simply stays as written (AI-0). */
@@ -62,44 +63,12 @@ export async function explainEntry(tx: LedgerTransaction, features: EntryFeature
   const { error } = await supabase.from('ai_jobs').insert({ id, kind: 'explain', payload: { item: aiItem(tx, features), categories } });
   if (error) return error.message.includes('ai_limit') ? { kind: 'limit' } : { kind: 'none' };
 
-  const answer = await waitForJob(id);
+  const answer = await waitForJob<ExplainAnswer>(id, WAIT_MS);
   if (!answer) return { kind: 'none' };
   const tree = flatten(await listCategories());
   const explanation: Explanation = { ...answer, category: answer.key ? ((categoryForKey(tree, answer.key) as CategoryNode | null) ?? null) : null };
   answered.set(tx.id, explanation);
   return { kind: 'answer', explanation };
-}
-
-type JobRow = { status: string; result: ExplainAnswer | null };
-
-async function readJob(id: string): Promise<JobRow | null> {
-  const { data, error } = await supabase.from('ai_jobs').select('status, result').eq('id', id).maybeSingle();
-  return error ? null : (data as JobRow | null);
-}
-
-function waitForJob(id: string): Promise<ExplainAnswer | null> {
-  return new Promise((resolve) => {
-    let finished = false;
-    const finish = (row: JobRow | null) => {
-      if (finished || !row || row.status === 'queued' || row.status === 'running') return;
-      finished = true;
-      clearTimeout(timer);
-      clearInterval(poll);
-      void supabase.removeChannel(channel);
-      resolve(row.status === 'done' ? row.result : null);
-    };
-    const channel = supabase
-      .channel(`ai-explain:${id}`)
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'ai_jobs', filter: `id=eq.${id}` }, (change) => finish(change.new as JobRow))
-      .subscribe();
-    // Realtime can miss an update while it connects; a slow look every 5 seconds catches it.
-    const poll = setInterval(() => void readJob(id).then(finish), 5_000);
-    const timer = setTimeout(() => {
-      void readJob(id).then((row) => {
-        if (!finished) finish(row && (row.status === 'done' || row.status === 'failed') ? row : { status: 'failed', result: null });
-      });
-    }, WAIT_MS);
-  });
 }
 
 /**

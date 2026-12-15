@@ -3,7 +3,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(15);
+select plan(21);
 
 set local session_replication_role = replica;
 insert into auth.users (id, email, aud, role) values
@@ -83,6 +83,37 @@ select results_eq(
 select is(
   (select count(*)::int from ai_jobs where kind = 'explain' and status = 'queued'),
   0, 'the explain is running');
+
+-- ---- AI-1 drafts (decision 0051) ----
+
+select is(has_function_privilege('authenticated', 'public.forget_typed_ai_jobs()', 'execute'), false, 'a signed-in user cannot run the clean-up');
+
+select pg_temp.act_as('aaaaaaaa-0000-4000-8000-000000000001');
+insert into ai_jobs (id, kind, payload) select gen_random_uuid(), 'draft_entry', '{"line":"450 lunch"}'::jsonb from generate_series(1, 30);
+select throws_ok(
+  $$insert into ai_jobs (id, kind) values (gen_random_uuid(), 'draft_entry')$$,
+  'P0001', 'ai_limit', 'the 31st typed line in a day is refused');
+reset role;
+select set_config('request.jwt.claims', '', true);
+
+delete from ai_jobs;
+insert into ai_jobs (id, user_id, kind, payload, created_at) values
+  ('a9000000-0000-4000-8000-000000000011', 'aaaaaaaa-0000-4000-8000-000000000001', 'categorise', '{}', now() - interval '3 minutes'),
+  ('a9000000-0000-4000-8000-000000000012', 'aaaaaaaa-0000-4000-8000-000000000001', 'draft_entry', '{"line":"450 lunch"}', now() - interval '1 minute'),
+  ('a9000000-0000-4000-8000-000000000013', 'aaaaaaaa-0000-4000-8000-000000000001', 'draft_entry', '{"line":"old"}', now() - interval '5 minutes');
+insert into ai_jobs (id, user_id, kind, payload, result, status, attempts, created_at, finished_at) values
+  ('a9000000-0000-4000-8000-000000000014', 'aaaaaaaa-0000-4000-8000-000000000001', 'draft_entry', '{"line":"typed"}', '{"amount":"450"}', 'done', 1, now() - interval '61 minutes', now() - interval '60 minutes');
+
+select results_eq(
+  $$select id from claim_ai_jobs(1, array['categorise', 'draft_entry'])$$,
+  $$values ('a9000000-0000-4000-8000-000000000012'::uuid)$$,
+  'a draft someone is waiting on is handed out before older categorise jobs');
+select is((select error from ai_jobs where id = 'a9000000-0000-4000-8000-000000000013'), 'expired', 'a draft nobody claimed in 2 minutes is dropped');
+select results_eq(
+  $$select payload is null, result is null from ai_jobs where id = 'a9000000-0000-4000-8000-000000000014'$$,
+  $$values (true, true)$$,
+  'what was typed, and its answer, are cleared after an hour');
+select is((select payload is not null from ai_jobs where id = 'a9000000-0000-4000-8000-000000000011'), true, 'other jobs keep their payload');
 
 select * from finish();
 rollback;
