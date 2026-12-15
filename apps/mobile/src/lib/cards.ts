@@ -10,6 +10,7 @@ import {
   lastStatementDate,
   nextStatementDate,
   paise,
+  RECONCILE_TOLERANCE,
   startOfDate,
   statementDateFor,
   statementEnd,
@@ -19,11 +20,12 @@ import {
   type Paise,
 } from '@money-plant/core';
 import { accounts, balanceAnchors, postings, sources, transactions, type LocalAccount } from '@money-plant/db-schema';
-import { cardBalance, digitsMatch, institutionBank } from '@money-plant/matcher';
+import { cardBalance, digitsMatch, institutionBank, type LedgerTransaction } from '@money-plant/matcher';
 import type { ParsedCardStatement } from '@money-plant/parser';
 import { getDb } from './db';
 import { notifyLedgerChange } from './events';
-import { getBalanceRef, rebaseOpening, setBalanceRef } from './ledger-store';
+import { kvGet, kvSet } from './kv';
+import { getBalanceRef, rebaseOpening, setBalanceRef, systemAccountId, writeTransaction } from './ledger-store';
 import type { AccountBalance } from './ledger';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -110,6 +112,102 @@ export async function setCreditLimit(accountId: string, limit: Paise | null, fro
   }
   rebaseOpening(db, accountId);
   notifyLedgerChange();
+}
+
+/**
+ * Decision 0024, choice 2: one entry for money the ledger missed, so the
+ * account matches what the bank or card says. Money out on a card is
+ * "Unrecorded card spending" and counts in budgets as uncategorised.
+ * `gap` is the bank's balance minus the ledger's, in the account's currency:
+ * negative means money out.
+ */
+export async function recordUnrecorded(accountId: string, gap: Paise, occurredAt: string): Promise<void> {
+  if (gap === 0) return;
+  const db = await getDb();
+  const account = db.select().from(accounts).where(eq(accounts.id, accountId)).get();
+  if (!account) throw new Error('Account not found');
+  const out = gap < 0;
+  const other = await systemAccountId(out ? 'uncategorised_expense' : 'uncategorised_income');
+  const counterparty = out ? (account.type === 'credit_card' ? 'Unrecorded card spending' : 'Unrecorded spending') : 'Unrecorded money in';
+  const amount = paise(Math.abs(gap));
+  const tx: LedgerTransaction = {
+    id: Crypto.randomUUID(),
+    occurredAt,
+    counterparty,
+    kind: out ? 'expense' : 'income',
+    status: 'confirmed',
+    confidence: 1,
+    reviewReason: null,
+    categoryReason: null,
+    categoryRuleId: null,
+    userSetFields: [],
+    note: null,
+    postings: [
+      { id: Crypto.randomUUID(), accountId, amount: gap },
+      { id: Crypto.randomUUID(), accountId: other, amount: paise(-gap) },
+    ],
+    sources: [
+      {
+        id: Crypto.randomUUID(),
+        kind: 'manual',
+        sender: null,
+        externalRef: null,
+        fingerprint: `balance-gap|${accountId}|${occurredAt}|${gap}`,
+        parsedFields: { direction: out ? 'debit' : 'credit', amount, counterparty, balanceGap: true },
+        receivedAt: new Date().toISOString(),
+        confidence: 1,
+        rawText: null,
+      },
+    ],
+  };
+  writeTransaction(db, tx);
+  rebaseOpening(db, accountId);
+  notifyLedgerChange();
+}
+
+/** A credit card that shows money in its favour without any balance from the card to back it. */
+export interface CardInCredit {
+  balance: AccountBalance;
+  /** The latest payment into the card: unrecorded spending happened before it. */
+  paidAt: string | null;
+}
+
+const ACCEPTED = (accountId: string) => `cards.inCredit.${accountId}`;
+
+/**
+ * Decision 0024: a bill payment that takes a card above zero usually means
+ * spends the app never saw. Cards whose own SMS check the balance are left
+ * to the gap check; one the user said really is in credit stays quiet until
+ * its balance changes.
+ */
+export async function cardsInCredit(balances: readonly AccountBalance[]): Promise<CardInCredit[]> {
+  const cards = balances.filter((b) => b.account.type === 'credit_card' && b.balance > RECONCILE_TOLERANCE && !b.reconciliation);
+  if (cards.length === 0) return [];
+  const db = await getDb();
+  const result: CardInCredit[] = [];
+  for (const card of cards) {
+    if ((await kvGet(ACCEPTED(card.account.id))) === String(card.balance)) continue;
+    const paid = db
+      .select({ occurredAt: transactions.occurredAt })
+      .from(postings)
+      .innerJoin(transactions, eq(transactions.id, postings.transactionId))
+      .where(and(eq(postings.accountId, card.account.id), isNull(transactions.deletedAt), sql`${postings.amountPaise} > 0`))
+      .orderBy(sql`${transactions.occurredAt} desc`)
+      .get();
+    result.push({ balance: card, paidAt: paid?.occurredAt ?? null });
+  }
+  return result;
+}
+
+/** "The card really is in credit": not asked again until its balance changes. */
+export async function acceptCardCredit(card: AccountBalance): Promise<void> {
+  await kvSet(ACCEPTED(card.account.id), String(card.balance));
+  notifyLedgerChange();
+}
+
+/** Unrecorded spending happened before the payment that showed it up. */
+export function beforePayment(paidAt: string | null): string {
+  return new Date((paidAt ? Date.parse(paidAt) : Date.now()) - 1000).toISOString();
 }
 
 /** Decision 0024: what the latest bill says, and how this cycle is going. Amounts are in the card's currency. */

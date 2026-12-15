@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Feather from '@expo/vector-icons/Feather';
-import { REVIEW_REASON_LABELS } from '@money-plant/matcher';
+import { REVIEW_REASON_LABELS, type RecurringPayment } from '@money-plant/matcher';
 import { describePattern, shouldOfferAutoConfirm, shouldOfferPause, widenedPattern, type PatternMatch, type Rule } from '@money-plant/categoriser';
 import { SwipeRow } from '@/components/swipe-row';
 import { Button, Initial, MoneyCard, ProgressBar, figures, radius, useColors, makeStyles } from '@/components/ui';
@@ -13,18 +13,27 @@ import { displayAmount, transactionTitle } from '@/components/transaction-item';
 import { whyLabel } from '@/components/why';
 import { useCategoryChange } from '@/components/use-category-change';
 import { QuestionsPanel, questionCount, type PauseOffer, type Proposal } from '@/components/review-rows';
+import { cardsInCredit, gapIsDue, type CardInCredit } from '@/lib/cards';
 import { categoryNames } from '@/lib/categories';
 import { askedAtRight, confirmEntries, confirmEntry, keptAtMisses } from '@/lib/entries';
 import { homeCurrency } from '@/lib/home-currency';
 import { homeConverter } from '@/lib/home-money';
-import { deleteTransaction, listAccountBalances, listPending, type TransactionRow } from '@/lib/ledger';
+import { deleteTransaction, listAccountBalances, listPending, type AccountBalance, type TransactionRow } from '@/lib/ledger';
+import { listRecurring } from '@/lib/recurring';
 import { listRules } from '@/lib/rules-store';
 import { captureQuestions, type CaptureQuestions } from '@/lib/senders';
 import { itemGuesses, linkEntry, type ItemGuess } from '@/lib/shared';
 import { useLedger } from '@/lib/use-ledger';
 
 async function load() {
-  const [pending, balances, rules, names, questions] = await Promise.all([listPending(), listAccountBalances(), listRules(), categoryNames(), captureQuestions()]);
+  const [pending, balances, rules, names, questions, recurring] = await Promise.all([
+    listPending(),
+    listAccountBalances(),
+    listRules(),
+    categoryNames(),
+    captureQuestions(),
+    listRecurring(),
+  ]);
   const accountById = new Map(balances.map((b) => [b.account.id, b.account]));
   // A pattern's amounts are in its account's currency, or the home currency when it has none.
   const describe = (match: PatternMatch) => {
@@ -56,8 +65,12 @@ async function load() {
   const homeAmounts = new Map(pending.map((r) => [r.tx.id, Math.abs(converter.toHome(r.legs[0]?.amount ?? 0, r.legs[0]?.currency, r.tx.occurredAt) ?? 0)]));
   // IOU-4: entries that are probably the user's side of a shared item.
   const guesses = await itemGuesses(pending.map((r) => r.tx)).catch(() => new Map<string, ItemGuess>());
-  // Balance gaps and cards in credit (accounts and cards) and recurring suggestions join with their pieces.
-  return { pending, homeAmounts, proposals, pauses, trusts, questions, guesses };
+  // LED-7 and decision 0024: balances that don't match the bank or card, and cards in credit.
+  const gaps = balances.filter((b) => gapIsDue(b));
+  const inCredit = await cardsInCredit(balances).catch(() => [] as CardInCredit[]);
+  // REC-1: payments on a steady schedule, waiting for a yes or no.
+  const suggested = recurring.filter((r) => r.status === 'proposed');
+  return { pending, homeAmounts, gaps, inCredit, proposals, pauses, trusts, suggested, questions, guesses };
 }
 
 /** The question for an entry that is probably the user's side of an item (decision 0026). */
@@ -139,9 +152,12 @@ export default function Review() {
   const { data } = useLedger(load, {
     pending: [] as TransactionRow[],
     homeAmounts: new Map<string, number>(),
+    gaps: [] as AccountBalance[],
+    inCredit: [] as CardInCredit[],
     proposals: [] as Proposal[],
     pauses: [] as PauseOffer[],
     trusts: [] as PauseOffer[],
+    suggested: [] as RecurringPayment[],
     questions: { senders: [] } as CaptureQuestions,
     guesses: new Map<string, ItemGuess>(),
   });
