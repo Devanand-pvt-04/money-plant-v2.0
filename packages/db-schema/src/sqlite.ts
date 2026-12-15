@@ -364,6 +364,8 @@ export const holdings = sqliteTable(
     symbol: text('symbol'),
     /** 0 when cost_paise is the statement's value standing in for a cost the user hasn't added (NW-5). */
     costKnown: integer('cost_known').notNull().default(1),
+    /** 1 when the user set the SIP day and amount, or stopped the SIP: a later CAS keeps it (decision 0054). */
+    sipUserSet: integer('sip_user_set').notNull().default(0),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at'),
     deletedAt: text('deleted_at'),
@@ -371,6 +373,30 @@ export const holdings = sqliteTable(
     rev: integer('rev').notNull().default(0),
   },
   (table) => [index('holdings_account_idx').on(table.accountId), index('holdings_dirty_idx').on(table.dirty)],
+);
+
+/**
+ * Decision 0054: what the user confirmed about one SIP payment into a fund
+ * after its CAS: the NAV day it was priced at and, optionally, the exact
+ * units allotted. One row per entry; the id is derived from the entry's.
+ */
+export const sipConfirmations = sqliteTable(
+  'sip_confirmations',
+  {
+    id: text('id').primaryKey(),
+    transactionId: text('transaction_id').notNull(),
+    accountId: text('account_id').notNull(),
+    /** "2026-12-16". */
+    navDate: text('nav_date').notNull(),
+    /** 12.3410 units is 123410; null when only the NAV day was confirmed. */
+    unitsE4: integer('units_e4'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at'),
+    deletedAt: text('deleted_at'),
+    dirty: integer('dirty').notNull().default(1),
+    rev: integer('rev').notNull().default(0),
+  },
+  (table) => [index('sip_confirmations_account_idx').on(table.accountId), index('sip_confirmations_dirty_idx').on(table.dirty)],
 );
 
 /** Local only, never synced: the latest AMFI NAV per scheme code, fetched once a day. */
@@ -572,6 +598,7 @@ export type LocalAccountType = typeof accountTypes.$inferSelect;
 export type LocalRule = typeof rules.$inferSelect;
 export type LocalBudget = typeof budgets.$inferSelect;
 export type LocalBudgetCarry = typeof budgetCarries.$inferSelect;
+export type LocalSipConfirmation = typeof sipConfirmations.$inferSelect;
 export type LocalTransaction = typeof transactions.$inferSelect;
 export type LocalPosting = typeof postings.$inferSelect;
 export type LocalSource = typeof sources.$inferSelect;
@@ -1034,4 +1061,20 @@ export const LOCAL_MIGRATIONS: readonly string[] = [
   `ALTER TABLE budget_carries ADD COLUMN spread_months INTEGER;
   ALTER TABLE budget_carries ADD COLUMN stopped_from TEXT;
   ALTER TABLE budget_carries ADD COLUMN continues_id TEXT;`,
+  // Decision 0054: a SIP the user set, and SIP orders they confirmed.
+  `ALTER TABLE holdings ADD COLUMN sip_user_set INTEGER NOT NULL DEFAULT 0;
+  CREATE TABLE sip_confirmations (
+    id TEXT PRIMARY KEY NOT NULL,
+    transaction_id TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    nav_date TEXT NOT NULL,
+    units_e4 INTEGER,
+    created_at TEXT NOT NULL,
+    updated_at TEXT,
+    deleted_at TEXT,
+    dirty INTEGER NOT NULL DEFAULT 1,
+    rev INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX sip_confirmations_account_idx ON sip_confirmations (account_id);
+  CREATE INDEX sip_confirmations_dirty_idx ON sip_confirmations (dirty);`,
 ];

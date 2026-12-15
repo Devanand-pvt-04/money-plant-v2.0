@@ -10,6 +10,7 @@ import type {
   LocalRecurring,
   LocalDeposit,
   LocalHolding,
+  LocalSipConfirmation,
   HoldingKind,
   LocalRule,
   LocalSharedItem,
@@ -812,6 +813,7 @@ export interface RemoteHolding {
   kind: HoldingKind;
   symbol: string | null;
   cost_known: boolean;
+  sip_user_set: boolean;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
@@ -836,6 +838,7 @@ export function toRemoteHolding(row: LocalHolding): Omit<RemoteHolding, 'user_id
     kind: row.kind,
     symbol: row.symbol,
     cost_known: row.costKnown === 1,
+    sip_user_set: row.sipUserSet === 1,
     created_at: row.createdAt,
     deleted_at: row.deletedAt,
   };
@@ -861,6 +864,7 @@ export function fromRemoteHolding(row: RemoteHolding): LocalHolding {
     kind: row.kind ?? 'fund',
     symbol: row.symbol ?? null,
     costKnown: row.cost_known === false ? 0 : 1,
+    sipUserSet: row.sip_user_set === true ? 1 : 0,
     createdAt: iso(row.created_at),
     updatedAt: row.updated_at,
     deletedAt: row.deleted_at,
@@ -923,4 +927,44 @@ export interface RemoteMyIdentifier {
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
+}
+
+/** Decision 0054: a row of public.sip_confirmations. */
+export interface RemoteSipConfirmation {
+  id: string;
+  user_id: string;
+  transaction_id: string;
+  account_id: string;
+  nav_date: string;
+  units_e4: number | null;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+}
+
+export function toRemoteSipConfirmation(row: LocalSipConfirmation): Omit<RemoteSipConfirmation, 'user_id' | 'updated_at'> {
+  return {
+    id: row.id,
+    transaction_id: row.transactionId,
+    account_id: row.accountId,
+    nav_date: row.navDate,
+    units_e4: row.unitsE4,
+    created_at: row.createdAt,
+    deleted_at: row.deletedAt,
+  };
+}
+
+export function fromRemoteSipConfirmation(row: RemoteSipConfirmation): LocalSipConfirmation {
+  return {
+    id: row.id,
+    transactionId: row.transaction_id,
+    accountId: row.account_id,
+    navDate: row.nav_date,
+    unitsE4: row.units_e4 === null ? null : Number(row.units_e4),
+    createdAt: iso(row.created_at),
+    updatedAt: row.updated_at,
+    deletedAt: row.deleted_at,
+    dirty: 0,
+    rev: 0,
+  };
 }

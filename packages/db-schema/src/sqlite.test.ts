@@ -14,6 +14,7 @@ const SYNCED: Record<string, SQLiteTable> = {
   recurring: schema.recurring,
   deposits: schema.deposits,
   holdings: schema.holdings,
+  sipConfirmations: schema.sipConfirmations,
   sharedItems: schema.sharedItems,
   itemLinks: schema.itemLinks,
   personIdentifiers: schema.personIdentifiers,

@@ -19,7 +19,7 @@ import {
   type CasTransaction,
   type NavPoint,
 } from './fund';
-import { navFrom, ordersTotal, sipOrder, type NavLag, type SipOrder } from './sip-order';
+import { navFrom, ordersTotal, sipOrder, type NavLag, type OrderConfirmation, type SipOrder } from './sip-order';
 import { paise, type Paise } from './money';
 
 /** One scheme from a CAS, ready to show and save. */
@@ -36,7 +36,8 @@ export interface CasHolding {
   navDate: DateKey | null;
   value: Paise;
   asOf: DateKey;
-  sip: { amount: Paise; day: number } | null;
+  /** `on` is the last SIP's NAV day on the statement; `day` its day of the month until the import finds the debit. */
+  sip: { amount: Paise; day: number; on: DateKey } | null;
   flows: ReturnType<typeof casFlows>;
   /** The statement's transactions for the scheme, kept for its chart and history. */
   transactions: CasTransaction[];
@@ -129,6 +130,8 @@ export interface OrderInputs {
   /** The first NAV published on or after a day, keyed by that day (navFrom). */
   published: ReadonlyMap<string, NavPoint>;
   today: DateKey;
+  /** What the user confirmed, by the paying entry's id (decision 0054). A NAV day given is looked up in `published` under that day. */
+  confirmations?: ReadonlyMap<string, OrderConfirmation>;
 }
 
 /**
@@ -143,7 +146,7 @@ export interface OrderInputs {
 export function holdingValue(
   holding: HoldingRow,
   latest: ReadonlyMap<string, { navE4: number; date: DateKey }>,
-  flows: readonly { on: DateKey; amount: Paise }[],
+  flows: readonly { id?: string; on: DateKey; amount: Paise }[],
   balance: Paise | undefined,
   orders?: OrderInputs,
 ): FundValue {
@@ -156,8 +159,9 @@ export function holdingValue(
   for (const flow of [...flows].sort((a, b) => a.on.localeCompare(b.on))) {
     if (flow.on <= holding.asOf || flow.amount <= 0) continue;
     if (orders) {
-      const published = orders.published.get(navFrom(flow.on, orders.lag)) ?? null;
-      list.push(sipOrder(flow, orders.lag, published, orders.today, statementNav, nav));
+      const confirmation = (flow.id && orders.confirmations?.get(flow.id)) || null;
+      const published = orders.published.get(confirmation ? confirmation.navDate : navFrom(flow.on, orders.lag)) ?? null;
+      list.push(sipOrder(flow, orders.lag, published, orders.today, statementNav, nav, confirmation));
     } else {
       const navE4 = navOn(flow.on, statementNav, nav);
       if (navE4 === null) continue;
