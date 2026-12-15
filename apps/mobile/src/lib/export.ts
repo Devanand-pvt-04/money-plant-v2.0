@@ -1,7 +1,8 @@
 import { asc, isNull } from 'drizzle-orm';
 import { ACCOUNT_TYPE_LABELS, dateKey, DEFAULT_CURRENCY, minorDecimal, toCsv, type AccountType } from '@money-plant/core';
-import { accountTypes, accounts, postings, recurring, transactions } from '@money-plant/db-schema';
+import { accountTypes, accounts, budgets, postings, recurring, transactions } from '@money-plant/db-schema';
 import { getDb } from './db';
+import { homeCurrency } from './home-currency';
 import { saveCsvFiles } from './save-csv';
 import { itemTitle, listItems, statusText } from './shared';
 
@@ -22,8 +23,8 @@ const localTime = (iso: string) => {
  * example Downloads). Entries come one row each, readable in a spreadsheet;
  * postings.csv has every leg of every entry, so the ledger can be rebuilt
  * exactly. SMS text is never written: only the fields the app read from it.
- * Every amount sits next to its own currency. Budgets join as they move
- * over from v1.
+ * Every amount sits next to its own currency; budgets are in the home
+ * currency (decision 0017).
  * Returns null when the user closes the folder picker. The web build saves
  * one zip file instead (save-csv.web.ts).
  */
@@ -37,6 +38,7 @@ async function buildFiles(): Promise<[string, string][]> {
   const typeRows = db.select().from(accountTypes).where(isNull(accountTypes.deletedAt)).all();
   const txRows = db.select().from(transactions).where(isNull(transactions.deletedAt)).orderBy(asc(transactions.occurredAt)).all();
   const postingRows = db.select().from(postings).all();
+  const budgetRows = db.select().from(budgets).where(isNull(budgets.deletedAt)).all();
   const recurringRows = db.select().from(recurring).where(isNull(recurring.deletedAt)).all();
   const items = await listItems();
 
@@ -95,6 +97,11 @@ async function buildFiles(): Promise<[string, string][]> {
       a.id,
     ]);
 
+  const home = homeCurrency();
+  const budgetsCsv = budgetRows
+    .filter((b) => b.limitPaise !== null)
+    .map((b) => [b.month ?? 'Every month', b.categoryAccountId ? categoryPath(b.categoryAccountId) : 'Overall', minorDecimal(b.limitPaise!, home), home]);
+
   const recurringCsv = recurringRows.map((r) => [
     r.name,
     minorDecimal(r.amountPaise, r.currency),
@@ -122,6 +129,7 @@ async function buildFiles(): Promise<[string, string][]> {
     ['entries', toCsv(['Date', 'Time', 'Kind', 'Payee', 'Amount', 'Currency', 'From', 'To', 'Category', 'Person', 'Note', 'Status', 'Entry ID'], entries)],
     ['postings', toCsv(['Entry ID', 'When', 'Account ID', 'Account', 'Amount', 'Currency'], postingsCsv)],
     ['accounts', toCsv(['Type', 'Name', 'Bank', 'Last 4', 'Opening balance', 'Currency', 'ID'], accountsCsv)],
+    ['budgets', toCsv(['Month', 'Category', 'Limit', 'Currency'], budgetsCsv)],
     ['recurring', toCsv(['Name', 'Amount', 'Currency', 'Every', 'Next due', 'Paid from', 'Category', 'Status', 'Payee'], recurringCsv)],
     ['shared', toCsv(['Date', 'Person', 'What', 'Direction', 'Amount', 'Currency', 'Reason', 'Status'], itemsCsv)],
   ];
