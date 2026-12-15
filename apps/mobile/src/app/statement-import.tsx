@@ -155,6 +155,7 @@ export default function StatementImport() {
           visible={picking}
           title="Statement for"
           accounts={preview.targets}
+          canCreate={false}
           onPick={(b) => {
             setTarget({ id: b.account.id, label: accountLabel(b.account), currency: b.account.currency });
             setPicking(false);
