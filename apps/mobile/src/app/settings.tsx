@@ -1,7 +1,6 @@
 import { type ComponentProps, useEffect, useState } from 'react';
 import { Linking, Platform, Pressable, ScrollView, Switch, Text, View } from 'react-native';
 import { router, type Href } from 'expo-router';
-import * as Updates from 'expo-updates';
 import Feather from '@expo/vector-icons/Feather';
 import { Avatar, useMe } from '@/components/avatar';
 import { Card, SectionTitle, makeStyles, useColors } from '@/components/ui';
@@ -10,6 +9,7 @@ import { lockAvailable, lockEnabled, setLockEnabled, unlock } from '@/lib/lock';
 import { hideInRecents, setHideInRecents } from '@/lib/privacy';
 import { setRoundSummaries, useRoundSummaries } from '@/lib/rounding';
 import { signOut } from '@/lib/session';
+import { fetchLatestUpdate, restartToUpdate, runningVersion, updatesOn, type UpdateCheck } from '@/lib/updates';
 import { setThemePreference, useThemePreference, type ThemePreference } from '@/lib/theme';
 import { DELETE_ACCOUNT_URL, PRIVACY_POLICY_URL } from '@/lib/web-app';
 import { setWidgetAmountsShown, widgetAmountsShown } from '@/lib/widget-settings';
@@ -188,19 +188,47 @@ export default function Settings() {
 
       <SectionTitle>Version</SectionTitle>
       <Card style={styles.card}>
-        <View style={styles.row}>
-          <Feather name="info" size={18} color={colors.muted} />
-          <Text style={[styles.meta, styles.grow]}>
-            Money Plant {Updates.runtimeVersion ?? 'development build'}
-            {Updates.updateId ? ` · update ${Updates.updateId.slice(0, 8)}` : ''}
-          </Text>
-        </View>
+        <UpdateRow />
       </Card>
 
       <Pressable accessibilityRole="button" onPress={() => void signOut()} style={({ pressed }) => [styles.signOut, pressed && styles.pressed]}>
         <Text style={styles.signOutText}>Sign out</Text>
       </Pressable>
     </ScrollView>
+  );
+}
+
+const CHECK_TEXT: Record<UpdateCheck | 'checking', string> = {
+  checking: 'Checking…',
+  ready: 'Downloaded. Tap to restart on it',
+  latest: 'This is the latest version',
+  off: 'Updates are off in this build',
+  failed: "Couldn't check. Are you online?",
+};
+
+/** What version is running and when it was last updated, and a check for a newer update on tap. */
+function UpdateRow() {
+  const colors = useColors();
+  const styles = useStyles();
+  const [state, setState] = useState<UpdateCheck | 'checking' | null>(null);
+  async function check() {
+    if (state === 'ready') return void restartToUpdate().catch(() => setState('failed'));
+    setState('checking');
+    setState(await fetchLatestUpdate(true));
+  }
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={() => void check()}
+      disabled={!updatesOn || state === 'checking'}
+      style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+    >
+      <Feather name="refresh-cw" size={18} color={colors.muted} />
+      <View style={styles.grow}>
+        <Text style={styles.name}>{state === 'ready' ? 'Restart to update' : 'Check for updates'}</Text>
+        <Text style={styles.meta}>{state ? CHECK_TEXT[state] : runningVersion()}</Text>
+      </View>
+    </Pressable>
   );
 }
 

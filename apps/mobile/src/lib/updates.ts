@@ -1,11 +1,12 @@
 import * as Updates from 'expo-updates';
+import { formatDay, formatTime } from '@/components/format';
 import { noteRestart } from './restart-log';
 import { restartScreenColor } from './theme';
 
 /** Over-the-air updates only run in release builds that have expo-updates turned on. */
 export const updatesOn = Updates.isEnabled && !__DEV__;
 
-/** A check on opening or returning to the app at most this often. */
+/** A check on opening or returning to the app at most this often; Settings always checks. */
 const CHECK_EVERY_MS = 15 * 60_000;
 let lastCheck = 0;
 let running: Promise<UpdateCheck> | null = null;
@@ -43,4 +44,16 @@ export function restartToUpdate(): Promise<void> {
   noteRestart('update');
   // The reload screen is white unless told otherwise.
   return Updates.reloadAsync({ reloadScreenOptions: { backgroundColor: restartScreenColor(), fade: true, spinner: { enabled: false } } });
+}
+
+/** What is running, for Settings: "2.0.7 · production · updated Mon, 15 Dec, 10:30 am". */
+export function runningVersion(): string {
+  const parts = [Updates.runtimeVersion ?? 'development build'];
+  if (Updates.channel) parts.push(Updates.channel);
+  if (Updates.isEmbeddedLaunch || !Updates.createdAt) parts.push('as installed');
+  else {
+    const at = Updates.createdAt.toISOString();
+    parts.push(`updated ${formatDay(at)}, ${formatTime(at)}`);
+  }
+  return parts.join(' · ');
 }
