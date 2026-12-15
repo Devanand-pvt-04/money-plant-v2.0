@@ -16,6 +16,7 @@ import { QuestionsPanel, questionCount, type PauseOffer, type Proposal } from '@
 import { cardsInCredit, gapIsDue, type CardInCredit } from '@/lib/cards';
 import { categoryNames } from '@/lib/categories';
 import { askedAtRight, confirmEntries, confirmEntry, keptAtMisses } from '@/lib/entries';
+import { useReviewTimer } from '@/lib/health';
 import { homeCurrency } from '@/lib/home-currency';
 import { homeConverter } from '@/lib/home-money';
 import { deleteTransaction, listAccountBalances, listPending, type AccountBalance, type TransactionRow } from '@/lib/ledger';
@@ -149,6 +150,7 @@ export default function Review() {
   const colors = useColors();
   const styles = useStyles();
   const insets = useSafeAreaInsets();
+  useReviewTimer();
   const { data } = useLedger(load, {
     pending: [] as TransactionRow[],
     homeAmounts: new Map<string, number>(),

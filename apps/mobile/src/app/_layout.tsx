@@ -152,6 +152,7 @@ export default function RootLayout() {
           <Stack.Screen name="settings" options={headed('Settings')} />
           <Stack.Screen name="profile" options={headed('Profile')} />
           <Stack.Screen name="data" options={headed('Your data')} />
+          <Stack.Screen name="health" options={headed('Health')} />
           <Stack.Screen name="categories" options={headed('Categories')} />
           <Stack.Screen name="category/[id]" options={headed('Category')} />
           <Stack.Screen name="review" options={headed('Review')} />

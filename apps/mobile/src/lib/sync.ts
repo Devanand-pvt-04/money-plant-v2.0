@@ -116,6 +116,11 @@ async function pushAccounts(): Promise<number> {
   return dirty.length;
 }
 
+/** HOME-3: changed entries the server refused, waiting on this phone until they're edited. */
+export async function countSetAside(): Promise<number> {
+  return Object.keys(await readSetAside()).length;
+}
+
 async function readSetAside(): Promise<Record<string, number>> {
   try {
     const parsed: unknown = JSON.parse((await kvGet(SET_ASIDE_KEY)) ?? '{}');
