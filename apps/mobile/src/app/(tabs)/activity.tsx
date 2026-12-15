@@ -1,13 +1,31 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, RefreshControl, SectionList, StyleSheet, Text, TextInput, View } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
-import { addDays, addMonths, currencyInfo, monthBounds, monthOf, startOfDate, type CurrencyCode, type DateKey, type MonthKey } from '@money-plant/core';
+import {
+  addDays,
+  addMonths,
+  answerAsk,
+  askRange,
+  currencyInfo,
+  dateKey,
+  monthBounds,
+  monthOf,
+  startOfDate,
+  type AskItem,
+  type AskQuery,
+  type CurrencyCode,
+  type DateKey,
+  type MonthKey,
+} from '@money-plant/core';
+import { AnswerCard, AskBox } from '@/components/ask-card';
 import { FilterSheet, NO_FILTERS, activeChips, passes, type ActivityFilters, type FilterContext } from '@/components/activity-filters';
 import { formatAmount, formatDay, formatMonth, formatSummary } from '@/components/format';
+import { useAiOn } from '@/components/explain-card';
 import { OfflineNote } from '@/components/offline-note';
 import { TransactionItem, transactionTitle } from '@/components/transaction-item';
 import { Card, Chip, Chips, figures, makeStyles, radius, useColors } from '@/components/ui';
 import { useAiWaiting } from '@/lib/ai-categorise';
+import { askMoney, type Asked } from '@/lib/ask-money';
 import { flatten, listCategories, type CategoryNode } from '@/lib/categories';
 import { homeConverter } from '@/lib/home-money';
 import { listAccountBalances, listTransactions, type AccountBalance, type TransactionRow } from '@/lib/ledger';
@@ -143,6 +161,31 @@ function byDay(rows: readonly TransactionRow[], data: Pick<Loaded, 'homes' | 'no
   return sections.map((section) => ({ ...section, ...flows(section.data, data) }));
 }
 
+/** The entries a question reads: its dates, or the last 12 months (AI-2). */
+function askLoadRange(query: AskQuery, today: DateKey): Range {
+  const { from, to } = askRange(query, today);
+  return { from: startOfDate(from).toISOString(), to: startOfDate(addDays(to, 1)).toISOString() };
+}
+
+/** An entry as a question's answer reads it, in the home currency (AI-2). */
+function askItem(row: TransactionRow, data: Pick<Loaded, 'homes' | 'notSpending' | 'context'>): AskItem {
+  const categoryId = row.category?.id ?? null;
+  return {
+    id: row.tx.id,
+    day: dateKey(new Date(row.tx.occurredAt)),
+    kind: row.tx.kind,
+    home: data.homes.get(row.tx.id) ?? null,
+    categoryId,
+    categoryParentId: categoryId ? (data.context.parents.get(categoryId) ?? null) : null,
+    categoryName: row.category?.name ?? '',
+    spending: !(categoryId && data.notSpending.has(categoryId)),
+    accountIds: row.tx.postings.map((p) => p.accountId),
+    ownAccountId: row.legs[0]?.accountId ?? null,
+    payee: transactionTitle(row),
+    note: row.tx.note ?? '',
+  };
+}
+
 type Quick = 'all' | 'expense' | 'income' | 'review';
 
 const QUICK: { key: Quick; label: string }[] = [
@@ -168,9 +211,14 @@ export default function Activity() {
   const [filtering, setFiltering] = useState(false);
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState('');
+  const [asked, setAsked] = useState<Asked | null>(null);
+  const [askBusy, setAskBusy] = useState(false);
+  const [focus, setFocus] = useState<string | null>(null);
+  const aiOn = useAiOn();
   const waiting = useAiWaiting();
   const [accounts, setAccounts] = useState<AccountBalance[]>([]);
-  const range = rangeOf(month, filters);
+  const today = dateKey(new Date());
+  const range = asked ? askLoadRange(asked.query, today) : rangeOf(month, filters);
   const { data, reload } = useLedger(
     () => load(range),
     {
@@ -185,7 +233,7 @@ export default function Activity() {
   );
   const { refresh, refreshing, syncError } = useSync();
   const thisMonth = monthOf(new Date());
-  const custom = filters.from !== null || filters.to !== null;
+  const custom = asked !== null || filters.from !== null || filters.to !== null;
 
   // useLedger reloads on focus and on ledger changes; another month or date range needs a reload too.
   useEffect(() => {
@@ -201,8 +249,39 @@ export default function Activity() {
   const count = (f: ActivityFilters) =>
     data.range && sameRange(rangeOf(month, f), data.range) ? data.rows.filter((row) => passes(row, f, data.context)).length : null;
 
+  // AI-2: a question's answer, worked out from the loaded entries; the list shows the entries behind it.
+  const answer = useMemo(() => (asked ? answerAsk(data.rows.map((row) => askItem(row, data)), asked.query, today) : null), [asked, data, today]);
+  const groupName = useMemo(() => {
+    const categories = new Map(flatten(data.tree).map((c) => [c.id, c.name]));
+    const accounts = new Map(data.rows.flatMap((row) => row.legs.map((leg) => [leg.accountId, leg.accountName] as const)));
+    return (key: string) => {
+      if (!asked) return key;
+      if (asked.query.groupBy === 'payee') return answer?.groups.find((g) => g.key === key)?.label ?? key;
+      return categories.get(key) ?? accounts.get(key) ?? asked.names.get(key) ?? '';
+    };
+  }, [asked, answer, data]);
+
+  const ask = async (question: string) => {
+    setAskBusy(true);
+    try {
+      const result = await askMoney(question);
+      setAsked(result);
+      setFocus(null);
+      setSearching(false);
+      setQuery('');
+    } catch {
+      // Reading the ledger failed: the question stays in the box to try again.
+    } finally {
+      setAskBusy(false);
+    }
+  };
+
   const { sections, totals, sources, toReview } = useMemo(() => {
     const q = query.trim().toLowerCase();
+    if (asked && answer) {
+      const ids = new Set(focus ? (answer.groups.find((g) => g.key === focus)?.ids ?? answer.ids) : answer.ids);
+      return { sections: byDay(data.rows.filter((row) => ids.has(row.tx.id)), data), totals: flows([], data), sources: null, toReview: 0 };
+    }
     const shown = data.rows.filter((row) => passes(row, filters, data.context) && matchesQuery(row, q));
     // The totals leave out the type filter: picking Spends narrows the list,
     // but money in keeps its total instead of reading zero.
@@ -213,7 +292,7 @@ export default function Activity() {
       sources: incomeSources(counted, data.homes),
       toReview: data.rows.filter((row) => row.tx.status === 'pending').length,
     };
-  }, [data, filters, query]);
+  }, [data, filters, query, asked, answer, focus]);
   const filterCount = activeChips(filters).length;
   // Spends, money in and to review have quick chips of their own; the other filters show as removable chips.
   const chips = activeChips(filters).filter((chip) => !('reviewOnly' in chip.clear) && !('kind' in chip.clear && (filters.kind === 'expense' || filters.kind === 'income')));
@@ -240,7 +319,7 @@ export default function Activity() {
             <View style={styles.monthRow}>
               {custom ? (
                 <Text style={[styles.month, styles.grow]} accessibilityRole="header">
-                  {dateLabel(filters)}
+                  {asked ? 'Your question' : dateLabel(filters)}
                 </Text>
               ) : (
                 <>
@@ -263,27 +342,51 @@ export default function Activity() {
                   </Pressable>
                 </>
               )}
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={searching ? 'Close search' : 'Search'}
-                accessibilityState={{ expanded: searching }}
-                onPress={() => {
-                  if (searching) setQuery('');
-                  setSearching(!searching);
-                }}
-                style={[styles.filterButton, searching && styles.filterOn]}
-              >
-                <Feather name={searching ? 'x' : 'search'} size={18} color={searching ? colors.onInk : colors.text} />
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={filterCount > 0 ? `Filters, ${filterCount} on` : 'Filters'}
-                onPress={() => setFiltering(true)}
-                style={[styles.filterButton, filterCount > 0 && styles.filterOn]}
-              >
-                <Feather name="sliders" size={18} color={filterCount > 0 ? colors.onInk : colors.text} />
-              </Pressable>
+              {!asked && (
+                <>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={searching ? 'Close search' : 'Search'}
+                    accessibilityState={{ expanded: searching }}
+                    onPress={() => {
+                      if (searching) setQuery('');
+                      setSearching(!searching);
+                    }}
+                    style={[styles.filterButton, searching && styles.filterOn]}
+                  >
+                    <Feather name={searching ? 'x' : 'search'} size={18} color={searching ? colors.onInk : colors.text} />
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={filterCount > 0 ? `Filters, ${filterCount} on` : 'Filters'}
+                    onPress={() => setFiltering(true)}
+                    style={[styles.filterButton, filterCount > 0 && styles.filterOn]}
+                  >
+                    <Feather name="sliders" size={18} color={filterCount > 0 ? colors.onInk : colors.text} />
+                  </Pressable>
+                </>
+              )}
             </View>
+            {asked && answer ? (
+              <AnswerCard
+                asked={asked}
+                answer={answer}
+                today={today}
+                focus={focus}
+                groupName={groupName}
+                onFocus={setFocus}
+                onChange={(next) => {
+                  setAsked({ ...asked, query: next });
+                  setFocus(null);
+                }}
+                onClose={() => {
+                  setAsked(null);
+                  setFocus(null);
+                }}
+              />
+            ) : (
+              !searching && <AskBox busy={askBusy} aiOn={aiOn} onAsk={(q) => void ask(q)} />
+            )}
             {searching && (
               <View style={styles.search}>
                 <Feather name="search" size={18} color={colors.muted} />
@@ -310,38 +413,42 @@ export default function Activity() {
                 </Text>
               </View>
             )}
-            <View style={styles.summary}>
-              <Total label="Spent" value={formatSummary(totals.moneyOut)} note={perDay !== null && totals.moneyOut > 0 ? `${formatSummary(perDay)} a day` : null} />
-              <Total label="Money in" value={formatSummary(totals.moneyIn)} color={totals.moneyIn > 0 ? colors.primary : undefined} note={sources} />
-            </View>
-            {totals.unpriced > 0 && (
-              <Text style={styles.note}>
-                {totals.unpriced} {totals.unpriced === 1 ? 'entry' : 'entries'} in another currency left out until the exchange rate loads.
-              </Text>
-            )}
-            <View style={styles.quick}>
-              <Chips>
-                {QUICK.map((chip) => (
-                  <Chip key={chip.key} label={chip.label} selected={quick === chip.key} onPress={() => pickQuick(chip.key)} />
-                ))}
-                {(toReview > 0 || quick === 'review') && <Chip label={`To review · ${toReview}`} selected={quick === 'review'} onPress={() => pickQuick('review')} warning />}
-              </Chips>
-            </View>
-            {chips.length > 0 && (
-              <View style={styles.chips}>
-                {chips.map((chip) => (
-                  <Pressable
-                    key={chip.label}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Remove filter ${chip.label}`}
-                    onPress={() => setFilters({ ...filters, ...chip.clear })}
-                    style={styles.chip}
-                  >
-                    <Text style={styles.chipText}>{chip.label}</Text>
-                    <Feather name="x" size={14} color={colors.primary} />
-                  </Pressable>
-                ))}
-              </View>
+            {!asked && (
+              <>
+                <View style={styles.summary}>
+                  <Total label="Spent" value={formatSummary(totals.moneyOut)} note={perDay !== null && totals.moneyOut > 0 ? `${formatSummary(perDay)} a day` : null} />
+                  <Total label="Money in" value={formatSummary(totals.moneyIn)} color={totals.moneyIn > 0 ? colors.primary : undefined} note={sources} />
+                </View>
+                {totals.unpriced > 0 && (
+                  <Text style={styles.note}>
+                    {totals.unpriced} {totals.unpriced === 1 ? 'entry' : 'entries'} in another currency left out until the exchange rate loads.
+                  </Text>
+                )}
+                <View style={styles.quick}>
+                  <Chips>
+                    {QUICK.map((chip) => (
+                      <Chip key={chip.key} label={chip.label} selected={quick === chip.key} onPress={() => pickQuick(chip.key)} />
+                    ))}
+                    {(toReview > 0 || quick === 'review') && <Chip label={`To review · ${toReview}`} selected={quick === 'review'} onPress={() => pickQuick('review')} warning />}
+                  </Chips>
+                </View>
+                {chips.length > 0 && (
+                  <View style={styles.chips}>
+                    {chips.map((chip) => (
+                      <Pressable
+                        key={chip.label}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Remove filter ${chip.label}`}
+                        onPress={() => setFilters({ ...filters, ...chip.clear })}
+                        style={styles.chip}
+                      >
+                        <Text style={styles.chipText}>{chip.label}</Text>
+                        <Feather name="x" size={14} color={colors.primary} />
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
+              </>
             )}
           </View>
         }
@@ -367,7 +474,7 @@ export default function Activity() {
           );
         }}
         ListEmptyComponent={
-          <Text style={styles.empty}>{query.trim() ? 'Nothing matches your search.' : filterCount > 0 ? 'Nothing matches these filters.' : 'No entries this month.'}</Text>
+          <Text style={styles.empty}>{asked ? 'No entries match this question.' : query.trim() ? 'Nothing matches your search.' : filterCount > 0 ? 'Nothing matches these filters.' : 'No entries this month.'}</Text>
         }
       />
       <FilterSheet

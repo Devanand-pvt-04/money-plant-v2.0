@@ -52,7 +52,7 @@ describe('runOnce', () => {
     const lines: string[] = [];
     const summary = await runOnce(queue, model(() => ({ results: [{ merchant: 'swiggy', key: 'food', name: 'Swiggy', confidence: 0.9 }] })), (l) => lines.push(l));
     expect(summary).toMatchObject({ claimed: 1, done: 1, failed: 0, exhausted: false });
-    expect(calls[0]).toEqual({ action: 'claim', kinds: ['categorise', 'icon', 'month_review', 'explain', 'draft_entry'] });
+    expect(calls[0]).toEqual({ action: 'claim', kinds: ['categorise', 'icon', 'month_review', 'explain', 'draft_entry', 'ask'] });
     expect(calls[1]).toEqual({ action: 'complete', id: categoriseJob(1, 'swiggy').id, result: { results: [{ merchant: 'swiggy', key: 'food', name: 'Swiggy', confidence: 0.9 }] } });
     expect(lines.join('\n')).not.toContain('swiggy');
   });
