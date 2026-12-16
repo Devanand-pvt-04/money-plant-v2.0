@@ -13,6 +13,10 @@
     delete-account.html) with the real contact address.
   - Replace the region sentence under "Where it is kept" with the region of
     v2's Supabase project (Project Settings → General).
+  - Name the statement reader's Render region (Render → the service →
+    Settings → Region) where the Statements section marks it.
+  - Keep the backup line true: it holds only while the Weekly backup workflow
+    has its secrets (docs/setup.md, section 7).
 -->
 <style>
   :root { --bg: #F3F4F2; --card: #FFFFFF; --text: #1D1F1E; --muted: #5C625F; --line: #E1E4E1; --accent: #2C7656; }
@@ -35,7 +39,7 @@
 <body>
 <main>
 <h1>Privacy policy</h1>
-<p class="muted">Money Plant · Last updated 10 December 2026</p>
+<p class="muted">Money Plant · Last updated 16 December 2026</p>
 
 <p>Money Plant is a money tracker that fills itself mostly from your bank SMS. It is run by its developer, not a company. This page says what the app collects, where it goes and how to remove it.</p>
 
@@ -49,6 +53,7 @@
   <li><strong>Contacts.</strong> If you allow contacts, payees are matched to names on the phone. Your contact list is never uploaded; the app only remembers on the phone which contact a person is.</li>
   <li><strong>Camera and photos.</strong> Used only to read a UPI QR code. Nothing from the picture is kept.</li>
   <li><strong>The phone's copy of your ledger</strong> is kept in an encrypted database. Android's cloud backup of the app's data is turned off.</li>
+  <li><strong>The web app's copy.</strong> If you use Money Plant in a browser (for example on an iPhone), its copy of your ledger is kept in that site's private storage in the browser. Browsers can't encrypt it the way the Android app does, so anyone who can use your browser can open it. Signing out empties it.</li>
 </ul>
 
 <h2>What we store on the server</h2>
@@ -65,7 +70,7 @@
 <p>Nothing, unless you link with them. If you invite or link with a friend, they see your name, email, UPI ID and any of your payment details you mark as shared. An item you share with them (a split, a loan or a repayment) shows them its amount, date, reason and category. They can't see the rest of your ledger.</p>
 
 <h2>Statements and CAS files</h2>
-<p>When you import a bank statement or a CAS PDF, the file and its password go once to our statement reader, a service we run on Render, through our server. It reads the rows and sends them back. It returns only the rows, never your name or address, and keeps neither the file nor the password.</p>
+<p>When you import a bank statement or a CAS PDF, the file and its password go once to our statement reader, a service we run on Render <!-- TODO: Render region, for example "in its Singapore region" -->, through our server. It reads the rows and sends them back, including pages that are only a picture of a statement, which it reads itself without any other service. It returns only the rows, never your name or address, and keeps neither the file nor the password.</p>
 
 <h2>AI suggestions</h2>
 <p>When the app can't tell a shop's category from your rules, your past entries or its shared shop list, it can ask a hosted AI service: Groq, or Cloudflare Workers AI when Groq's free daily limit is used up. It sends only the shop's cleaned-up name, a business UPI ID if there is one, a rough amount range, the time of day, whether money went in or out, and the names of the categories to pick from. It never sends message text, account numbers, phone numbers, your name or your email. Answers are shared, so each shop is asked about once for everyone, and a category you confirm for a shop may be added to the shared shop list, without anything that says who you are.</p>
