@@ -124,8 +124,13 @@ environment too (section 7).
    `privacy@example.com` in `apps/mobile/public/privacy.html` and
    `delete-account.html` with a real contact address, and name the Supabase
    project's region (Project Settings → General) where `privacy.html` marks
-   it. Both pages are served with the web app at `/privacy` and
-   `/delete-account`.
+   it. Name the statement reader's Render region too (Render → the service →
+   Settings → Region) where the Statements section marks it. Both pages are
+   served with the web app at `/privacy` and `/delete-account`.
+10. **Backups before strangers.** The privacy policy says the database is
+    backed up weekly, so the Weekly backup workflow needs its secrets
+    (section 7) before the app is shared. Until then it finishes green with a
+    notice and saves nothing: check its last run's summary in Actions.
 
 ## 5. Get the app on your phone
 
