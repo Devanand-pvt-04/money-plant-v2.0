@@ -474,6 +474,8 @@ export interface CoverRecord {
   categoryId: string;
   base: Paise;
   from: { categoryId: string; base: Paise }[];
+  /** Decision 0056: the most the user chose to cover; missing covers all it can. */
+  cap?: Paise;
 }
 
 /** A budget's month as it stands now, for re-working a cover. */
@@ -507,7 +509,23 @@ export function resettleCover(
     const gave = f.base - s.setting;
     sources.push({ categoryId: f.categoryId, room: paise(s.limit + gave - s.spent), base: paise(Math.max(0, f.base - unit)) });
   }
-  return coverPlan(over, sources);
+  return coverPlan(record.cap === undefined ? over : paise(Math.min(over, record.cap)), sources);
+}
+
+/**
+ * BUD-6 (decision 0056): a cover plan cut down to `amount`, taking from the
+ * plan's siblings in its order (the one with the most left first).
+ */
+export function capPlan<T extends { amount: Paise }>(plan: readonly T[], amount: number): T[] {
+  let left = Math.max(0, amount);
+  const result: T[] = [];
+  for (const p of plan) {
+    if (left <= 0) break;
+    const take = Math.min(left, p.amount);
+    result.push({ ...p, amount: paise(take) });
+    left -= take;
+  }
+  return result;
 }
 
 /**

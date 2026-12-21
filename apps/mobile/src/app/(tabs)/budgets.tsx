@@ -5,6 +5,7 @@ import Feather from '@expo/vector-icons/Feather';
 import { BUDGET_SORTS, addMonths, budgetPace, combineBudgets, paise, sortBudgets, type BudgetSort, type MonthKey, type Paise, type SortableBudget } from '@money-plant/core';
 import { askToReplaceBudgets } from '@/components/budget-overlap';
 import { BudgetSheet } from '@/components/budget-sheet';
+import { CoverSheet } from '@/components/cover-sheet';
 import { categoryStyle } from '@/components/category-style';
 import { formatMonth, formatSummary } from '@/components/format';
 import { roundingText } from '@/components/budget-sheet';
@@ -16,6 +17,7 @@ import {
   carryChoices,
   coverNames,
   coverOption,
+  type CoverOption,
   coverOverspend,
   currentMonth,
   daysLeft,
@@ -477,6 +479,7 @@ function CarryRow({ month, count, first }: { month: MonthKey; count: number; fir
  * moves money from sub-categories with some left (decision 0041).
  */
 function CategoryRow({ view, month, overview, first }: { view: RootView; month: MonthKey; overview: MonthOverview; first: boolean }) {
+  const [covering, setCovering] = useState<CoverOption | null>(null);
   const colors = useColors();
   const styles = useStyles();
   const { line, status, over } = view;
@@ -494,47 +497,39 @@ function CategoryRow({ view, month, overview, first }: { view: RootView; month: 
     overview.month === currentMonth()
       ? (view.subs.map((c) => coverOption(overview, c.category!.id)).find((o) => o !== null) ?? coverOption(overview, category.id))
       : null;
-  const name = formatMonth(month).split(' ')[0];
-  const ask = () => {
-    if (!cover) return;
-    Alert.alert(
-      `Cover ${rupees(cover.total)} from ${coverNames(cover)}?`,
-      `Moves ${rupees(cover.total)} of ${name}'s budget from ${coverNames(cover)} to ${cover.category.name}. Other months stay as they are; reset ${name} on each budget's page to undo.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Cover', onPress: () => void coverOverspend(cover) },
-      ],
-    );
-  };
+  const ask = () => cover && setCovering(cover);
   return (
-    <Pressable accessibilityRole="button" onPress={() => router.push(budgetHref(category.id, month))} style={({ pressed }) => [styles.groupRow, !first && styles.divided, pressed && styles.pressed]}>
-      <CategoryIcon category={category} />
-      <View style={[styles.grow, styles.trackBody]}>
-        <View style={styles.row}>
-          <Text style={[styles.rowTitle, styles.grow]} numberOfLines={1}>
-            {category.name}
-          </Text>
-          <Text style={[styles.left, left < 0 && { color: colors.danger }, status === 'pace' && { color: colors.warning }]}>
-            {left < 0 ? `${rupees(paise(-left))} over` : `${rupees(paise(left))} left`}
-          </Text>
-        </View>
-        <ProgressBar value={line.spent / line.limit!} status={status} color={categoryStyle(category).color} marker={overview.elapsed} />
-        {(note !== null || daily !== null || cover) && (
+    <>
+      <Pressable accessibilityRole="button" onPress={() => router.push(budgetHref(category.id, month))} style={({ pressed }) => [styles.groupRow, !first && styles.divided, pressed && styles.pressed]}>
+        <CategoryIcon category={category} />
+        <View style={[styles.grow, styles.trackBody]}>
           <View style={styles.row}>
-            <Text style={[styles.rowNote, styles.grow, note !== null && { color: noteColor }]} numberOfLines={1}>
-              {note ?? ''}
+            <Text style={[styles.rowTitle, styles.grow]} numberOfLines={1}>
+              {category.name}
             </Text>
-            {cover ? (
-              <Pressable accessibilityRole="button" accessibilityLabel={`Cover from ${coverNames(cover)}`} hitSlop={8} onPress={ask}>
-                <Text style={styles.link}>Cover</Text>
-              </Pressable>
-            ) : (
-              daily !== null && <Text style={styles.rowNote}>{rupees(daily)} a day</Text>
-            )}
+            <Text style={[styles.left, left < 0 && { color: colors.danger }, status === 'pace' && { color: colors.warning }]}>
+              {left < 0 ? `${rupees(paise(-left))} over` : `${rupees(paise(left))} left`}
+            </Text>
           </View>
-        )}
-      </View>
-    </Pressable>
+          <ProgressBar value={line.spent / line.limit!} status={status} color={categoryStyle(category).color} marker={overview.elapsed} />
+          {(note !== null || daily !== null || cover) && (
+            <View style={styles.row}>
+              <Text style={[styles.rowNote, styles.grow, note !== null && { color: noteColor }]} numberOfLines={1}>
+                {note ?? ''}
+              </Text>
+              {cover ? (
+                <Pressable accessibilityRole="button" accessibilityLabel={`Cover from ${coverNames(cover)}`} hitSlop={8} onPress={ask}>
+                  <Text style={styles.link}>Cover</Text>
+                </Pressable>
+              ) : (
+                daily !== null && <Text style={styles.rowNote}>{rupees(daily)} a day</Text>
+              )}
+            </View>
+          )}
+        </View>
+      </Pressable>
+      <CoverSheet option={covering} onClose={() => setCovering(null)} onCover={(option) => void coverOverspend(option)} />
+    </>
   );
 }
 

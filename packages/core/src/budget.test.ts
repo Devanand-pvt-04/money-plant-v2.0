@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { paise } from './money';
-import { OVERALL, daysInMonth, runningTotals, spentThrough, standout, addMonths, breakdown, budgetPace, budgetSettings, budgetTotal, countedBudgets, effectiveBudgets, rollUp, suggestBudget, suggestionStep, sortBudgets, combineBudgets, withCarries, carryQuestions, absorbDebts, debtClearsBy, coverPlan, resettleCarry, resettleCover, carryPreview, monthsToKeep, type CarryDebt } from './budget';
+import { OVERALL, daysInMonth, runningTotals, spentThrough, standout, addMonths, breakdown, budgetPace, budgetSettings, budgetTotal, countedBudgets, effectiveBudgets, rollUp, suggestBudget, suggestionStep, sortBudgets, combineBudgets, withCarries, carryQuestions, absorbDebts, debtClearsBy, coverPlan, resettleCarry, resettleCover, capPlan, carryPreview, monthsToKeep, type CarryDebt } from './budget';
 
 describe('effectiveBudgets', () => {
   const rows = [
@@ -392,6 +392,32 @@ describe('resettleCover', () => {
   it('gives only what the sibling still has left', () => {
     // Shopping spent 3,700 of its 4,000 after the cover: only 300 to give.
     expect(resettleCover(record, food(620_000), shopping(370_000), 100)).toEqual([{ categoryId: 'shopping', amount: 30_000 }]);
+  });
+
+  it('never grows past an amount the user chose (decision 0056)', () => {
+    // Covered only 800 of the 1,200: Food 5,800, Shopping 3,200.
+    const cut = { ...record, cap: paise(80_000) };
+    const shop = new Map([['shopping', { spent: paise(200_000), limit: paise(320_000), setting: paise(320_000) }]]);
+    const f = (spent: number) => ({ spent: paise(spent), limit: paise(580_000), setting: paise(580_000) });
+    expect(resettleCover(cut, f(620_000), shop, 100)).toEqual([{ categoryId: 'shopping', amount: 80_000 }]);
+    expect(resettleCover(cut, f(654_900), shop, 100)).toEqual([{ categoryId: 'shopping', amount: 80_000 }]);
+    // A refund that leaves it less over than the amount chosen shrinks it.
+    expect(resettleCover(cut, f(550_000), shop, 100)).toEqual([{ categoryId: 'shopping', amount: 50_000 }]);
+  });
+});
+
+describe('capPlan (decision 0056)', () => {
+  it('cuts a cover down, taking from the first siblings first', () => {
+    const plan = [
+      { categoryId: 'a', amount: paise(60_000) },
+      { categoryId: 'b', amount: paise(40_000) },
+    ];
+    expect(capPlan(plan, 80_000)).toEqual([
+      { categoryId: 'a', amount: 60_000 },
+      { categoryId: 'b', amount: 20_000 },
+    ]);
+    expect(capPlan(plan, 30_000)).toEqual([{ categoryId: 'a', amount: 30_000 }]);
+    expect(capPlan(plan, 0)).toEqual([]);
   });
 });
 

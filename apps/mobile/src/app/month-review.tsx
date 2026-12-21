@@ -13,7 +13,8 @@ import { aiReviewFor, type AiReview } from '@/lib/ai-review';
 import { aiEnabled } from '@/lib/ai-settings';
 import { requestNotificationPermission } from '@/lib/notifications';
 import { acceptSuggestion, ignoreSuggestion, lastMonth, monthReview, unignoreSuggestion, type BudgetMaking, type MonthReview, type ReviewOverspend, type ReviewSuggestion } from '@/lib/review';
-import { answerCarries, coverFromReview, coverNames, currentMonth, previewOverspend, spreadText, type CarryChoice } from '@/lib/budgets';
+import { answerCarries, coverFromReview, coverNames, currentMonth, previewOverspend, spreadText, type CarryChoice, type CoverOption } from '@/lib/budgets';
+import { CoverSheet } from '@/components/cover-sheet';
 import { closeMonth, closedAt, reopenMonth, reviewOpenEarly } from '@/lib/review-window';
 import { useLedger } from '@/lib/use-ledger';
 
@@ -620,6 +621,7 @@ const BAR_HEIGHT = 56;
 function CarrySection({ review, done, cause, onChanged }: { review: MonthReview; done: number; cause: (name: string) => string | null; onChanged: () => void }) {
   const styles = useStyles();
   const [busy, setBusy] = useState(false);
+  const [covering, setCovering] = useState<CoverOption | null>(null);
   const { carries, month } = review;
   const open = carries.filter((c) => c.answer === null);
   const into = monthName(addMonths(month, 1));
@@ -657,10 +659,11 @@ function CarrySection({ review, done, cause, onChanged }: { review: MonthReview;
             cause={over ? cause(c.category.name) : null}
             busy={busy}
             onAnswer={(leave, spread) => run(answerCarries([c], leave, spread))}
-            onCover={() => c.cover && run(coverFromReview(c.cover))}
+            onCover={() => setCovering(c.cover)}
           />
         );
       })}
+      <CoverSheet option={covering} onClose={() => setCovering(null)} onCover={(option, cut) => void run(coverFromReview(option, cut))} />
     </>
   );
 }
@@ -793,7 +796,7 @@ function CarryCard(props: {
   if (c.cover) {
     options.push({
       key: 'cover',
-      label: `Cover from ${coverNames(c.cover)}`,
+      label: `Cover from ${coverNames(c.cover)}…`,
       note:
         c.cover.total < size
           ? `${rupees(c.cover.total)} was left there in ${monthName(month)}; then choose for the other ${rupees(paise(size - c.cover.total))}`
