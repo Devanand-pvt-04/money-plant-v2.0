@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { paise } from './money';
-import { OVERALL, daysInMonth, runningTotals, spentThrough, standout, addMonths, breakdown, budgetPace, budgetSettings, budgetTotal, countedBudgets, effectiveBudgets, rollUp, suggestBudget, suggestionStep, sortBudgets, combineBudgets, withCarries, carryQuestions, absorbDebts, debtClearsBy, coverPlan, resettleCarry, resettleCover, type CarryDebt } from './budget';
+import { OVERALL, daysInMonth, runningTotals, spentThrough, standout, addMonths, breakdown, budgetPace, budgetSettings, budgetTotal, countedBudgets, effectiveBudgets, rollUp, suggestBudget, suggestionStep, sortBudgets, combineBudgets, withCarries, carryQuestions, absorbDebts, debtClearsBy, coverPlan, resettleCarry, resettleCover, carryPreview, monthsToKeep, type CarryDebt } from './budget';
 
 describe('effectiveBudgets', () => {
   const rows = [
@@ -392,5 +392,44 @@ describe('resettleCover', () => {
   it('gives only what the sibling still has left', () => {
     // Shopping spent 3,700 of its 4,000 after the cover: only 300 to give.
     expect(resettleCover(record, food(620_000), shopping(370_000), 100)).toEqual([{ categoryId: 'shopping', amount: 30_000 }]);
+  });
+});
+
+describe('carryPreview (BUD-5)', () => {
+  const ahead = (budgets: (number | null)[]) => budgets.map((b, i) => ({ month: addMonths('2027-01', i), budget: b === null ? null : paise(b) }));
+
+  it('takes a new overspend from what older ones leave, month by month', () => {
+    // January has ₹7,000 left after November's ₹3,000; February too; then ₹10,000.
+    const preview = carryPreview(ahead([700000, 700000, 1000000]), paise(150000), null);
+    expect(preview).toEqual([{ month: '2027-01', taken: 150000, budget: 550000 }]);
+  });
+
+  it('spreads equal parts and carries on past a month with no budget', () => {
+    const preview = carryPreview(ahead([400000, null, 400000, 400000]), paise(300000), 3);
+    expect(preview.map((p) => [p.month, p.taken, p.budget])).toEqual([
+      ['2027-01', 100000, 300000],
+      ['2027-02', 0, null],
+      ['2027-03', 100000, 300000],
+      ['2027-04', 100000, 300000],
+    ]);
+  });
+
+  it('moves on when older overspends left nothing', () => {
+    const preview = carryPreview(ahead([0, 500000]), paise(200000), null);
+    expect(preview.map((p) => p.budget)).toEqual([0, 300000]);
+  });
+});
+
+describe('monthsToKeep (decision 0055)', () => {
+  it('lists past months without a budget of their own, up to last month', () => {
+    expect(monthsToKeep('2026-09', '2026-12', new Set(['2026-10']))).toEqual(['2026-09', '2026-11']);
+  });
+
+  it('keeps nothing when the budget was set this month', () => {
+    expect(monthsToKeep('2026-12', '2026-12', new Set())).toEqual([]);
+  });
+
+  it('goes back at most max months', () => {
+    expect(monthsToKeep('2020-01', '2026-12', new Set(), 2)).toEqual(['2026-10', '2026-11']);
   });
 });

@@ -509,3 +509,45 @@ export function resettleCover(
   }
   return coverPlan(over, sources);
 }
+
+/**
+ * BUD-5: what an overspend taken off now would leave in each month ahead.
+ * `ahead` is each month's budget from `into` on, after older overspends have
+ * come off (null where the category has no budget that month); the new one
+ * comes off last, as absorbDebts does, as each month allows or spread.
+ * Stops once it is cleared or the months run out.
+ */
+export function carryPreview(
+  ahead: readonly { month: MonthKey; budget: Paise | null }[],
+  amount: Paise,
+  spread: number | null,
+): { month: MonthKey; taken: Paise; budget: Paise | null }[] {
+  if (ahead.length === 0 || amount <= 0) return [];
+  const into = ahead[0]!.month;
+  const byMonth = new Map(ahead.map((a) => [a.month, a.budget]));
+  const until = ahead.at(-1)!.month;
+  const months = absorbDebts([{ id: 'new', into, amount, spread, stoppedFrom: null }], (m) => byMonth.get(m) ?? null, until);
+  const result: { month: MonthKey; taken: Paise; budget: Paise | null }[] = [];
+  for (const { month, budget } of ahead) {
+    const state = months.get(month);
+    const taken = state?.taken.get('new') ?? paise(0);
+    result.push({ month, taken, budget: budget === null ? null : paise(budget - taken) });
+    if ((state?.left.get('new') ?? 0) === 0) break;
+  }
+  return result;
+}
+
+/**
+ * BUD-1 (decision 0055): the past months that keep the old every-month budget
+ * when it changes: each month from `from` (when the old budget was set, or an
+ * earlier month a carry reaches back to) up to the month before `current`
+ * that has no budget of its own, at most `max` months back.
+ */
+export function monthsToKeep(from: MonthKey, current: MonthKey, overridden: ReadonlySet<MonthKey>, max = 24): MonthKey[] {
+  const result: MonthKey[] = [];
+  const earliest = addMonths(current, -max);
+  for (let month = from < earliest ? earliest : from; month < current; month = addMonths(month, 1)) {
+    if (!overridden.has(month)) result.push(month);
+  }
+  return result;
+}
