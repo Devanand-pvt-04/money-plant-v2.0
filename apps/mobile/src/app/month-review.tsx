@@ -7,12 +7,13 @@ import { BudgetSheet } from '@/components/budget-sheet';
 import { formatDate, formatMonth, formatHome as rupees } from '@/components/format';
 import { reviewRoundingText } from '@/components/budget-sheet';
 import { CategoryIcon } from '@/components/category-icon';
+import { ReviewTimingSheet } from '@/components/review-timing';
 import { ProgressBar, SectionTitle, radius, useColors, makeStyles, MoneyCard } from '@/components/ui';
 import { aiReviewFor, type AiReview } from '@/lib/ai-review';
 import { aiEnabled } from '@/lib/ai-settings';
 import { requestNotificationPermission } from '@/lib/notifications';
-import { acceptSuggestion, ignoreSuggestion, lastMonth, monthReview, unignoreSuggestion, type MonthReview, type ReviewOverspend, type ReviewSuggestion } from '@/lib/review';
-import { answerCarries, coverFromReview, coverNames, currentMonth, spreadText, type CarryChoice } from '@/lib/budgets';
+import { acceptSuggestion, ignoreSuggestion, lastMonth, monthReview, unignoreSuggestion, type BudgetMaking, type MonthReview, type ReviewOverspend, type ReviewSuggestion } from '@/lib/review';
+import { answerCarries, coverFromReview, coverNames, currentMonth, previewOverspend, spreadText, type CarryChoice } from '@/lib/budgets';
 import { closeMonth, closedAt, reopenMonth, reviewOpenEarly } from '@/lib/review-window';
 import { useLedger } from '@/lib/use-ledger';
 
@@ -129,20 +130,26 @@ function Body({ review, ai, onEdit, onIgnored }: { review: MonthReview; ai: AiRe
   const { month } = review;
   const empty = review.spent === 0 && review.income === 0;
   if (empty) return <Text style={styles.meta}>Nothing was recorded in {formatMonth(month)}.</Text>;
+  const carried = new Set(review.carries.map((c) => c.category.id));
+  const loose = review.overspends.filter((o) => !carried.has(o.categoryId));
+  const done = review.carries.filter((c) => c.answer !== null).length;
   return (
     <>
-      <HabitTiles review={review} />
-      <AiWriteUp ai={ai} next={monthName(addMonths(month, 1))} />
       <Headline review={review} />
 
-      {review.overspends.length > 0 ? (
+      {review.carries.length > 0 && (
+        <CarrySection review={review} done={done} cause={(name) => causeFor(ai, name)} onChanged={onIgnored} />
+      )}
+
+      {loose.length > 0 && (
         <>
           <SectionTitle>What went over</SectionTitle>
-          {review.overspends.map((o) => (
-            <OverspendCard key={o.categoryId} overspend={o} month={month} cause={causeFor(ai, o.category.name)} />
+          {loose.map((o) => (
+            <OverspendCard key={o.categoryId} overspend={o} month={month} making={review.limits[o.categoryId]} cause={causeFor(ai, o.category.name)} />
           ))}
         </>
-      ) : (
+      )}
+      {review.overspends.length === 0 && (
         <>
           <SectionTitle>Where it went</SectionTitle>
           {review.budget !== null && <Text style={styles.meta}>Every budget stayed within its limit.</Text>}
@@ -163,7 +170,10 @@ function Body({ review, ai, onEdit, onIgnored }: { review: MonthReview; ai: AiRe
         </>
       )}
 
-      {review.carries.length > 0 && <CarrySection carries={review.carries} month={month} onChanged={onIgnored} />}
+      {review.stillComingOff.length > 0 && <StillComingOff review={review} />}
+
+      <HabitTiles review={review} />
+      <AiWriteUp ai={ai} next={monthName(addMonths(month, 1))} />
 
       {review.uncategorised && (
         <>
@@ -213,13 +223,18 @@ function Body({ review, ai, onEdit, onIgnored }: { review: MonthReview; ai: AiRe
 /** Decision 0043: says the month is still open, or when the user closed it, with Reopen. */
 function EarlyNote({ month, closed }: { month: MonthKey; closed: string | null }) {
   const styles = useStyles();
+  const [timing, setTiming] = useState(false);
   const name = monthName(month);
   if (!closed) {
     return (
-      <View style={[styles.note, styles.noteOpen]}>
-        <Text style={styles.noteOpenText}>
+      <View style={[styles.note, styles.noteOpen, styles.row]}>
+        <Text style={[styles.noteOpenText, styles.grow]}>
           <Text style={styles.bold}>Open early.</Text> Entries can still come in until midnight. What you choose below follows {name}'s numbers, so a late entry updates it.
         </Text>
+        <Pressable accessibilityRole="button" hitSlop={8} onPress={() => setTiming(true)}>
+          <Text style={styles.link}>Timing</Text>
+        </Pressable>
+        <ReviewTimingSheet visible={timing} onClose={() => setTiming(false)} />
       </View>
     );
   }
@@ -378,6 +393,7 @@ function Headline({ review }: { review: MonthReview }) {
             ? `${rupees(review.inBudgets - review.budget)} over your total budget.`
             : `${rupees(review.budget - review.inBudgets)} under your total budget.`}
           {review.outside > 0 ? ` Another ${rupees(review.outside)} went outside your budgets.` : ''}
+          {carryLine(review)}
         </Text>
       )}
       <View style={styles.stats}>
@@ -387,6 +403,17 @@ function Headline({ review }: { review: MonthReview }) {
       </View>
     </MoneyCard>
   );
+}
+
+/** BUD-5: how carries changed the month's total budget, for the money card; empty when they didn't. */
+function carryLine(review: MonthReview): string {
+  const all = Object.values(review.limits);
+  const taken = all.reduce((sum, m) => sum + (m.takenOff ?? 0), 0);
+  const carried = all.reduce((sum, m) => sum + (m.carriedIn ?? 0), 0);
+  const parts: string[] = [];
+  if (carried > 0) parts.push(`${rupees(paise(carried))} carried in from ${monthName(addMonths(review.month, -1))}`);
+  if (taken > 0) parts.push(`${rupees(paise(taken))} taken off for earlier overspends`);
+  return parts.length > 0 ? ` The total includes ${parts.join(' and ')}.` : '';
 }
 
 function Stat({ label, amount, tone }: { label: string; amount: Paise; tone?: 'good' | 'bad' }) {
@@ -402,7 +429,7 @@ function Stat({ label, amount, tone }: { label: string; amount: Paise; tone?: 'g
   );
 }
 
-function OverspendCard({ overspend: o, month, cause }: { overspend: ReviewOverspend; month: MonthKey; cause: string | null }) {
+function OverspendCard({ overspend: o, month, making, cause }: { overspend: ReviewOverspend; month: MonthKey; making: BudgetMaking | undefined; cause: string | null }) {
   const colors = useColors();
   const styles = useStyles();
   return (
@@ -420,6 +447,7 @@ function OverspendCard({ overspend: o, month, cause }: { overspend: ReviewOversp
         </View>
         <Text style={styles.over}>{rupees(o.over)} over</Text>
       </Pressable>
+      <Making making={making} month={month} limit={o.limit} />
       {cause && (
         <View style={styles.cause}>
           <Feather name="cpu" size={12} color={colors.muted} style={styles.causeIcon} />
@@ -585,14 +613,14 @@ function IgnoredSection({ ignored, onChanged }: { ignored: ReviewSuggestion[]; o
 const BAR_HEIGHT = 56;
 
 /**
- * BUD-5 (decision 0034): for each category budgeted in both months, carry
- * last month's leftover into this month or take its overspend off, or leave
- * it. Asked per category, while the new month is open; "Carry all" answers
- * every open question at once.
+ * BUD-5 (decisions 0034, 0055): budget by budget, how each one's month went
+ * and what happens to its leftover or overspend next month. Asked per
+ * category while the new month is open; "Carry all" answers every open one.
  */
-function CarrySection({ carries, month, onChanged }: { carries: CarryChoice[]; month: MonthKey; onChanged: () => void }) {
+function CarrySection({ review, done, cause, onChanged }: { review: MonthReview; done: number; cause: (name: string) => string | null; onChanged: () => void }) {
   const styles = useStyles();
   const [busy, setBusy] = useState(false);
+  const { carries, month } = review;
   const open = carries.filter((c) => c.answer === null);
   const into = monthName(addMonths(month, 1));
   const run = async (work: Promise<void>) => {
@@ -604,27 +632,100 @@ function CarrySection({ carries, month, onChanged }: { carries: CarryChoice[]; m
       onChanged();
     }
   };
+  // Overspends first, largest first, then leftovers.
+  const ordered = [...carries].sort((a, b) => a.amount - b.amount);
   return (
     <>
-      <SectionTitle>Leftovers and overspends</SectionTitle>
+      <SectionTitle>{`Decide for ${into} · ${done} of ${carries.length} done`}</SectionTitle>
       <Text style={styles.meta}>
-        Choose what happens to each in {into}. Until {into} ends, the amount follows {monthName(month)}'s numbers, so a late entry updates it.
+        Until {into} ends, each amount follows {monthName(month)}'s numbers, so a late entry updates it.
       </Text>
       {open.length > 1 && (
         <View style={styles.carryAll}>
           <Choice label={busy ? 'Saving…' : `Carry all ${open.length}`} primary onPress={() => !busy && void run(answerCarries(open))} />
         </View>
       )}
-      {carries.map((c) => (
-        <CarryCard
-          key={c.category.id}
-          choice={c}
-          month={month}
-          busy={busy}
-          onAnswer={(leave, spread) => run(answerCarries([c], leave, spread))}
-          onCover={() => c.cover && run(coverFromReview(c.cover))}
-        />
-      ))}
+      {ordered.map((c) => {
+        const over = review.overspends.find((o) => o.categoryId === c.category.id) ?? null;
+        return (
+          <CarryCard
+            key={c.category.id}
+            choice={c}
+            month={month}
+            making={review.limits[c.category.id]}
+            over={over}
+            cause={over ? cause(c.category.name) : null}
+            busy={busy}
+            onAnswer={(leave, spread) => run(answerCarries([c], leave, spread))}
+            onCover={() => c.cover && run(coverFromReview(c.cover))}
+          />
+        );
+      })}
+    </>
+  );
+}
+
+/** BUD-5 (decision 0055): how a month's budget came about, when carries changed it. */
+function Making({ making, month, limit }: { making: BudgetMaking | undefined; month: MonthKey; limit: Paise }) {
+  const styles = useStyles();
+  if (!making || (making.carriedIn === null && making.takenOff === null)) return null;
+  const name = monthName(month);
+  const forWhat =
+    making.takenFor.length === 1 ? `${monthName(making.takenFor[0]!)}'s overspend` : making.takenFor.length > 1 ? 'earlier overspends' : 'an earlier overspend';
+  return (
+    <View style={styles.making}>
+      <View style={styles.makingRow}>
+        <Text style={styles.makingText}>Set for {name}</Text>
+        <Text style={styles.makingAmount}>{rupees(making.set)}</Text>
+      </View>
+      {making.carriedIn !== null && (
+        <View style={styles.makingRow}>
+          <Text style={styles.makingText}>Carried from {monthName(addMonths(month, -1))}</Text>
+          <Text style={[styles.makingAmount, styles.toneGood]}>+ {rupees(making.carriedIn)}</Text>
+        </View>
+      )}
+      {making.takenOff !== null && (
+        <View style={styles.makingRow}>
+          <Text style={styles.makingText}>Off for {forWhat}</Text>
+          <Text style={[styles.makingAmount, styles.toneWarn]}>− {rupees(making.takenOff)}</Text>
+        </View>
+      )}
+      <View style={[styles.makingRow, styles.makingTotal]}>
+        <Text style={[styles.makingText, styles.makingStrong]}>{name}'s budget</Text>
+        <Text style={[styles.makingAmount, styles.makingStrong]}>{rupees(limit)}</Text>
+      </View>
+    </View>
+  );
+}
+
+/** BUD-5: earlier overspends that keep coming off after this month, and any waiting for a budget to come off. */
+function StillComingOff({ review }: { review: MonthReview }) {
+  const styles = useStyles();
+  return (
+    <>
+      <SectionTitle>Still coming off</SectionTitle>
+      <View style={styles.card}>
+        {review.stillComingOff.map((d, i) => (
+          <Pressable
+            key={`${d.category.id}:${d.from}`}
+            accessibilityRole="button"
+            onPress={() => router.push(budgetHref(d.category.id, addMonths(review.month, 1)))}
+            style={({ pressed }) => [styles.row, i > 0 && styles.dividedRow, pressed && styles.pressed]}
+          >
+            <View style={styles.grow}>
+              <Text style={styles.name} numberOfLines={1}>
+                {d.category.name}
+              </Text>
+              <Text style={styles.meta}>
+                {d.waiting
+                  ? `${monthName(d.from)}'s overspend is waiting: ${d.category.name} has no budget to take it from. Set one, or stop it on its page.`
+                  : `${monthName(d.from)}'s overspend${d.clearsBy ? `, cleared by ${monthName(d.clearsBy)}` : ''}`}
+              </Text>
+            </View>
+            <Text style={styles.amount}>{rupees(d.left)}</Text>
+          </Pressable>
+        ))}
+      </View>
     </>
   );
 }
@@ -640,21 +741,22 @@ interface CarryOption {
   selected: boolean;
 }
 
-/** What "as it fits" leaves to spend in each month, at most 3 named, while the overspend lasts. */
-function asItFits(size: number, first: number, later: number, into: MonthKey): string {
-  const parts: string[] = [];
-  let left = size;
-  let months = 0;
-  for (let i = 0; i < 12 && left > 0; i++) {
-    const budget = i === 0 ? first : later;
-    if (budget <= 0) break;
-    const take = Math.min(left, budget);
-    left -= take;
-    months += 1;
-    if (i < 3) parts.push(`${monthName(addMonths(into, i))} ${rupees(budget - take)}`);
-  }
-  if (parts.length === 0) return 'No budget to take it from yet';
-  return `${parts.join(', ')}${months > 3 || left > 0 ? ', …' : ''}, then back to ${rupees(later)}`;
+/** What taking it off would leave in each month, at most 3 named, while the overspend lasts; older overspends come off first. */
+function previewText(choice: CarryChoice, spread: number | null): string {
+  const months = previewOverspend(choice, spread);
+  const named = months.filter((m) => m.budget !== null);
+  if (named.length === 0 || named.every((m) => m.taken === 0)) return 'No budget to take it from yet';
+  const parts = named.slice(0, 3).map((m) => `${monthName(m.month)} ${rupees(m.budget!)}`);
+  const last = months.at(-1)!;
+  const after = choice.ahead.find((a) => a.month > last.month)?.budget ?? null;
+  const more = named.length > 3 ? ', …' : '';
+  return `${parts.join(', ')}${more}${after !== null ? `, then ${rupees(after)}` : ''}`;
+}
+
+/** Older overspends still coming off the month the carry lands in, for saying why it starts below its usual budget. */
+function olderNote(choice: CarryChoice): string {
+  const first = choice.ahead[0]?.budget ?? null;
+  return first !== null && first < choice.nextBudget ? ` (${rupees(paise(choice.nextBudget - first))} already comes off for earlier overspends)` : '';
 }
 
 /**
@@ -662,7 +764,16 @@ function asItFits(size: number, first: number, later: number, into: MonthKey): s
  * list, each saying what it does to the next months' budgets. A tap saves;
  * an answered card folds to one line with Change.
  */
-function CarryCard(props: { choice: CarryChoice; month: MonthKey; busy: boolean; onAnswer: (leave: boolean, spread: number | null) => void; onCover: () => void }) {
+function CarryCard(props: {
+  choice: CarryChoice;
+  month: MonthKey;
+  making: BudgetMaking | undefined;
+  over: ReviewOverspend | null;
+  cause: string | null;
+  busy: boolean;
+  onAnswer: (leave: boolean, spread: number | null) => void;
+  onCover: () => void;
+}) {
   const { choice: c, month, busy, onAnswer } = props;
   const colors = useColors();
   const styles = useStyles();
@@ -692,35 +803,60 @@ function CarryCard(props: { choice: CarryChoice; month: MonthKey; busy: boolean;
     });
   }
   if (left) {
-    options.push({ key: 'carry', label: `Carry into ${into}`, note: `${into}'s ${c.category.name} becomes ${rupees(c.nextBudget + size)}`, run: () => answer(false, null), selected: answered('carry') });
+    const start = c.ahead[0]?.budget ?? c.nextBudget;
+    options.push({ key: 'carry', label: `Carry into ${into}`, note: `${into}'s ${c.category.name} becomes ${rupees(paise(start + size))}${olderNote(c)}`, run: () => answer(false, null), selected: answered('carry') });
   } else {
-    options.push({ key: 'fits', label: 'Take it off as it fits', note: asItFits(size, c.nextBudget, c.everyMonth, c.into), run: () => answer(false, null), selected: answered(null) });
+    options.push({ key: 'fits', label: 'Take it off as it fits', note: previewText(c, null), run: () => answer(false, null), selected: answered(null) });
     const spreads = [...new Set([...CARD_SPREADS, ...(c.spread !== null ? [c.spread] : [])])].sort((x, y) => x - y);
     for (const n of spreads) {
       const part = Math.round(size / n);
       options.push({
         key: `spread-${n}`,
         label: `Spread over ${n} months`,
-        note: `About ${rupees(part)} off ${into} to ${monthName(addMonths(c.into, n - 1))}: about ${rupees(Math.max(0, c.everyMonth - part))} left in each`,
+        note: `About ${rupees(part)} off ${into} to ${monthName(addMonths(c.into, n - 1))}: ${previewText(c, n)}`,
         run: () => answer(false, n),
         selected: answered(n),
       });
     }
   }
-  options.push({ key: 'leave', label: 'Leave it', note: `${into} keeps ${rupees(c.nextBudget)}`, run: () => answer(true, null), selected: answered('leave') });
+  options.push({ key: 'leave', label: 'Leave it', note: `${into} keeps ${rupees(c.ahead[0]?.budget ?? c.nextBudget)}${olderNote(c)}`, run: () => answer(true, null), selected: answered('leave') });
 
+  const m = props.making;
+  const limit = m ? paise(m.set + (m.carriedIn ?? 0) - (m.takenOff ?? 0)) : null;
+  const spent = limit !== null ? paise(limit - c.amount) : null;
   return (
     <View style={styles.card}>
-      <View style={styles.row}>
+      <Pressable accessibilityRole="button" onPress={() => router.push(budgetHref(c.category.id, month))} style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
         <CategoryIcon category={c.category} />
         <View style={styles.grow}>
           <Text style={styles.name} numberOfLines={1}>
             {c.category.name}
           </Text>
-          {asking ? (
+          {spent !== null && limit !== null && (
             <Text style={styles.meta}>
-              {rupees(size)} {left ? 'left' : 'over'} · budget {rupees(c.everyMonth)} a month
+              {rupees(spent)} of {rupees(limit)}
+              {props.over && props.over.average > 0 ? ` · usually ${rupees(props.over.average)}` : ''}
             </Text>
+          )}
+        </View>
+        <Text style={left ? [styles.amount, styles.toneGood] : styles.over}>
+          {rupees(size)} {left ? 'left' : 'over'}
+        </Text>
+      </Pressable>
+      {limit !== null && <Making making={m} month={month} limit={limit} />}
+      {props.cause && (
+        <View style={styles.cause}>
+          <Feather name="cpu" size={12} color={colors.muted} style={styles.causeIcon} />
+          <Text style={styles.causeText}>{props.cause}</Text>
+        </View>
+      )}
+      {props.over && props.over.payees.length > 0 && (
+        <Text style={styles.meta}>{props.over.payees.map((p) => `${p.merchant} ${p.count}× ${rupees(p.amount)}`).join(' · ')}</Text>
+      )}
+      <View style={styles.row}>
+        <View style={styles.grow}>
+          {asking ? (
+            <Text style={styles.question}>What happens to the {rupees(size)} in {into}?</Text>
           ) : (
             <View style={styles.answer}>
               <Feather name="check" size={14} color={colors.primary} />
@@ -867,5 +1003,13 @@ const useStyles = makeStyles((colors) => ({
   radioOn: { borderColor: colors.ink },
   radioDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.ink },
   causeIcon: { marginTop: 3 },
+  making: { borderRadius: 12, backgroundColor: colors.background, paddingVertical: 8, paddingHorizontal: 12, gap: 4 },
+  makingRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
+  makingText: { fontSize: 13, color: colors.muted, flex: 1 },
+  makingAmount: { fontSize: 13, color: colors.muted, fontVariant: ['tabular-nums'] },
+  makingTotal: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 4 },
+  makingStrong: { color: colors.text, fontWeight: '600' },
+  question: { fontSize: 14, fontWeight: '600', color: colors.text },
+  dividedRow: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 8 },
   causeText: { fontSize: 13, color: colors.secondary, lineHeight: 19, flex: 1, fontStyle: 'italic' },
 }));

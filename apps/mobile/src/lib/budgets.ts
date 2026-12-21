@@ -21,7 +21,9 @@ import {
   suggestionStep,
   withCarries,
   absorbDebts,
+  carryPreview,
   debtClearsBy,
+  monthsToKeep,
   resettleCarry,
   resettleCover,
   reviewWindowOpen,
@@ -268,6 +270,58 @@ function applyCarries(
   return { limits, carriedIn, takenOff, overspends };
 }
 
+/** BUD-1: the budgets that count in any month, before carries, worked out once per month. */
+function countedLookup(rows: ReturnType<typeof budgetRows>, ids: ReadonlySet<string>, parents: ReadonlyMap<string, string | null>) {
+  const cache = new Map<MonthKey, Map<string, Paise>>();
+  return (m: MonthKey) => {
+    let found = cache.get(m);
+    if (!found) {
+      const own = new Map<string, Paise>();
+      for (const [key, setting] of budgetSettings(rows, m)) if (setting.limit !== null && ids.has(key)) own.set(key, setting.limit);
+      found = countedBudgets(own, parents);
+      cache.set(m, found);
+    }
+    return found;
+  };
+}
+
+/** How many months a carry's preview looks ahead. */
+const PREVIEW_MONTHS = 12;
+
+/**
+ * BUD-5: a category's budget in each month from `into`, after older
+ * overspends have come off, leaving out the answer to `into`'s own carry
+ * question (and rows continuing it): what that answer has to work with.
+ * Null in a month with no budget for the category.
+ */
+function budgetsAhead(
+  categoryId: string,
+  into: MonthKey,
+  rows: readonly CarryRow[],
+  countedIn: (m: MonthKey) => ReadonlyMap<string, Paise>,
+): { month: MonthKey; budget: Paise | null }[] {
+  const own = rows.find((r) => r.month === into && r.categoryAccountId === categoryId && r.continuesId === null);
+  const others = rows.filter((r) => r.categoryAccountId === categoryId && r !== own && (own === undefined || r.continuesId !== own.id));
+  const positive = (m: MonthKey) => others.find((r) => r.month === m && r.continuesId === null && r.amountPaise > 0)?.amountPaise ?? 0;
+  const room = (m: MonthKey) => {
+    const budget = countedIn(m).get(categoryId);
+    return budget === undefined ? null : Math.max(0, budget + positive(m));
+  };
+  const until = addMonths(into, PREVIEW_MONTHS - 1);
+  const debts: CarryDebt[] = others
+    .filter((r) => r.amountPaise < 0 && r.month <= until)
+    .map((r) => ({ id: r.id, into: r.month, amount: paise(-r.amountPaise), spread: r.spreadMonths, stoppedFrom: r.stoppedFrom }));
+  const months = debts.length > 0 ? absorbDebts(debts, room, until) : new Map();
+  const result: { month: MonthKey; budget: Paise | null }[] = [];
+  for (let i = 0; i < PREVIEW_MONTHS; i++) {
+    const month = addMonths(into, i);
+    const budget = room(month);
+    const taken = [...(months.get(month)?.taken.values() ?? [])].reduce((sum: number, v: number) => sum + v, 0);
+    result.push({ month, budget: budget === null ? null : paise(Math.max(0, budget - taken)) });
+  }
+  return result;
+}
+
 /** BUD-1 and BUD-2: spend against budget for every spending category in a month. */
 export async function monthOverview(month: MonthKey): Promise<MonthOverview> {
   const db = await getDb();
@@ -279,18 +333,7 @@ export async function monthOverview(month: MonthKey): Promise<MonthOverview> {
   for (const [key, setting] of settings) if (setting.limit !== null && ids.has(key)) limits.set(key, setting.limit);
   const base = countedBudgets(limits, parents);
   // BUD-5: leftovers carried in and overspends coming off, where the user chose to carry them.
-  const rows = budgetRows(db);
-  const countedCache = new Map<MonthKey, Map<string, Paise>>([[month, base]]);
-  const countedIn = (m: MonthKey) => {
-    let found = countedCache.get(m);
-    if (!found) {
-      const own = new Map<string, Paise>();
-      for (const [key, setting] of budgetSettings(rows, m)) if (setting.limit !== null && ids.has(key)) own.set(key, setting.limit);
-      found = countedBudgets(own, parents);
-      countedCache.set(m, found);
-    }
-    return found;
-  };
+  const countedIn = countedLookup(budgetRows(db), ids, parents);
   const carried = applyCarries(month, base, carryRowsAll(db), countedIn);
   const counted = carried.limits;
   const allSpending = paise(tree.reduce((sum, root) => sum + (spent.get(root.id) ?? 0), 0));
@@ -349,6 +392,11 @@ export interface CarryChoice {
   /** Decision 0044: the category's budget in `into` before any carry, and its every-month budget, for showing what each choice does. */
   nextBudget: Paise;
   everyMonth: Paise;
+  /**
+   * BUD-5: the budget in each month from `into` after older overspends have
+   * come off, before this answer: what each choice is previewed against.
+   */
+  ahead: { month: MonthKey; budget: Paise | null }[];
 }
 
 /**
@@ -366,7 +414,11 @@ export async function carryChoices(from: MonthKey, loaded: { from?: MonthOvervie
   const limits = new Map(counted(before).map((l) => [l.category!.id, l.limit!]));
   const spent = new Map(before.lines.map((l) => [l.category!.id, l.spent]));
   const next = new Set(counted(after).map((l) => l.category!.id));
-  const answers = carryAnswers(carryRowsAll(await getDb()), into);
+  const db = await getDb();
+  const carryRows = carryRowsAll(db);
+  const answers = carryAnswers(carryRows, into);
+  const { ids, parents } = await spendingTree();
+  const countedIn = countedLookup(budgetRows(db), ids, parents);
   const byId = new Map(before.lines.map((l) => [l.category!.id, l.category!]));
   const questions = carryQuestions(limits, spent, next);
   // BUD-6: a leftover can cover a sibling's overspend only while its own question is open.
@@ -384,6 +436,7 @@ export async function carryChoices(from: MonthKey, loaded: { from?: MonthOvervie
       spread: row?.spreadMonths ?? null,
       nextBudget: setting?.limit ?? paise(0),
       everyMonth: setting?.default ?? setting?.limit ?? paise(0),
+      ahead: budgetsAhead(q.categoryId, into, carryRows, countedIn),
     };
   });
 }
@@ -462,6 +515,11 @@ export async function stopOverspend(debt: OverspendDebt): Promise<void> {
     .where(eq(budgetCarries.id, debt.id))
     .run();
   notifyLedgerChange();
+}
+
+/** BUD-5: what taking an overspend off as `spread` says would leave in the months ahead (carryPreview). */
+export function previewOverspend(choice: CarryChoice, spread: number | null) {
+  return carryPreview(choice.ahead, paise(Math.abs(choice.amount)), spread);
 }
 
 const shortMonth = (month: MonthKey) => formatMonth(month).split(' ')[0]!;
@@ -571,6 +629,37 @@ export async function budgetConflict(categoryId: string): Promise<BudgetConflict
 }
 
 /**
+ * BUD-1 (decision 0055): before the every-month budget changes or goes,
+ * each past month that used it keeps it as its own budget, so last month's
+ * review, its overspends and leftovers, and what carries took off stay as
+ * they were. Runs from the month the old budget was set (or the month before
+ * the first carry on the category, if earlier) to last month.
+ */
+async function keepPastMonths(db: Awaited<ReturnType<typeof getDb>>, categoryId: string, limit: Paise | null): Promise<void> {
+  const rows = db.select().from(budgets).where(and(isNull(budgets.deletedAt), eq(budgets.categoryAccountId, categoryId))).all();
+  const old = rows.find((r) => r.month === null);
+  if (!old || old.limitPaise === null || old.limitPaise === limit) return;
+  const carries = carryRowsAll(db).filter((r) => r.categoryAccountId === categoryId);
+  const firstCarry = carries.reduce<MonthKey | null>((first, r) => (first === null || r.month < first ? r.month : first), null);
+  let from = monthOf(new Date(old.createdAt));
+  if (firstCarry !== null && addMonths(firstCarry, -1) < from) from = addMonths(firstCarry, -1);
+  const overridden = new Set(rows.filter((r) => r.month !== null).map((r) => r.month!));
+  const months = monthsToKeep(from, currentMonth(), overridden);
+  if (months.length === 0) return;
+  const values = await Promise.all(
+    months.map(async (m) => ({ id: await derivedId(`budget:${m}:${categoryId}`), month: m, categoryAccountId: categoryId, limitPaise: old.limitPaise, deletedAt: null, dirty: 1 })),
+  );
+  db.transaction((t) => {
+    for (const v of values) {
+      t.insert(budgets)
+        .values({ ...v, createdAt: now() })
+        .onConflictDoUpdate({ target: budgets.id, set: { ...v, rev: sql`${budgets.rev} + 1` } })
+        .run();
+    }
+  });
+}
+
+/**
  * BUD-1: sets (or with null, removes) a budget. With no month it is the
  * default for every month; with a month it overrides the default for that
  * month only, and null resets the month to the default. Setting an amount
@@ -579,6 +668,7 @@ export async function budgetConflict(categoryId: string): Promise<BudgetConflict
  */
 export async function setBudget(month: MonthKey | null, categoryId: string, limit: Paise | null): Promise<void> {
   const db = await getDb();
+  if (month === null) await keepPastMonths(db, categoryId, limit);
   const id = await derivedId(`budget:${month ?? 'default'}:${categoryId}`);
   const values = { month, categoryAccountId: categoryId, limitPaise: limit, deletedAt: limit === null ? now() : null, dirty: 1 };
   const overlapping =

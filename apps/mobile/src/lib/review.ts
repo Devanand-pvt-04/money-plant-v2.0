@@ -62,7 +62,21 @@ export interface MonthReview {
   habits: SpendingHabits;
   /** BUD-5: leftovers and overspends that can carry into this month; empty for older months. */
   carries: CarryChoice[];
+  /** BUD-5: how each budget's limit this month came about, keyed by category: what was set, plus or minus carries. */
+  limits: Record<string, BudgetMaking>;
+  /** BUD-5: earlier overspends still to come off after this month; `waiting` when the category has no budget to take them from. */
+  stillComingOff: { category: CategoryNode; from: MonthKey; left: Paise; clearsBy: MonthKey | null; waiting: boolean }[];
   moved: MonthOverview['moved'];
+}
+
+/** BUD-5: a month's budget for one category, before and after carries. */
+export interface BudgetMaking {
+  /** Set for the month (its own budget, else the every-month one), before carries. */
+  set: Paise;
+  carriedIn: Paise | null;
+  takenOff: Paise | null;
+  /** The months whose overspends came off this one, oldest first. */
+  takenFor: MonthKey[];
 }
 
 const ignoredKey = (categoryId: string) => `review.ignored.${categoryId}`;
@@ -123,6 +137,8 @@ export async function monthReview(month: MonthKey): Promise<MonthReview> {
       categoryId: l.category!.id,
       spent: l.spent,
       limit: l.limit,
+      // BUD-5: suggestions change the every-month budget, so they compare against it, not against carries.
+      everyMonth: l.limit === null ? null : (l.setting.default ?? l.setting.limit),
       previous: spentBefore(l.category!.id),
       canStart: l.category!.parentId === null && !branchHasBudget(l.category!.id),
       oneOffs: findOneOffs(inLine(l.category!.id), home === 'INR' ? undefined : 3 * suggestionStep(home)),
@@ -176,6 +192,24 @@ export async function monthReview(month: MonthKey): Promise<MonthReview> {
     ignored,
     habits,
     carries,
+    limits: Object.fromEntries(
+      overview.lines
+        .filter((l) => l.limit !== null && l.setting.limit !== null)
+        .map((l) => [
+          l.category!.id,
+          {
+            set: l.setting.limit!,
+            carriedIn: l.carriedIn,
+            takenOff: l.takenOff,
+            takenFor: [...new Set(l.overspends.filter((d) => d.taken > 0).map((d) => d.from))].sort(),
+          },
+        ]),
+    ),
+    stillComingOff: overview.lines.flatMap((l) =>
+      l.overspends
+        .filter((d) => d.left > 0 && d.into <= month)
+        .map((d) => ({ category: l.category!, from: d.from, left: d.left, clearsBy: d.clearsBy, waiting: l.limit === null })),
+    ),
     moved: overview.moved,
   };
 }

@@ -51,6 +51,14 @@ describe('reviewSuggestions', () => {
     expect(s!.oneOffs).toEqual([oneOff]);
   });
 
+  it('compares against the every-month budget, not one shrunk by an earlier overspend (BUD-5)', () => {
+    // ₹10,000 a month, ₹3,000 of it taken off for last month's overspend: spending ₹8,500 is under budget, not a reason to "raise" to ₹8,500.
+    const shrunk = line({ categoryId: 'food', limit: r(7000), everyMonth: r(10000), spent: r(8500), previous: [r(0), r(8200), r(8600)] });
+    expect(reviewSuggestions([shrunk])).toEqual([]);
+    // Without the every-month amount it would have lowered the budget by "raising" it.
+    expect(reviewSuggestions([{ ...shrunk, everyMonth: undefined }])[0]).toMatchObject({ kind: 'raise', current: r(7000), suggested: r(8500) });
+  });
+
   it('leaves a budget alone when only one month went over', () => {
     expect(reviewSuggestions([line({ categoryId: 'food', limit: r(4000), spent: r(5200), previous: [r(0), r(3000), r(3900)] })])).toEqual([]);
   });

@@ -7,8 +7,14 @@ export interface ReviewLine {
   categoryId: string;
   /** Spent in the reviewed month, sub-categories included. */
   spent: Paise;
-  /** The budget that counted in the reviewed month, or null. */
+  /** The budget that counted in the reviewed month, carries included, or null. */
   limit: Paise | null;
+  /**
+   * BUD-5: the budget set for every month, before carries, when it differs
+   * from `limit`. Suggestions change this amount, so they compare against it:
+   * an overspend taken off must not read as a smaller budget to raise.
+   */
+  everyMonth?: Paise | null;
   /** Spent in the 3 months before, oldest first. */
   previous: readonly Paise[];
   /**
@@ -153,7 +159,7 @@ export function reviewSuggestions(
       if (line.canStart && suggested >= startMin) starts.push({ ...base, kind: 'start', current: null });
       continue;
     }
-    const limit = line.limit;
+    const limit = line.everyMonth ?? line.limit;
     const overCount = months.filter((spent) => spent > limit).length;
     if (overCount >= 2 && suggested > limit) raises.push({ ...base, kind: 'raise', current: limit });
     else if (months.every((spent) => spent < limit * LOWER_BELOW) && suggested < limit) lowers.push({ ...base, kind: 'lower', current: limit });
