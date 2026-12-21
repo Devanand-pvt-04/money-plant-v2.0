@@ -21,6 +21,7 @@ import {
   suggestionStep,
   withCarries,
   absorbDebts,
+  capPlan,
   carryPreview,
   debtClearsBy,
   monthsToKeep,
@@ -585,6 +586,12 @@ export function coverOption(overview: MonthOverview, categoryId: string, allowed
   return { month: overview.month, category: target.category!, over, base: target.setting.limit, from, total: paise(plan.reduce((sum, p) => sum + p.amount, 0)) };
 }
 
+/** BUD-6 (decision 0056): the cover cut down to `amount` (at most its total), from the siblings with the most left first. */
+export function capCover(option: CoverOption, amount: Paise): CoverOption {
+  const from = capPlan(option.from, Math.min(amount, option.total));
+  return { ...option, from, total: paise(from.reduce((sum, f) => sum + f.amount, 0)) };
+}
+
 /** BUD-6: "Groceries" or "Groceries and Snacks", for what covers an overspend. */
 export function coverNames(option: CoverOption): string {
   const names = option.from.map((f) => f.category.name);
@@ -936,13 +943,16 @@ async function readCovers(month: MonthKey): Promise<CoverRecord[]> {
  * coverOverspend does, and remembers each budget from before the cover, so
  * settleReviewChoices can work it out again when the month changes. Covering
  * the same sub-category again keeps the budgets from before the first cover.
+ * `cut` says the user chose less than the most it could cover (decision 0056).
  */
-export async function coverFromReview(option: CoverOption): Promise<void> {
+export async function coverFromReview(option: CoverOption, cut = false): Promise<void> {
   const records = await readCovers(option.month);
   const earlier = records.find((r) => r.categoryId === option.category.id);
   const from = [...(earlier?.from ?? [])];
   for (const f of option.from) if (!from.some((e) => e.categoryId === f.category.id)) from.push({ categoryId: f.category.id, base: f.base });
-  const record: CoverRecord = { categoryId: option.category.id, base: earlier?.base ?? option.base, from };
+  // Decision 0056: a cover the user cut short remembers the total chosen, so settling never grows it past that.
+  const cap = cut ? paise(option.base - (earlier?.base ?? option.base) + option.total) : undefined;
+  const record: CoverRecord = { categoryId: option.category.id, base: earlier?.base ?? option.base, from, ...(cap !== undefined ? { cap } : {}) };
   await kvSet(coversKey(option.month), JSON.stringify([...records.filter((r) => r !== earlier), record]));
   await coverOverspend(option);
 }

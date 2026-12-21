@@ -4,6 +4,7 @@ import { Stack, router, useLocalSearchParams } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { addMonths, budgetPace, daysInMonth, paise, standout, type MonthKey, type Pace, type Paise } from '@money-plant/core';
 import { askToReplaceBudgets } from '@/components/budget-overlap';
+import { CoverSheet } from '@/components/cover-sheet';
 import { BudgetSheet } from '@/components/budget-sheet';
 import { categoryStyle } from '@/components/category-style';
 import { formatDate, formatDay, formatMonth, formatHome as rupees } from '@/components/format';
@@ -111,6 +112,7 @@ export default function CategoryMonth() {
   // The budget sheet; it closes before another sheet opens over the page.
   const [settings, setSettings] = useState(false);
   const [picking, setPicking] = useState<OverspendDebt | null>(null);
+  const [covering, setCovering] = useState<CoverOption | null>(null);
   const [start, setStart] = useState<Paise | null>(null);
   const [tab, setTab] = useState<Tab>('entries');
   const [order, setOrder] = useState<Order>('date');
@@ -561,9 +563,11 @@ export default function CategoryMonth() {
             setSettings(false);
             setPicking(debt);
           }}
+          onCover={setCovering}
           onClose={() => setSettings(false)}
         />
       </Sheet>
+      <CoverSheet option={covering} onClose={() => setCovering(null)} onCover={(option) => void coverOverspend(option)} />
       <SpreadSheet
         visible={picking !== null}
         amount={picking?.left ?? paise(0)}
@@ -765,7 +769,13 @@ function OverspendRow({ debt, onChange }: { debt: OverspendDebt; onChange: () =>
  * sub-categories count, carry-over, overspends still coming off, and covering
  * this month's overspend from other sub-categories.
  */
-function BudgetSettings(props: { data: Data; onEdit: (target: 'default' | 'month') => void; onPick: (debt: OverspendDebt) => void; onClose: () => void }) {
+function BudgetSettings(props: {
+  data: Data;
+  onEdit: (target: 'default' | 'month') => void;
+  onPick: (debt: OverspendDebt) => void;
+  onCover: (option: CoverOption) => void;
+  onClose: () => void;
+}) {
   const styles = useStyles();
   const { month, line, category, subs, cover, parentName } = props.data;
   const setting = line?.setting ?? { default: null, override: null, limit: null };
@@ -778,21 +788,10 @@ function BudgetSettings(props: { data: Data; onEdit: (target: 'default' | 'month
     props.onClose();
     router.push(`/budget/${id}?month=${month}`);
   };
-  const coverIt = (option: CoverOption) =>
-    Alert.alert(
-      `Cover ${rupees(option.total)} from ${coverNames(option)}?`,
-      `Moves ${rupees(option.total)} of ${monthName(month)}'s budget from ${coverNames(option)} to ${name}. Other months stay as they are; reset ${monthName(month)} on each budget to undo.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Cover',
-          onPress: () => {
-            props.onClose();
-            void coverOverspend(option);
-          },
-        },
-      ],
-    );
+  const coverIt = (option: CoverOption) => {
+    props.onClose();
+    props.onCover(option);
+  };
   return (
     <ScrollView contentContainerStyle={styles.settings}>
       {line?.inParentBudget && <Text style={styles.meta}>Counted in {parentName}'s budget. A budget here replaces {parentName}'s, so you can budget each sub-category.</Text>}

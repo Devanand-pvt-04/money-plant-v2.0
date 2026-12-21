@@ -31,6 +31,9 @@ export function BudgetSheet(props: {
   note?: string;
   value: Paise | null;
   removeLabel?: string;
+  /** The most it takes, and the Save button's label (decision 0056). */
+  max?: Paise;
+  saveLabel?: string;
   onSave: (limit: Paise | null) => void;
   onClose: () => void;
 }) {
@@ -48,6 +51,7 @@ export function BudgetSheet(props: {
   function save() {
     const amount = parseMoney(text, homeCurrency());
     if (amount === null || amount <= 0) return setError('Enter an amount above zero');
+    if (props.max !== undefined && amount > props.max) return setError(`At most ${formatHome(props.max, homeCurrency())}`);
     props.onSave(paise(amount));
   }
 
@@ -69,7 +73,7 @@ export function BudgetSheet(props: {
         />
       </View>
       {error && <ErrorText>{error}</ErrorText>}
-      <Button title="Save" onPress={save} disabled={text.trim() === ''} />
+      <Button title={props.saveLabel ?? 'Save'} onPress={save} disabled={text.trim() === ''} />
       {props.removeLabel && (
         <Pressable accessibilityRole="button" onPress={() => props.onSave(null)} style={styles.remove} hitSlop={4}>
           <Text style={styles.removeText}>{props.removeLabel}</Text>
