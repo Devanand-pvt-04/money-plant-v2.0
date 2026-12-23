@@ -21,6 +21,7 @@ import {
   coverOverspend,
   currentMonth,
   daysLeft,
+  defaultChangeStarts,
   monthOverview,
   setBudget,
   spreadText,
@@ -51,6 +52,8 @@ interface Data {
   subs: BudgetLine[];
   /** BUD-6: this month, what other sub-categories could cover of this one's overspend. */
   cover: CoverOption | null;
+  /** Decision 0058: the first month a change to the every-month budget applies to. */
+  changesFrom: MonthKey;
 }
 
 async function load(id: string, month: MonthKey): Promise<Data> {
@@ -61,7 +64,8 @@ async function load(id: string, month: MonthKey): Promise<Data> {
   const parentName = category?.parentId ? (names.get(category.parentId) ?? null) : null;
   const subs = categoryId === null ? [] : overview.lines.filter((l) => l.category?.parentId === categoryId);
   const cover = categoryId !== null && month === currentMonth() ? coverOption(overview, categoryId) : null;
-  return { month, category, line, detail, names, outside: overview.outside, elapsed: overview.elapsed, parentName, subs, cover };
+  const changesFrom = categoryId !== null ? await defaultChangeStarts(categoryId) : currentMonth();
+  return { month, category, line, detail, names, outside: overview.outside, elapsed: overview.elapsed, parentName, subs, cover, changesFrom };
 }
 
 /** Places shown before "Show all", and as filters. */
@@ -75,6 +79,19 @@ type Filter = { kind: 'place' | 'category' | 'account'; id: string } | null;
 const shortMonth = (month: MonthKey) => formatMonth(month).slice(0, 3);
 const monthName = (month: MonthKey) => formatMonth(month).split(' ')[0]!;
 const percent = (share: number) => `${Math.round(share * 100)}%`;
+
+/**
+ * Decision 0058: what the every-month sheet says. A change to an existing
+ * budget applies from next month, so this month keeps its budget unless the
+ * user changes it with "<Month> only".
+ */
+function defaultNote(data: Data, setting: { default: Paise | null; override: Paise | null }): string {
+  const now = currentMonth();
+  if (setting.default === null || data.changesFrom <= now) return 'Applies to every month unless you change one.';
+  const from = `Changes apply from ${monthName(data.changesFrom)}.`;
+  if (data.month !== now) return `${from} ${monthName(now)} and the months before keep their budget.`;
+  return `${from} ${monthName(now)} stays at ${rupees(setting.override ?? setting.default)}; change it with "${monthName(now)} only".`;
+}
 
 /** What's left a day while under budget this month, today included (decision 0015). */
 function perDay(line: BudgetLine | null, month: MonthKey): Paise | null {
@@ -582,7 +599,7 @@ export default function CategoryMonth() {
       <BudgetSheet
         visible={editing === 'default'}
         title={`${title}: every month`}
-        note="Applies to every month unless you change one."
+        note={defaultNote(data, setting)}
         value={setting.default ?? start}
         removeLabel={setting.default !== null ? 'Remove budget' : undefined}
         onSave={(value) => save('default', value)}
@@ -831,7 +848,13 @@ function BudgetSettings(props: {
       <View style={styles.panel}>
         <BudgetRow
           title="Every month"
-          note={setting.default === null ? 'No budget yet. It applies to every month unless you change one' : 'Applies to every month unless you change one'}
+          note={
+            setting.default === null
+              ? 'No budget yet. It applies to every month unless you change one'
+              : props.data.changesFrom > currentMonth()
+                ? `A change applies from ${monthName(props.data.changesFrom)}`
+                : 'Applies to every month unless you change one'
+          }
           amount={setting.default}
           onPress={() => props.onEdit('default')}
         />

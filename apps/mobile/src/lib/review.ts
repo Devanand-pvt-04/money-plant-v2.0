@@ -1,5 +1,6 @@
 import {
   addMonths,
+  reviewChangeStartsFrom,
   findOneOffs,
   overspends,
   reviewOpensAt,
@@ -214,9 +215,14 @@ export async function monthReview(month: MonthKey): Promise<MonthReview> {
   };
 }
 
-/** Accepting a suggestion sets that category's budget for every month (BUD-1). */
-export async function acceptSuggestion(categoryId: string, limit: Paise): Promise<void> {
-  await setBudget(null, categoryId, limit);
+/** Decision 0058: the first month a budget accepted in `month`'s review applies to. */
+export function suggestionStartsFrom(month: MonthKey): MonthKey {
+  return reviewChangeStartsFrom(month, currentMonth());
+}
+
+/** Accepting a suggestion in `month`'s review sets that category's budget for every month from the month after (BUD-1, decision 0058). */
+export async function acceptSuggestion(categoryId: string, limit: Paise, month: MonthKey): Promise<void> {
+  await setBudget(null, categoryId, limit, suggestionStartsFrom(month));
 }
 
 /**

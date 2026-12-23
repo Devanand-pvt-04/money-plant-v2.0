@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { paise } from './money';
-import { OVERALL, daysInMonth, runningTotals, spentThrough, standout, addMonths, breakdown, budgetPace, budgetSettings, budgetTotal, countedBudgets, effectiveBudgets, rollUp, suggestBudget, suggestionStep, sortBudgets, combineBudgets, withCarries, carryQuestions, absorbDebts, debtClearsBy, coverPlan, resettleCarry, resettleCover, capPlan, carryPreview, monthsToKeep, type CarryDebt } from './budget';
+import { OVERALL, daysInMonth, runningTotals, spentThrough, standout, addMonths, breakdown, budgetPace, budgetSettings, budgetTotal, countedBudgets, effectiveBudgets, rollUp, suggestBudget, suggestionStep, sortBudgets, combineBudgets, withCarries, carryQuestions, absorbDebts, debtClearsBy, coverPlan, resettleCarry, resettleCover, capPlan, carryPreview, monthsToKeep, changeStartsFrom, reviewChangeStartsFrom, type CarryDebt } from './budget';
 
 describe('effectiveBudgets', () => {
   const rows = [
@@ -446,16 +446,41 @@ describe('carryPreview (BUD-5)', () => {
   });
 });
 
-describe('monthsToKeep (decision 0055)', () => {
-  it('lists past months without a budget of their own, up to last month', () => {
-    expect(monthsToKeep('2026-09', '2026-12', new Set(['2026-10']))).toEqual(['2026-09', '2026-11']);
+describe('monthsToKeep (decisions 0055, 0058)', () => {
+  it('lists months without a budget of their own, up to the month before the new budget starts', () => {
+    expect(monthsToKeep('2026-09', '2027-01', new Set(['2026-10']))).toEqual(['2026-09', '2026-11', '2026-12']);
   });
 
-  it('keeps nothing when the budget was set this month', () => {
+  it('keeps nothing when the new budget starts in the month the old one was set', () => {
     expect(monthsToKeep('2026-12', '2026-12', new Set())).toEqual([]);
   });
 
+  it('keeps the current month when the new budget starts next month', () => {
+    expect(monthsToKeep('2026-12', '2027-01', new Set())).toEqual(['2026-12']);
+  });
+
   it('goes back at most max months', () => {
-    expect(monthsToKeep('2020-01', '2026-12', new Set(), 2)).toEqual(['2026-10', '2026-11']);
+    expect(monthsToKeep('2020-01', '2027-01', new Set(), 2)).toEqual(['2026-11', '2026-12']);
+  });
+});
+
+describe('changeStartsFrom (decision 0058)', () => {
+  it('starts a change to an older budget next month', () => {
+    expect(changeStartsFrom('2026-10', '2026-12')).toBe('2027-01');
+  });
+
+  it('applies a change to a budget set this month right away', () => {
+    expect(changeStartsFrom('2026-12', '2026-12')).toBe('2026-12');
+  });
+});
+
+describe('reviewChangeStartsFrom (decision 0058)', () => {
+  it('starts from the month after the reviewed one', () => {
+    expect(reviewChangeStartsFrom('2026-11', '2026-12')).toBe('2026-12');
+    expect(reviewChangeStartsFrom('2026-12', '2026-12')).toBe('2027-01');
+  });
+
+  it('never reaches back before this month for an older review', () => {
+    expect(reviewChangeStartsFrom('2026-08', '2026-12')).toBe('2026-12');
   });
 });
