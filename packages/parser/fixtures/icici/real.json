@@ -20,6 +20,20 @@
         "reference": "629400000001",
         "channel": "upi"
       }
+    },
+    {
+      "sender": "JD-ICICIT-S",
+      "body": "ICICI Bank Savings Account XX123 is debited for Rs 30.00 on 23-Dec-26 at 09:41:04 for payment to CITY CANTEEN from UPI App. UPI Ref. No.: 635700000001. Call 18002662 for dispute.",
+      "expect": {
+        "template": "icici.upi_payment",
+        "direction": "debit",
+        "amount": 3000,
+        "instrument": "account",
+        "accountLast": "123",
+        "counterparty": "CITY CANTEEN",
+        "reference": "635700000001",
+        "channel": "upi"
+      }
     }
   ]
 }
