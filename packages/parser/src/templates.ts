@@ -60,6 +60,10 @@ export const TEMPLATES: readonly Template[] = [
     String.raw`ICICI Bank Account ${MASK}(?<last>\d{3,4}) (?:is )?credited:?\s*${CUR}${A} on [\w\-]+\.\s*Info:?\s*(?<cp>[^\n]+?)\.\s*Available Balance is ${CUR}${BAL}`),
   t('icici.acct_debit', 'icici', 'debit', 'account',
     String.raw`ICICI Bank Acc(?:oun)?t ${MASK}(?<last>\d{3,4}) (?:is )?debited (?:with|for) ${CUR}${A} on [\w\-]+\.?\s*(?:Info:?\s*(?<cp>[^\n]+?)\.)?\s*Available Balance is ${CUR}${BAL}`),
+  // "ICICI Bank Savings Account XX123 is debited for Rs 30.00 on 23-Dec-26 at 09:41:04 for payment to
+  // CITY CANTEEN from UPI App. UPI Ref. No.: 635700000001": the newer UPI wording, with the time after the date.
+  t('icici.upi_payment', 'icici', 'debit', 'account',
+    String.raw`ICICI Bank (?:Savings |Current |Salary )?Acc(?:oun)?t ${MASK}(?<last>\d{3,4}) (?:is )?debited (?:for|with) ${CUR}${A} on [\w\-]+(?: at [\d:]+)? for payment to (?<cp>[^\n]+?)(?:\s+from\s+[^\n]*?)?\.\s*UPI Ref\.?\s*(?:No\.?)?\s*:?\s*(?<ref>\d+)`),
   // An autopay debit under a UPI mandate: SIPs, deposits, loan EMIs, subscriptions (REC-1).
   t('icici.mandate_debit', 'icici', 'debit', 'account',
     String.raw`${CUR}${A} debited from ICICI Bank (?:Savings |Current |Salary )?Acc(?:oun)?t ${MASK}(?<last>\d{3,4}) on [\w\-]+ towards (?<cp>[^\n]+?)\s+for (?:UPI )?(?:e-?)?Mandate AutoPay\b[^\n]*?Ref(?:erence)?\.?\s*No\.?\s*(?<ref>\d+)`),

@@ -112,6 +112,16 @@ describe('generic parser', () => {
     });
   });
 
+  it('never takes the time after "at" as the payee', () => {
+    const result = parseBankText('sbi', 'Your A/c XX4321 is debited for Rs 75.00 on 23-Dec-26 at 18:05:10 for payment to TEA STALL from UPI App. UPI Ref. No.: 635700000002.');
+    expect(result).toMatchObject({ status: 'parsed', transaction: { template: 'generic', counterparty: 'TEA STALL', accountLast: '4321', reference: '635700000002' } });
+  });
+
+  it('skips a time after "at" and keeps looking for the merchant', () => {
+    const result = parseBankText('sbi', 'Rs 120.00 spent on card XX9876 on 23-Dec-26 at 18:05 at CITY BAKERY. Avl bal Rs 5,000.');
+    expect(result).toMatchObject({ status: 'parsed', transaction: { counterparty: 'CITY BAKERY' } });
+  });
+
   it('lowers confidence when it cannot find the account', () => {
     const result = parseBankText('sbi', 'Rs 300 credited for refund from FLIPKART.');
     expect(result).toMatchObject({ status: 'parsed', transaction: { direction: 'credit', accountLast: null, confidence: 0.5 } });

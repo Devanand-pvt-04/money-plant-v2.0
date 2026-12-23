@@ -174,13 +174,17 @@ export function extractVpa(text: string): string | null {
   return match ? match[1]!.toLowerCase() : null;
 }
 
-const STOP = String.raw`(?=\s*\(|\s+on\b|\s+On\b|\s+for\b|\.\s|\.$|\s*\n|\s+UPI\b|\s+thru\b|\s+Ref|\s+Avl|\s+Bal\b|\s+IMPS\b|\s+NEFT\b|,|;|$)`;
+const STOP_WORDS = String.raw`\s*\(|\s+on\b|\s+On\b|\s+for\b|\.\s|\.$|\s*\n|\s+UPI\b|\s+thru\b|\s+Ref|\s+Avl|\s+Bal\b|\s+IMPS\b|\s+NEFT\b|,|;|$`;
+const STOP = `(?=${STOP_WORDS})`;
 const COUNTERPARTY_PATTERNS: readonly RegExp[] = [
   /\bto\s+VPA\s+([\w.\-]+@[a-z]+)/i,
   /\btrf\s+to\s+([^\n]+?)(?=\s+Ref|\s+on\b|\.|$)/i,
   /\btransfer\s+from\s+([^\n]+?)(?=\s+Ref|\s+on\b|\.|$)/i,
   /;\s*([^;\n]+?)\s+credited\b/i,
-  new RegExp(String.raw`\bat\s+([^\n]+?)` + STOP, 'i'),
+  // "debited ... at 09:41:04 for payment to CITY CANTEEN from UPI App": the payee follows "payment to".
+  new RegExp(String.raw`\bfor\s+payment\s+to\s+([^\n]+?)` + `(?=\\s+from\\b|${STOP_WORDS})`, 'i'),
+  // "at 09:41:04" is the time of the payment, not a merchant.
+  new RegExp(String.raw`\bat\s+(?!\d{1,2}[:.]\d{2}\b)([^\n]+?)` + STOP, 'gi'),
   // "debited ... towards Autopay for ACME FINANCE, UPI Mandate": the payee follows the autopay word.
   new RegExp(String.raw`\btowards\s+(?:UPI\s+)?auto[- ]?pay\s+for\s+([^\n]+?)` + STOP, 'i'),
   // "debited ... towards NETFLIX for e-mandate": the payee of an autopay or bill payment.
@@ -214,6 +218,8 @@ export function cleanCounterparty(raw: string): string | null {
   if (/^(?:your\s+)?(?:hdfc|icici|sbi|hsbc)?\s*(?:bank\s+)?(?:savings\s+|current\s+|salary\s+)?(?:a\/c|ac\b|acct|account|card|credit card|debit card)/i.test(value)) return null;
   // "ICICI Bank Savings Account XX123": a masked number after an account word is the user's own account.
   if (/\b(?:a\/c|acct|account|card)\s*(?:no\.?\s*)?[xX*]+\d{3,4}\b/i.test(value)) return null;
+  // "on 23-Dec-26 at 09:41:04": a time or a date is never the payee.
+  if (/^\d{1,2}[:.]\d{2}(?:[:.]\d{2})?(?:\s*(?:am|pm|hrs?|IST))?$|^\d{1,4}[\-\/][\w]{1,3}[\-\/]\d{2,4}$/i.test(value)) return null;
   if (/^(?:a\/c|account) linked to|^mobile|^your\b|^\d+$|^date\b/i.test(value)) return null;
   return value.slice(0, 60);
 }
