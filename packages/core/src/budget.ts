@@ -556,15 +556,32 @@ export function carryPreview(
 }
 
 /**
- * BUD-1 (decision 0055): the past months that keep the old every-month budget
- * when it changes: each month from `from` (when the old budget was set, or an
- * earlier month a carry reaches back to) up to the month before `current`
- * that has no budget of its own, at most `max` months back.
+ * Decision 0058: the first month a change to the every-month budget applies
+ * to. Next month, so the current month keeps the budget it started with; but
+ * a budget first set this month (`setIn`) is still being settled, so changing
+ * it applies to this month too.
  */
-export function monthsToKeep(from: MonthKey, current: MonthKey, overridden: ReadonlySet<MonthKey>, max = 24): MonthKey[] {
+export function changeStartsFrom(setIn: MonthKey | null, current: MonthKey): MonthKey {
+  return setIn === current ? current : addMonths(current, 1);
+}
+
+/** Decision 0058: a budget accepted in a month's review applies from the month after it, or from this month for an older review. */
+export function reviewChangeStartsFrom(reviewed: MonthKey, current: MonthKey): MonthKey {
+  const next = addMonths(reviewed, 1);
+  return next > current ? next : current;
+}
+
+/**
+ * BUD-1 (decisions 0055, 0058): the months that keep the old every-month
+ * budget when it changes: each month from `from` (when the old budget was
+ * set, or an earlier month a carry reaches back to) up to the month before
+ * `until`, the first month the new budget applies, that has no budget of its
+ * own, at most `max` months before `until`.
+ */
+export function monthsToKeep(from: MonthKey, until: MonthKey, overridden: ReadonlySet<MonthKey>, max = 24): MonthKey[] {
   const result: MonthKey[] = [];
-  const earliest = addMonths(current, -max);
-  for (let month = from < earliest ? earliest : from; month < current; month = addMonths(month, 1)) {
+  const earliest = addMonths(until, -max);
+  for (let month = from < earliest ? earliest : from; month < until; month = addMonths(month, 1)) {
     if (!overridden.has(month)) result.push(month);
   }
   return result;

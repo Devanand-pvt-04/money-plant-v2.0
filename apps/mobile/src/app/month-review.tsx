@@ -12,7 +12,7 @@ import { ProgressBar, SectionTitle, radius, useColors, makeStyles, MoneyCard } f
 import { aiReviewFor, type AiReview } from '@/lib/ai-review';
 import { aiEnabled } from '@/lib/ai-settings';
 import { requestNotificationPermission } from '@/lib/notifications';
-import { acceptSuggestion, ignoreSuggestion, lastMonth, monthReview, unignoreSuggestion, type BudgetMaking, type MonthReview, type ReviewOverspend, type ReviewSuggestion } from '@/lib/review';
+import { acceptSuggestion, ignoreSuggestion, lastMonth, monthReview, suggestionStartsFrom, unignoreSuggestion, type BudgetMaking, type MonthReview, type ReviewOverspend, type ReviewSuggestion } from '@/lib/review';
 import { answerCarries, coverFromReview, coverNames, currentMonth, previewOverspend, spreadText, type CarryChoice, type CoverOption } from '@/lib/budgets';
 import { CoverSheet } from '@/components/cover-sheet';
 import { closeMonth, closedAt, reopenMonth, reviewOpenEarly } from '@/lib/review-window';
@@ -80,13 +80,13 @@ export default function MonthReviewScreen() {
       <BudgetSheet
         visible={editing !== null}
         title={`Budget for ${editing?.category.name ?? ''}`}
-        note="Applies to every month. You can change one month from the category."
+        note={`Applies to every month from ${monthName(suggestionStartsFrom(month))}. You can change one month from the category.`}
         value={editing?.suggested ?? null}
         onSave={async (limit) => {
           const target = editing!;
           setEditing(null);
           if (limit === null) return;
-          await acceptSuggestion(target.categoryId, limit);
+          await acceptSuggestion(target.categoryId, limit, month);
           await requestNotificationPermission();
         }}
         onClose={() => setEditing(null)}
@@ -562,7 +562,7 @@ function SuggestionCard({ suggestion: s, month, onEdit, onIgnored }: { suggestio
           primary
           onPress={async () => {
             setBusy(true);
-            await acceptSuggestion(s.categoryId, picked);
+            await acceptSuggestion(s.categoryId, picked, month);
             await requestNotificationPermission();
           }}
         />

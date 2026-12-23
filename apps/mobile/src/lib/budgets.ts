@@ -25,6 +25,7 @@ import {
   carryPreview,
   debtClearsBy,
   monthsToKeep,
+  changeStartsFrom,
   resettleCarry,
   resettleCover,
   reviewWindowOpen,
@@ -635,14 +636,31 @@ export async function budgetConflict(categoryId: string): Promise<BudgetConflict
   return parent && rows.some((r) => r.categoryId === parent.id) ? { kind: 'parent', name: parent.name } : null;
 }
 
+/** Decision 0058: the first month a change to an every-month budget first set at `created` applies to (see changeStartsFrom). */
+export function defaultStartsFrom(created: Date | null): MonthKey {
+  return changeStartsFrom(created === null ? null : monthOf(created), currentMonth());
+}
+
+/** Decision 0058: the first month a change to this category's every-month budget would apply to. */
+export async function defaultChangeStarts(categoryId: string): Promise<MonthKey> {
+  const db = await getDb();
+  const old = db
+    .select()
+    .from(budgets)
+    .where(and(isNull(budgets.deletedAt), eq(budgets.categoryAccountId, categoryId), isNull(budgets.month)))
+    .all()[0];
+  return old && old.limitPaise !== null ? defaultStartsFrom(new Date(old.createdAt)) : currentMonth();
+}
+
 /**
- * BUD-1 (decision 0055): before the every-month budget changes or goes,
- * each past month that used it keeps it as its own budget, so last month's
- * review, its overspends and leftovers, and what carries took off stay as
- * they were. Runs from the month the old budget was set (or the month before
- * the first carry on the category, if earlier) to last month.
+ * BUD-1 (decisions 0055, 0058): before the every-month budget changes or
+ * goes, each month before `startsFrom` that used it keeps it as its own
+ * budget, so last month's review, its overspends and leftovers, what carries
+ * took off, and this month's budget stay as they were. Runs from the month
+ * the old budget was set (or the month before the first carry on the
+ * category, if earlier).
  */
-async function keepPastMonths(db: Awaited<ReturnType<typeof getDb>>, categoryId: string, limit: Paise | null): Promise<void> {
+async function keepOldMonths(db: Awaited<ReturnType<typeof getDb>>, categoryId: string, limit: Paise | null, startsFrom?: MonthKey): Promise<void> {
   const rows = db.select().from(budgets).where(and(isNull(budgets.deletedAt), eq(budgets.categoryAccountId, categoryId))).all();
   const old = rows.find((r) => r.month === null);
   if (!old || old.limitPaise === null || old.limitPaise === limit) return;
@@ -651,7 +669,7 @@ async function keepPastMonths(db: Awaited<ReturnType<typeof getDb>>, categoryId:
   let from = monthOf(new Date(old.createdAt));
   if (firstCarry !== null && addMonths(firstCarry, -1) < from) from = addMonths(firstCarry, -1);
   const overridden = new Set(rows.filter((r) => r.month !== null).map((r) => r.month!));
-  const months = monthsToKeep(from, currentMonth(), overridden);
+  const months = monthsToKeep(from, startsFrom ?? defaultStartsFrom(new Date(old.createdAt)), overridden);
   if (months.length === 0) return;
   const values = await Promise.all(
     months.map(async (m) => ({ id: await derivedId(`budget:${m}:${categoryId}`), month: m, categoryAccountId: categoryId, limitPaise: old.limitPaise, deletedAt: null, dirty: 1 })),
@@ -672,10 +690,12 @@ async function keepPastMonths(db: Awaited<ReturnType<typeof getDb>>, categoryId:
  * month only, and null resets the month to the default. Setting an amount
  * removes the budgets it would overlap: a parent's sub-category budgets, or
  * a sub-category's parent budget, in every month (see budgetConflict).
+ * A changed every-month budget applies from `startsFrom` (decision 0058; by
+ * default next month, see defaultStartsFrom); months before it keep the old one.
  */
-export async function setBudget(month: MonthKey | null, categoryId: string, limit: Paise | null): Promise<void> {
+export async function setBudget(month: MonthKey | null, categoryId: string, limit: Paise | null, startsFrom?: MonthKey): Promise<void> {
   const db = await getDb();
-  if (month === null) await keepPastMonths(db, categoryId, limit);
+  if (month === null) await keepOldMonths(db, categoryId, limit, startsFrom);
   const id = await derivedId(`budget:${month ?? 'default'}:${categoryId}`);
   const values = { month, categoryAccountId: categoryId, limitPaise: limit, deletedAt: limit === null ? now() : null, dirty: 1 };
   const overlapping =
