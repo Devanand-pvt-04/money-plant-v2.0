@@ -10,3 +10,12 @@ packages:
 # install script, so it stays off.
 allowBuilds:
   esbuild: false
+
+# plist before 5.0.1 (GHSA-rwwr-mcmf-whxp, uncontrolled recursion) comes in
+# through Expo's build tooling (@expo/config-plugins > xcode > simple-plist),
+# which only touches iOS project files at build time, never the app. The fix is
+# plist 5, an ESM-only major release that simple-plist can't load safely, so
+# it's ignored for now (2026-12-23); drop this once Expo ships a fixed version.
+auditConfig:
+  ignoreGhsas:
+    - GHSA-rwwr-mcmf-whxp
