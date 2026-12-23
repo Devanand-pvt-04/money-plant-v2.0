@@ -25,7 +25,22 @@ import { Button, Card, Chip, Chips, ErrorText, Field, MoneyCard, figures, useCol
 import { categoryNames, listCategories, type CategoryNode } from '@/lib/categories';
 import { homeCurrency } from '@/lib/home-currency';
 import { getTransaction, listAccountBalances, type AccountBalance } from '@/lib/ledger';
-import { PAYS_INTO_TYPES, closeOccurrence, deleteRecurring, dueLabel, getRecurring, recurringAmount, saveRecurring, setRecurringStatus, today } from '@/lib/recurring';
+import {
+  PAYS_INTO_TYPES,
+  closeOccurrence,
+  deleteRecurring,
+  dueLabel,
+  getRecurring,
+  linkEntry,
+  paymentChoices,
+  recurringAmount,
+  saveRecurring,
+  setRecurringStatus,
+  today,
+  unlinkEntry,
+  type PaymentChoice,
+} from '@/lib/recurring';
+import { Sheet } from '@/components/sheet';
 import { toError } from '@/lib/errors';
 
 const ORIGIN_LABELS: Record<RecurringPayment['origin'], string> = {
@@ -57,6 +72,24 @@ export default function RecurringDetail() {
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(isNew);
   const [pickingAccount, setPickingAccount] = useState(false);
+  // Decision 0057: picking the entry that paid it, after "I paid this one" or to fix a wrong match.
+  const [choosing, setChoosing] = useState<'paid' | 'change' | null>(null);
+  const [choices, setChoices] = useState<PaymentChoice[]>([]);
+  const [lastEntry, setLastEntry] = useState<{ payee: string; at: string } | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    const txId = item?.lastTransactionId;
+    if (!txId) setLastEntry(null);
+    else
+      getTransaction(txId).then(
+        (found) => live && setLastEntry(found ? { payee: found.tx.counterparty?.trim() || 'Payment', at: found.tx.occurredAt } : null),
+        () => live && setLastEntry(null),
+      );
+    return () => {
+      live = false;
+    };
+  }, [item?.lastTransactionId]);
 
   useEffect(() => {
     navigation.setOptions({
@@ -148,6 +181,25 @@ export default function RecurringDetail() {
     }
   }
 
+  async function choose(mode: 'paid' | 'change') {
+    if (!item) return;
+    setChoices(await paymentChoices(item.id));
+    setChoosing(mode);
+  }
+
+  // Linking stays on this screen, so the user sees the new due date.
+  const settle = (work: () => Promise<void>) => {
+    if (!item) return;
+    setChoosing(null);
+    work().then(
+      async () => {
+        const saved = await getRecurring(item.id);
+        if (saved) setItem(saved);
+      },
+      (e: unknown) => setError(toError(e).message),
+    );
+  };
+
   const act = (work: () => Promise<void>) => () => void work().then(() => router.back(), (e: unknown) => setError(toError(e).message));
 
   const remove = () =>
@@ -163,7 +215,7 @@ export default function RecurringDetail() {
     const shortcuts: { icon: ComponentProps<typeof Feather>['name']; label: string; onPress: () => void }[] =
       item.status === 'active'
         ? [
-            { icon: 'check', label: 'I paid this one', onPress: act(() => closeOccurrence(item.id, 'paid')) },
+            { icon: 'check', label: 'I paid this one', onPress: () => void choose('paid') },
             { icon: 'skip-forward', label: 'Skip this one', onPress: act(() => closeOccurrence(item.id, 'skipped')) },
             { icon: 'pause', label: 'Pause', onPress: act(() => setRecurringStatus(item.id, 'paused')) },
           ]
@@ -205,11 +257,61 @@ export default function RecurringDetail() {
           <DetailRow label="Payee" value={item.vpa ?? item.merchant ?? 'None'} onPress={() => setEditing(true)} />
           <DetailRow label="Goes into" value={goesInto(item.categoryId)} onPress={() => setEditing(true)} />
           <DetailRow
-            label={ORIGIN_LABELS[item.origin]}
-            value={item.lastPaidAt ? `Last paid ${formatWhen(item.lastPaidAt)}` : 'Not seen paid yet'}
+            label="Last payment"
+            value={
+              lastEntry
+                ? `${lastEntry.payee} · ${formatWhen(lastEntry.at)}`
+                : item.lastPaidAt
+                  ? `Paid outside the app · ${formatWhen(item.lastPaidAt)}`
+                  : 'Not seen paid yet'
+            }
             onPress={item.lastTransactionId ? () => router.push(`/transaction/${item.lastTransactionId}`) : undefined}
           />
+          <DetailRow label="Wrong payment?" value="Pick the entry that paid it" onPress={() => void choose('change')} />
         </Card>
+        <Text style={styles.origin}>
+          {ORIGIN_LABELS[item.origin]}. A debit to this payee within 3 days of the due date and 10% of the amount counts as paid.
+        </Text>
+        <Sheet visible={choosing !== null} onClose={() => setChoosing(null)} title="Which entry paid it?" tall={choices.length > 4}>
+          <Text style={styles.hint}>
+            It counts as the latest payment: the next due date follows it and the entry takes this payment's category. Entries you unlink are never matched again.
+          </Text>
+          <ScrollView>
+            {choices.length === 0 && <Text style={styles.hint}>No recent money-out entry fits this payee or amount.</Text>}
+            {choices.map(({ debit, accountName, likely }) => {
+              const current = debit.transactionId === item.lastTransactionId;
+              return (
+                <Pressable
+                  key={debit.transactionId}
+                  accessibilityRole="button"
+                  disabled={current}
+                  onPress={() => settle(() => linkEntry(item.id, debit.transactionId))}
+                  style={({ pressed }) => [styles.choice, pressed && styles.pressed]}
+                >
+                  <View style={styles.grow}>
+                    <Text style={styles.detailValue} numberOfLines={1}>
+                      {debit.label ?? debit.vpa ?? 'Payment'}
+                    </Text>
+                    <Text style={styles.detailLabel} numberOfLines={1}>
+                      {[formatWhen(debit.occurredAt), accountName, current ? 'counted now' : likely ? 'looks like it' : null].filter(Boolean).join(' · ')}
+                    </Text>
+                  </View>
+                  <Text style={styles.choiceAmount}>{recurringAmount({ amount: debit.amount, currency: item.currency })}</Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+          {choosing === 'paid' && (
+            <Button
+              title={`Paid outside the app (due ${formatDate(`${item.nextDue}T12:00:00`)})`}
+              variant="secondary"
+              onPress={() => settle(() => closeOccurrence(item.id, 'paid'))}
+            />
+          )}
+          {item.lastTransactionId && (
+            <Button title="Not paid by the counted entry" variant="secondary" onPress={() => settle(() => unlinkEntry(item.id))} />
+          )}
+        </Sheet>
         <Pressable accessibilityRole="button" style={styles.remove} onPress={remove}>
           <Text style={styles.removeText}>Delete</Text>
         </Pressable>
@@ -346,6 +448,9 @@ const useStyles = makeStyles((colors) => ({
   hint: { fontSize: 12, color: colors.muted, marginTop: 6, lineHeight: 17 },
   subLabel: { fontSize: 12, color: colors.muted, marginBottom: 6, marginTop: 4 },
   actions: { marginTop: 24, gap: 10 },
+  origin: { fontSize: 12, color: colors.muted, lineHeight: 17, marginHorizontal: 4 },
+  choice: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingHorizontal: 4, paddingVertical: 8 },
+  choiceAmount: { fontSize: 15, fontWeight: '600', color: colors.text, ...figures },
   remove: { alignSelf: 'center', minHeight: 44, justifyContent: 'center', paddingHorizontal: 16 },
   removeText: { fontSize: 14, fontWeight: '600', color: colors.danger },
 }));

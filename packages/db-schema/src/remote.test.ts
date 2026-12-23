@@ -263,6 +263,7 @@ describe('recurring mapping', () => {
       mandateRef: 'SI1234567890',
       lastPaidAt: '2026-09-25T06:30:00.000Z',
       lastTransactionId: 'tx-1',
+      notPaidBy: '["tx-0"]',
       createdAt: '2026-10-23T10:00:00.000Z',
       updatedAt: null,
       deletedAt: null,
@@ -270,7 +271,7 @@ describe('recurring mapping', () => {
       rev: 3,
     };
     const remote = toRemoteRecurring(local);
-    expect(remote).toMatchObject({ next_due: '2026-10-25', amount_paise: 64900, anchor_day: 25 });
+    expect(remote).toMatchObject({ next_due: '2026-10-25', amount_paise: 64900, anchor_day: 25, not_paid_by: ['tx-0'] });
     const back = fromRemoteRecurring({
       ...remote,
       user_id: 'u',

@@ -6,9 +6,11 @@ export type PayeeKind = 'person' | 'business';
 
 /**
  * Why an entry has its category (CAT-6). `user` means the user picked it;
- * `refund` means it took the category of the payment it refunds (LED-5).
+ * `refund` means it took the category of the payment it refunds (LED-5);
+ * `recurring` means it took the category of the recurring payment it paid
+ * (decision 0057), whose id is then in categoryRuleId.
  */
-export const CATEGORY_REASONS = ['rule', 'pattern', 'dictionary', 'ai', 'user', 'refund'] as const;
+export const CATEGORY_REASONS = ['rule', 'pattern', 'dictionary', 'ai', 'user', 'refund', 'recurring'] as const;
 export type CategoryReason = (typeof CATEGORY_REASONS)[number];
 
 /**

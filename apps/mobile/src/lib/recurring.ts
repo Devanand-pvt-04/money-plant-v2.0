@@ -15,13 +15,18 @@ import {
 } from '@money-plant/core';
 import { accountTypes, accounts, recurring, transactions, type LocalRecurring } from '@money-plant/db-schema';
 import {
+  amountClose,
   applyPreDebit,
   debitOf,
   detectRecurring,
   digitsMatch,
   dueState,
   institutionBank,
+  linkPayment,
+  payeeMatches,
+  paymentCandidates,
   settleRecurring,
+  unlinkPayment,
   shortfall,
   type Debit,
   type RecurringPayment,
@@ -35,7 +40,8 @@ import { listDeposits } from './deposits';
 import { notifyLedgerChange } from './events';
 import { listHoldings, payingAccounts, toTransfer } from './funds';
 import { OWN_TYPES, listAccountBalances, type AccountBalance } from './ledger';
-import { loadTransactions } from './ledger-store';
+import { loadTransactions, writeTransaction } from './ledger-store';
+import { entryFeatures, ownedAccountIds, recategoriseHistory } from './categories';
 import { cancelScheduled, notifyAt, requestNotificationPermission } from './notifications';
 
 /** How far back detection and matching look: the 6-month import plus a margin. */
@@ -70,7 +76,17 @@ function toPayment(row: LocalRecurring): RecurringPayment {
     mandateRef: row.mandateRef,
     lastPaidAt: row.lastPaidAt,
     lastTransactionId: row.lastTransactionId,
+    notPaidBy: parseIds(row.notPaidBy),
   };
+}
+
+function parseIds(text: string): string[] {
+  try {
+    const ids: unknown = JSON.parse(text);
+    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
 }
 
 function toRow(item: Omit<RecurringPayment, 'id' | 'currency'>) {
@@ -89,6 +105,7 @@ function toRow(item: Omit<RecurringPayment, 'id' | 'currency'>) {
     mandateRef: item.mandateRef,
     lastPaidAt: item.lastPaidAt,
     lastTransactionId: item.lastTransactionId,
+    notPaidBy: JSON.stringify(item.notPaidBy ?? []),
   };
 }
 
@@ -264,6 +281,127 @@ async function moveIntoInvestment(transactionIds: readonly string[], into: strin
   return changed;
 }
 
+/** Review questions about the category, which a recurring payment's category answers. */
+const CATEGORY_REVIEWS = new Set(['person', 'pattern', 'category_unsure']);
+
+/**
+ * Decision 0057: entries that paid a recurring payment take its spending
+ * category, unless the user picked one or it is a refund. Returns how many changed.
+ */
+async function fileUnder(item: RecurringPayment, transactionIds: readonly string[]): Promise<number> {
+  if (!item.categoryId || transactionIds.length === 0) return 0;
+  const db = await getDb();
+  const category = db.select({ type: accounts.type, deletedAt: accounts.deletedAt }).from(accounts).where(eq(accounts.id, item.categoryId)).get();
+  if (!category || category.type !== 'category' || category.deletedAt !== null) return 0;
+  const owned = ownedAccountIds(db);
+  let changed = 0;
+  for (const tx of loadTransactions(db, db.select().from(transactions).where(inArray(transactions.id, [...transactionIds])).all())) {
+    if (tx.kind !== 'expense' || tx.userSetFields.includes('category') || tx.categoryReason === 'user' || tx.categoryReason === 'refund') continue;
+    const features = entryFeatures(tx, owned);
+    if (!features || features.direction !== 'debit') continue;
+    const leg = tx.postings[features.categoryPostingIndex]!;
+    if (leg.accountId === item.categoryId && tx.categoryReason === 'recurring') continue;
+    const settles = tx.status === 'pending' && tx.reviewReason !== null && CATEGORY_REVIEWS.has(tx.reviewReason);
+    writeTransaction(db, {
+      ...tx,
+      categoryReason: 'recurring',
+      categoryRuleId: item.id,
+      postings: tx.postings.map((p, i) => (i === features.categoryPostingIndex ? { ...p, accountId: item.categoryId! } : p)),
+      ...(settles ? { status: 'confirmed' as const, reviewReason: null } : {}),
+    });
+    changed++;
+  }
+  return changed;
+}
+
+/** An entry that took its category from a recurring payment goes back to the usual categorising. */
+async function unfile(transactionId: string): Promise<void> {
+  const db = await getDb();
+  const [tx] = loadTransactions(db, db.select().from(transactions).where(eq(transactions.id, transactionId)).all());
+  if (!tx || tx.categoryReason !== 'recurring') return;
+  writeTransaction(db, { ...tx, categoryReason: null, categoryRuleId: null });
+  await recategoriseHistory({ only: (entry) => entry.id === transactionId });
+}
+
+/** Debits for the given entries, whatever their age. */
+async function debitsOf(transactionIds: readonly string[]): Promise<Debit[]> {
+  if (transactionIds.length === 0) return [];
+  const db = await getDb();
+  const all = db.select({ id: accounts.id, type: accounts.type }).from(accounts).all();
+  const owned = ownedIds(all);
+  const holdings = new Set(all.filter((a) => (HOLDING_TYPES as readonly string[]).includes(a.type)).map((a) => a.id));
+  return loadTransactions(db, db.select().from(transactions).where(and(isNull(transactions.deletedAt), inArray(transactions.id, [...transactionIds]))).all())
+    .map((tx) => debitOf(tx, (accountId) => owned.has(accountId), (accountId) => holdings.has(accountId)))
+    .filter((d): d is Debit => d !== null);
+}
+
+/** Decision 0057: the recurring payment an entry is the last payment of, if any. */
+export async function recurringPaidBy(transactionId: string): Promise<RecurringPayment | null> {
+  return (await listRecurring()).find((item) => item.lastTransactionId === transactionId) ?? null;
+}
+
+export interface PaymentChoice {
+  debit: Debit;
+  accountName: string | null;
+  /** The payee matches, so it is likely this payment. */
+  likely: boolean;
+}
+
+/** Decision 0057: recent entries the user can pick as this payment's last payment. */
+export async function paymentChoices(id: string): Promise<PaymentChoice[]> {
+  const [item, items, debits] = await Promise.all([getRecurring(id), listRecurring(), recentDebits()]);
+  if (!item) return [];
+  const held = new Set(items.filter((other) => other.id !== id && other.lastTransactionId !== null).map((other) => other.lastTransactionId!));
+  const db = await getDb();
+  const names = new Map(db.select({ id: accounts.id, name: accounts.name }).from(accounts).all().map((a) => [a.id, a.name]));
+  return paymentCandidates(item, debits, held).map((debit) => ({
+    debit,
+    accountName: names.get(debit.accountId) ?? null,
+    likely: payeeMatches(item, debit) && amountClose(item.amount, debit.amount),
+  }));
+}
+
+/**
+ * Decision 0057: the user says this entry paid this recurring payment. It
+ * becomes the last payment, the due date follows it, it takes the payment's
+ * category, and any other payment that had counted it lets go of it.
+ */
+export async function linkEntry(id: string, transactionId: string): Promise<void> {
+  const [item, [debit]] = await Promise.all([getRecurring(id), debitsOf([transactionId])]);
+  if (!item) throw new Error('This recurring payment was deleted');
+  if (!debit) throw new Error("This entry isn't money out from one of your accounts");
+  for (const other of await listRecurring()) {
+    if (other.id !== id && other.lastTransactionId === transactionId) await write(unlinkPayment(other, debit));
+  }
+  const previous = item.lastTransactionId;
+  const linked = linkPayment(item, debit);
+  // The entry linked before was wrong: never take it again, and let it be categorised as usual.
+  const replaced = previous !== null && previous !== transactionId;
+  await write(replaced ? { ...linked, notPaidBy: [...(linked.notPaidBy ?? []), previous] } : linked);
+  if (replaced) await unfile(previous);
+  if (linked.categoryId && (await paysIntoAccounts()).has(linked.categoryId)) await moveIntoInvestment([transactionId], linked.categoryId);
+  else await fileUnder(linked, [transactionId]);
+  await refreshRecurring();
+  notifyLedgerChange();
+}
+
+/**
+ * Decision 0057: the user says the entry counted as this payment's last
+ * payment wasn't it. The due date it was counted for opens again, matching
+ * never takes it again, and it is categorised as usual.
+ */
+export async function unlinkEntry(id: string): Promise<void> {
+  const item = await getRecurring(id);
+  if (!item?.lastTransactionId) return;
+  const transactionId = item.lastTransactionId;
+  const [debit] = await debitsOf([transactionId]);
+  // An entry since deleted: forget it and keep the due date.
+  await write(debit ? unlinkPayment(item, debit) : { ...item, lastTransactionId: null, notPaidBy: [...(item.notPaidBy ?? []), transactionId] });
+  await unfile(transactionId);
+  await refreshRecurring();
+  notifyLedgerChange();
+}
+
 /** The user's own accounts, deleted ones included, so old debits still read as theirs. */
 function ownedIds(rows: readonly { id: string; type: string }[]): Set<string> {
   const own = new Set<string>(OWN_TYPES);
@@ -324,6 +462,8 @@ export function refreshRecurring(): Promise<number> {
         changed++;
         // Decision 0042: a payment into an RD, PPF or fund moves its debits into it.
         if (settled.categoryId && investments.has(settled.categoryId)) await moveIntoInvestment(paid.map((d) => d.transactionId), settled.categoryId);
+        // Decision 0057: a spending one gives its debits its category.
+        else await fileUnder(settled, paid.map((d) => d.transactionId));
       }
       changed += await linkAutopays((await listRecurring()).filter((item) => item.origin === 'pre_debit'));
       const all = await listRecurring();

@@ -378,8 +378,8 @@ export async function recategoriseHistory(options: { only?: (tx: LedgerTransacti
   const rows = db.select().from(transactions).where(and(...conditions)).all();
   let changed = 0;
   for (const tx of loadTransactions(db, rows)) {
-    // A refund follows the payment it reverses, not the rules (LED-5).
-    if (tx.userSetFields.includes('category') || tx.categoryReason === 'user' || tx.categoryReason === 'refund') continue;
+    // A refund follows the payment it reverses (LED-5), and a recurring payment's debit the payment (decision 0057), not the rules.
+    if (tx.userSetFields.includes('category') || tx.categoryReason === 'user' || tx.categoryReason === 'refund' || tx.categoryReason === 'recurring') continue;
     if (options.only && !options.only(tx)) continue;
     const features = entryFeatures(tx, owned);
     if (!features) continue;

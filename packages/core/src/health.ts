@@ -21,7 +21,7 @@ export const HEALTH_TARGETS = {
 } as const;
 
 /** Where a category came from, as kept on the entry. */
-const AUTOMATIC_REASONS = new Set(['rule', 'pattern', 'dictionary', 'ai', 'refund']);
+const AUTOMATIC_REASONS = new Set(['rule', 'pattern', 'dictionary', 'ai', 'refund', 'recurring']);
 /** Sources the user typed: anything else was captured for them. */
 const TYPED_SOURCES = new Set(['manual', 'app_payment']);
 

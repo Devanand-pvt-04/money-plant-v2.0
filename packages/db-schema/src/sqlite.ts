@@ -294,6 +294,8 @@ export const recurring = sqliteTable(
     mandateRef: text('mandate_ref'),
     lastPaidAt: text('last_paid_at'),
     lastTransactionId: text('last_transaction_id'),
+    /** Decision 0057: JSON list of entry ids the user said didn't pay this. */
+    notPaidBy: text('not_paid_by').notNull().default('[]'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at'),
     deletedAt: text('deleted_at'),
@@ -1077,4 +1079,6 @@ export const LOCAL_MIGRATIONS: readonly string[] = [
   );
   CREATE INDEX sip_confirmations_account_idx ON sip_confirmations (account_id);
   CREATE INDEX sip_confirmations_dirty_idx ON sip_confirmations (dirty);`,
+  // Decision 0057: entries the user said didn't pay a recurring payment.
+  `ALTER TABLE recurring ADD COLUMN not_paid_by TEXT NOT NULL DEFAULT '[]';`,
 ];

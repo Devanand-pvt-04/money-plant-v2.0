@@ -567,6 +567,8 @@ export interface RemoteRecurring {
   mandate_ref: string | null;
   last_paid_at: string | null;
   last_transaction_id: string | null;
+  /** Decision 0057; missing on rows from before it. */
+  not_paid_by?: string[] | null;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
@@ -590,6 +592,7 @@ export function toRemoteRecurring(row: LocalRecurring): Omit<RemoteRecurring, 'u
     mandate_ref: row.mandateRef,
     last_paid_at: row.lastPaidAt,
     last_transaction_id: row.lastTransactionId,
+    not_paid_by: JSON.parse(row.notPaidBy) as string[],
     created_at: row.createdAt,
     deleted_at: row.deletedAt,
   };
@@ -613,6 +616,7 @@ export function fromRemoteRecurring(row: RemoteRecurring): LocalRecurring {
     mandateRef: row.mandate_ref,
     lastPaidAt: row.last_paid_at === null ? null : iso(row.last_paid_at),
     lastTransactionId: row.last_transaction_id,
+    notPaidBy: JSON.stringify(row.not_paid_by ?? []),
     createdAt: iso(row.created_at),
     updatedAt: row.updated_at,
     deletedAt: row.deleted_at,

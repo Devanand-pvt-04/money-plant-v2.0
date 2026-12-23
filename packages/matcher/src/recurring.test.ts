@@ -2,7 +2,20 @@ import { describe, expect, it } from 'vitest';
 import { paise } from '@money-plant/core';
 import { normaliseMerchant } from '@money-plant/categoriser';
 import { parsePreDebitText } from '@money-plant/parser';
-import { applyPreDebit, debitOf, detectRecurring, dueState, settleRecurring, shortfall, type Debit, type RecurringPayment } from './recurring';
+import {
+  applyPreDebit,
+  debitOf,
+  detectRecurring,
+  dueState,
+  linkPayment,
+  occurrenceNear,
+  paymentCandidates,
+  settleRecurring,
+  shortfall,
+  unlinkPayment,
+  type Debit,
+  type RecurringPayment,
+} from './recurring';
 import type { LedgerTransaction } from './types';
 
 /** Local noon on a date, so the local day is the same in any test time zone. */
@@ -87,6 +100,23 @@ describe('settleRecurring (REC-4)', () => {
     expect(settleRecurring(autopay, [paid, debit('2026-10-24', 149, { merchant: 'zomato' })]).paid).toHaveLength(0);
     expect(settleRecurring({ ...autopay, accountId: 'card' }, [paid]).paid).toHaveLength(0);
     expect(settleRecurring(autopay, [debit('2026-10-23', 152, { merchant: 'google play' })]).paid).toHaveLength(0);
+  });
+
+  it('never takes a debit of the same amount on amount alone when the payment has its own payee (decision 0057)', () => {
+    const yt = { ...netflix, name: 'YT Premium', merchant: 'google play', amount: paise(14900), nextDue: '2026-12-23', anchorDay: 23, accountId: 'hdfc' };
+    const other = debit('2026-12-21', 149, { merchant: 'jio prepaid' });
+    expect(settleRecurring(yt, [other]).paid).toHaveLength(0);
+    // With no payee set, amount and account are all there is to go on.
+    expect(settleRecurring({ ...yt, merchant: null }, [other]).paid).toHaveLength(1);
+  });
+
+  it('skips entries the user said did not pay it, and prefers the payment account', () => {
+    const yt = { ...netflix, name: 'YT Premium', merchant: 'google play', amount: paise(14900), nextDue: '2026-12-23', anchorDay: 23, accountId: 'hdfc' };
+    const wrong = debit('2026-12-21', 149, { merchant: 'google play' });
+    const right = { ...debit('2026-12-24', 149, { merchant: 'google play via' }) };
+    const elsewhere = { ...debit('2026-12-23', 149, { merchant: 'google play' }), accountId: 'card' };
+    expect(settleRecurring({ ...yt, notPaidBy: [wrong.transactionId] }, [wrong, right]).paid).toEqual([right]);
+    expect(settleRecurring(yt, [elsewhere, right]).paid).toEqual([right]);
   });
 
   it('never lets one debit pay two payments', () => {
@@ -257,5 +287,48 @@ describe('debitOf for payments into holdings', () => {
   });
   it('ignores transfers between the user\'s own accounts', () => {
     expect(debitOf(sip, (id) => id === 'icici' || id === 'fund')).toBeNull();
+  });
+});
+
+describe('linking payments by hand (decision 0057)', () => {
+  const yt: RecurringPayment = { ...netflix, name: 'YT Premium', merchant: 'google play', amount: paise(14900), nextDue: '2027-01-23', anchorDay: 23, accountId: 'hdfc' };
+
+  it('finds the due date a payment made early or late paid', () => {
+    expect(occurrenceNear(yt, '2026-12-23')).toBe('2026-12-23');
+    expect(occurrenceNear(yt, '2026-12-20')).toBe('2026-12-23');
+    expect(occurrenceNear(yt, '2027-01-26')).toBe('2027-01-23');
+    expect(occurrenceNear({ ...yt, anchorDay: 1, nextDue: '2027-01-01' }, '2026-12-29')).toBe('2027-01-01');
+    expect(occurrenceNear({ ...yt, anchorDay: 31, nextDue: '2027-01-31' }, '2027-02-27')).toBe('2027-02-28');
+    expect(occurrenceNear({ ...yt, cadence: 'weekly', anchorDay: null, nextDue: '2026-12-28' }, '2026-12-20')).toBe('2026-12-21');
+    expect(occurrenceNear({ ...yt, cadence: 'quarterly', nextDue: '2027-03-23' }, '2026-12-22')).toBe('2026-12-23');
+  });
+
+  it('links an entry without moving the date on twice', () => {
+    // A wrong match had already moved it to January; the real payment on 23 Dec still means "next 23 Jan".
+    const real = debit('2026-12-23', 149, { merchant: 'google play via' });
+    expect(linkPayment({ ...yt, notPaidBy: [real.transactionId] }, real)).toMatchObject({
+      nextDue: '2027-01-23',
+      lastTransactionId: real.transactionId,
+      lastPaidAt: real.occurredAt,
+      notPaidBy: [],
+    });
+  });
+
+  it('unlinks a wrong entry, reopens its due date and never takes it again', () => {
+    const wrong = debit('2026-12-21', 149, { merchant: 'jio' });
+    const linked = { ...yt, lastTransactionId: wrong.transactionId, lastPaidAt: wrong.occurredAt };
+    const unlinked = unlinkPayment(linked, wrong);
+    expect(unlinked).toMatchObject({ nextDue: '2026-12-23', lastTransactionId: null, lastPaidAt: null, notPaidBy: [wrong.transactionId] });
+    const real = debit('2026-12-23', 149, { merchant: 'google play via' });
+    expect(settleRecurring(unlinked, [wrong, real]).paid).toEqual([real]);
+  });
+
+  it('offers entries whose payee and amount fit first, leaving out ones another payment holds', () => {
+    const both = debit('2026-12-01', 149, { merchant: 'google play' });
+    const payeeOnly = debit('2026-12-10', 999, { merchant: 'google play' });
+    const amountOnly = debit('2026-12-15', 149, { merchant: 'jio' });
+    const neither = debit('2026-12-16', 500, { merchant: 'zomato' });
+    const held = debit('2026-12-17', 149, { merchant: 'google play' });
+    expect(paymentCandidates(yt, [neither, amountOnly, payeeOnly, both, held], new Set([held.transactionId]))).toEqual([both, payeeOnly, amountOnly]);
   });
 });
