@@ -42,7 +42,7 @@ export const knownExplanation = (txId: string): Explanation | null => answered.g
  */
 export function canExplain(tx: LedgerTransaction, owned: ReadonlySet<string>): EntryFeatures | null {
   if (!tx.counterparty || tx.counterparty.trim().length < 2) return null;
-  if (tx.categoryReason === 'user' || tx.categoryReason === 'rule' || tx.categoryReason === 'dictionary' || tx.categoryReason === 'refund') return null;
+  if (tx.categoryReason === 'user' || tx.categoryReason === 'rule' || tx.categoryReason === 'dictionary' || tx.categoryReason === 'refund' || tx.categoryReason === 'recurring') return null;
   const features = entryFeatures(tx, owned);
   return features && features.payeeKind === 'business' ? features : null;
 }

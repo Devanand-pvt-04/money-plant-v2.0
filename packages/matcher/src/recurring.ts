@@ -1,5 +1,7 @@
 import {
   CADENCE_DAYS,
+  addDays,
+  addMonthsToDate,
   daysBetween,
   dateOf,
   nextOccurrence,
@@ -40,6 +42,8 @@ export interface RecurringPayment {
   /** When the last occurrence was paid, and the entry that paid it (REC-4). */
   lastPaidAt: string | null;
   lastTransactionId: string | null;
+  /** Decision 0057: entries the user said didn't pay this, so matching never takes them. */
+  notPaidBy?: readonly string[];
 }
 
 /** Matching rule "Recurring match": within 3 days of the due date and 10% of the amount. */
@@ -147,19 +151,22 @@ export function settleRecurring(item: RecurringPayment, debits: readonly Debit[]
     const open = debits.filter(
       (d) =>
         !taken.has(d.transactionId) &&
+        !next.notPaidBy?.includes(d.transactionId) &&
         d.transactionId !== next.lastTransactionId &&
         (next.lastPaidAt === null || Date.parse(d.occurredAt) > Date.parse(next.lastPaidAt)) &&
         Math.abs(daysBetween(next.nextDue, dateOf(d.occurredAt))) <= DUE_WINDOW_DAYS,
     );
     let candidates = open.filter((d) => amountClose(next.amount, d.amount) && payeeMatches(next, d));
-    if (candidates.length === 0 && next.accountId !== null) {
+    // Decision 0057: amount alone is trusted only where the payee can't be: a bank's autopay notice
+    // (which often names the payee differently from the debit) or a payment with no payee set.
+    if (candidates.length === 0 && next.accountId !== null && amountAloneCounts(next)) {
       const same = open.filter((d) => d.accountId === next.accountId && Math.abs(d.amount - next.amount) <= EXACT_AMOUNT_TOLERANCE);
       if (same.length === 1) candidates = same;
     }
     if (candidates.length === 0) return { item: next, paid };
-    const best = candidates.reduce((a, b) =>
-      Math.abs(daysBetween(next.nextDue, dateOf(b.occurredAt))) < Math.abs(daysBetween(next.nextDue, dateOf(a.occurredAt))) ? b : a,
-    );
+    // From the payment's own account first, then nearest the due date.
+    const distance = (d: Debit) => (next.accountId !== null && d.accountId !== next.accountId ? 1000 : 0) + Math.abs(daysBetween(next.nextDue, dateOf(d.occurredAt)));
+    const best = candidates.reduce((a, b) => (distance(b) < distance(a) ? b : a));
     taken.add(best.transactionId);
     paid.push(best);
     next = {
@@ -171,6 +178,77 @@ export function settleRecurring(item: RecurringPayment, debits: readonly Debit[]
       ...(isGenericName(next) && best.merchant && !GENERIC_PAYEE.test(best.merchant) ? { name: best.label ?? best.merchant, merchant: best.merchant } : {}),
     };
   }
+}
+
+/** Whether a debit of the same amount from the same account may pay this without its payee matching. */
+function amountAloneCounts(item: Pick<RecurringPayment, 'origin' | 'vpa' | 'merchant'>): boolean {
+  return item.origin === 'pre_debit' || (item.vpa === null && item.merchant === null);
+}
+
+const CADENCE_MONTHS: Record<Exclude<Cadence, 'weekly'>, number> = { monthly: 1, quarterly: 3, yearly: 12 };
+
+/**
+ * The due date on this payment's schedule nearest `date`: the occurrence a
+ * payment made on that day paid, early or late.
+ */
+export function occurrenceNear(item: Pick<RecurringPayment, 'nextDue' | 'cadence' | 'anchorDay'>, date: DateKey): DateKey {
+  if (item.cadence === 'weekly') return addDays(item.nextDue, Math.round(daysBetween(item.nextDue, date) / 7) * 7);
+  const step = CADENCE_MONTHS[item.cadence];
+  const [y1, m1] = item.nextDue.split('-').map(Number) as [number, number];
+  const [y2, m2] = date.split('-').map(Number) as [number, number];
+  const k = Math.round(((y2 - y1) * 12 + (m2 - m1)) / step);
+  const onAnchor = (months: number) => {
+    const shifted = addMonthsToDate(`${item.nextDue.slice(0, 8)}01` as DateKey, months);
+    const lastDay = new Date(Number(shifted.slice(0, 4)), Number(shifted.slice(5, 7)), 0).getDate();
+    const day = Math.min(item.anchorDay ?? Number(item.nextDue.slice(8)), lastDay);
+    return `${shifted.slice(0, 8)}${String(day).padStart(2, '0')}` as DateKey;
+  };
+  return [k - 1, k, k + 1]
+    .map((n) => onAnchor(n * step))
+    .reduce((a, b) => (Math.abs(daysBetween(b, date)) < Math.abs(daysBetween(a, date)) ? b : a));
+}
+
+/**
+ * Decision 0057: the user says this entry paid the payment. It becomes the
+ * last payment, and the next due date is the one after the occurrence it paid,
+ * so a payment linked by hand never moves the date on twice.
+ */
+export function linkPayment(item: RecurringPayment, debit: Pick<Debit, 'transactionId' | 'occurredAt'>): RecurringPayment {
+  const paid = occurrenceNear(item, dateOf(debit.occurredAt));
+  return {
+    ...item,
+    nextDue: nextOccurrence(paid, item.cadence, item.anchorDay),
+    lastPaidAt: debit.occurredAt,
+    lastTransactionId: debit.transactionId,
+    notPaidBy: (item.notPaidBy ?? []).filter((id) => id !== debit.transactionId),
+  };
+}
+
+/**
+ * Decision 0057: the user says this entry didn't pay the payment. The
+ * occurrence it was counted for is open again, and matching never takes the
+ * entry again.
+ */
+export function unlinkPayment(item: RecurringPayment, debit: Pick<Debit, 'transactionId' | 'occurredAt'>): RecurringPayment {
+  const linked = item.lastTransactionId === debit.transactionId;
+  return {
+    ...item,
+    ...(linked ? { nextDue: occurrenceNear(item, dateOf(debit.occurredAt)), lastPaidAt: null, lastTransactionId: null } : {}),
+    notPaidBy: [...new Set([...(item.notPaidBy ?? []), debit.transactionId])],
+  };
+}
+
+/**
+ * Decision 0057: entries that could be this payment, for the user to pick
+ * from: the payee or the amount fits. Ones that fit both come first, then the
+ * newest. Entries another payment holds are left out.
+ */
+export function paymentCandidates(item: RecurringPayment, debits: readonly Debit[], heldByOthers: ReadonlySet<string>, limit = 12): Debit[] {
+  const score = (d: Debit) => (payeeMatches(item, d) ? 2 : 0) + (amountClose(item.amount, d.amount) ? 1 : 0);
+  return debits
+    .filter((d) => !heldByOthers.has(d.transactionId) && !item.notPaidBy?.includes(d.transactionId) && score(d) > 0)
+    .sort((a, b) => score(b) - score(a) || Date.parse(b.occurredAt) - Date.parse(a.occurredAt))
+    .slice(0, limit);
 }
 
 /** Gap bands, in days, that count as each cadence, and how many payments it takes to believe it. */

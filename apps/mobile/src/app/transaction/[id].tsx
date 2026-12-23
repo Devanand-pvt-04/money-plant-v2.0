@@ -24,6 +24,8 @@ import { itemsOnEntry, setEntryCategory, type ItemView } from '@/lib/shared';
 import { CategoryPicker } from '@/components/category-picker';
 import { getRule } from '@/lib/rules-store';
 import { useLedger } from '@/lib/use-ledger';
+import { linkEntry, listRecurring, recurringAmount, recurringPaidBy } from '@/lib/recurring';
+import type { RecurringPayment } from '@money-plant/matcher';
 
 const KIND_LABELS = { expense: 'Money out', income: 'Money in', transfer: 'Transfer', adjustment: 'Adjustment', iou: 'Loan or repayment' } as const;
 
@@ -64,7 +66,11 @@ export default function TransactionDetail() {
   const { picker, change } = useCategoryChange();
   // A refund keeps the entry it gives money back for in categoryRuleId (LED-5).
   const refundOf = row?.tx.categoryReason === 'refund' ? row.tx.categoryRuleId : null;
-  const ruleId = refundOf ? null : (row?.tx.categoryRuleId ?? null);
+  // Decision 0057: a recurring payment's debit keeps the payment's id there instead of a rule's.
+  const ruleId = refundOf || row?.tx.categoryReason === 'recurring' ? null : (row?.tx.categoryRuleId ?? null);
+  // Decision 0057: the recurring payment this entry paid, and the ones it could be linked to.
+  const [paidFor, setPaidFor] = useState<RecurringPayment | null>(null);
+  const [recurringChoices, setRecurringChoices] = useState<RecurringPayment[] | null>(null);
 
   useEffect(() => {
     if (ruleId) getRule(ruleId).then(setRule);
@@ -76,6 +82,17 @@ export default function TransactionDetail() {
   // An entry carrying shared items has people's legs besides its category; its category changes as a whole.
   const [splitCategories, setSplitCategories] = useState<CategoryNode[] | null>(null);
   const rev = row?.tx.postings.map((p) => `${p.accountId}:${p.amount}`).join('|');
+  useEffect(() => {
+    let live = true;
+    recurringPaidBy(id).then(
+      (found) => live && setPaidFor(found),
+      () => live && setPaidFor(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [id, row]);
+
   useEffect(() => {
     let live = true;
     itemsOnEntry(id).then(
@@ -122,6 +139,17 @@ export default function TransactionDetail() {
   async function openAccounts() {
     setAccountChoices(await listAccountBalances());
     setPickingAccount(true);
+  }
+  async function openRecurring() {
+    const items = (await listRecurring()).filter((item) => item.status === 'active' || item.status === 'paused');
+    if (items.length === 0) return router.push(`/recurring/new?from=${tx.id}`);
+    // Closest amount first.
+    const spent = Math.abs(row?.legs[0]?.amount ?? 0);
+    setRecurringChoices(items.sort((a, b) => Math.abs(a.amount - spent) - Math.abs(b.amount - spent)));
+  }
+  function linkTo(item: RecurringPayment) {
+    setRecurringChoices(null);
+    linkEntry(item.id, tx.id).catch((e: unknown) => Alert.alert("Couldn't link it", String(e instanceof Error ? e.message : e)));
   }
   const editCategory = () => (split ? void openSplitCategories() : change(tx.id, flow, tx.counterparty));
 
@@ -194,6 +222,7 @@ export default function TransactionDetail() {
             first
           />
         )}
+        {paidFor && <Line label="Recurring" value={paidFor.name} note="This entry paid it" icon="chevron-right" onPress={() => router.push(`/recurring/${paidFor.id}`)} />}
         {refundOf && <Line label="Refund of" value="The earlier payment" icon="chevron-right" onPress={() => router.push(`/transaction/${refundOf}`)} />}
         {!isTransfer && <Line label="Payee" value={tx.counterparty?.trim() || transactionTitle(row)} onPress={() => setEditing('payee')} />}
         <Line
@@ -236,10 +265,10 @@ export default function TransactionDetail() {
         </Card>
       )}
 
-      {(canSplit || canRecur || canLend) && (
+      {(canSplit || (canRecur && !paidFor) || canLend) && (
         <View style={styles.actions}>
           {canSplit && <Action icon="users" title={split ? 'Split again' : 'Split'} onPress={() => router.push(`/split?from=${tx.id}`)} />}
-          {canRecur && <Action icon="repeat" title="Recurring" onPress={() => router.push(`/recurring/new?from=${tx.id}`)} />}
+          {canRecur && !paidFor && <Action icon="repeat" title="Recurring" onPress={() => void openRecurring()} />}
           {canLend && <Action icon="corner-up-right" title={out ? 'I lent it' : 'I borrowed it'} onPress={() => router.push(`/item/new?from=${tx.id}&kind=loan`)} />}
           {canLend && <Action icon="corner-down-left" title={out ? 'I paid back' : 'Paid me back'} onPress={() => router.push(`/item/new?from=${tx.id}&kind=repayment`)} />}
         </View>
@@ -277,6 +306,22 @@ export default function TransactionDetail() {
         }}
         onClose={() => setPickingAccount(false)}
       />
+      <Sheet visible={recurringChoices !== null} onClose={() => setRecurringChoices(null)} title="Which recurring payment is this?">
+        <Text style={styles.small}>Picking one counts this entry as its latest payment, moves its next due date on and gives this entry its category.</Text>
+        <ScrollView style={styles.choiceList}>
+          {(recurringChoices ?? []).map((item) => (
+            <MenuItem key={item.id} icon="repeat" title={`${item.name} · ${recurringAmount(item)}`} onPress={() => linkTo(item)} />
+          ))}
+          <MenuItem
+            icon="plus"
+            title="A new recurring payment"
+            onPress={() => {
+              setRecurringChoices(null);
+              router.push(`/recurring/new?from=${tx.id}`);
+            }}
+          />
+        </ScrollView>
+      </Sheet>
       <Sheet visible={more} onClose={() => setMore(false)}>
         <MenuItem icon="trash-2" title="Remove entry" danger onPress={remove} />
       </Sheet>
@@ -409,6 +454,7 @@ const useStyles = makeStyles((colors) => ({
   badge: { fontSize: 11, fontWeight: '600', color: colors.heroAccent, backgroundColor: colors.heroPill, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 10, overflow: 'hidden' },
   heroAmount: { fontSize: 40, fontWeight: '700', letterSpacing: -1, color: colors.heroText, ...figures },
   small: { fontSize: 12, color: colors.muted, marginTop: 2, lineHeight: 17 },
+  choiceList: { flexGrow: 0 },
   banner: { padding: 16, borderRadius: radius.lg, backgroundColor: colors.warningSurface, gap: 12 },
   bannerText: { fontSize: 14, fontWeight: '500', color: colors.text },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52, paddingHorizontal: 16, paddingVertical: 12 },
