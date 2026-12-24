@@ -19,6 +19,11 @@
       android:name="com.moneyplant.smsreader.CaptureTaskService"
       android:exported="false" />
 
+    <!-- One-tap answers on an entry's notification (CAP-13). Only the app's own notifications reach it. -->
+    <receiver
+      android:name="com.moneyplant.smsreader.EntryAnswerReceiver"
+      android:exported="false" />
+
     <!-- UPI app notifications (CAP-3). The user turns this on in Android settings. -->
     <service
       android:name="com.moneyplant.smsreader.PaymentNotificationListener"

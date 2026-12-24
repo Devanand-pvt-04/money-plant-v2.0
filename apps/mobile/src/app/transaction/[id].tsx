@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
@@ -56,7 +56,7 @@ const SOURCE_BADGES: Record<string, string> = {
 export default function TransactionDetail() {
   const colors = useColors();
   const styles = useStyles();
-  const { id, explain } = useLocalSearchParams<{ id: string; explain?: string }>();
+  const { id, explain, pick } = useLocalSearchParams<{ id: string; explain?: string; pick?: string }>();
   const { data: row } = useLedger(() => getTransaction(id), null as TransactionRow | null, 'entry');
   const [rule, setRule] = useState<Rule | null>(null);
   const [editing, setEditing] = useState<EditField | null>(null);
@@ -103,6 +103,13 @@ export default function TransactionDetail() {
       live = false;
     };
   }, [id, rev]);
+  // CAP-13: Change or Choose on the entry's notification opens the category picker straight away.
+  const pickOpened = useRef(false);
+  useEffect(() => {
+    if (pick !== '1' || pickOpened.current || !row || row.tx.kind === 'transfer') return;
+    pickOpened.current = true;
+    change(row.tx.id, row.tx.kind === 'income' && row.tx.categoryReason !== 'refund' ? 'income' : 'expense', row.tx.counterparty);
+  }, [pick, row, change]);
 
   if (!row) return null;
   const { tx } = row;

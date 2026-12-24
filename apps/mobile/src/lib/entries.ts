@@ -13,6 +13,7 @@ import { OWN_TYPES } from './ledger';
 import { loadTransactions, rebaseOpening, writeTransaction } from './ledger-store';
 import { countCorrection, createRule, deleteRule, getRule, learnPatterns, listRules, updateRule } from './rules-store';
 import { supabase } from './supabase';
+import { cancelEntryNotification } from '../../modules/sms-reader';
 
 /** LED-8: the user's latest distinct notes, offered as chips when writing one. */
 export async function recentNotes(limit = 6): Promise<string[]> {
@@ -350,6 +351,7 @@ export async function setCategoryForEntries(ids: readonly string[], categoryId: 
       postings: tx.postings.map((p, i) => (i === features.categoryPostingIndex ? { ...p, accountId: categoryId } : p)),
       ...(settles ? { status: 'confirmed' as const, reviewReason: null } : {}),
     });
+    if (settles) cancelEntryNotification(id);
   }
   notifyLedgerChange();
   if (!first) return { offer: null, proposed: 0 };
@@ -481,6 +483,8 @@ export async function confirmEntries(ids: readonly string[]): Promise<void> {
   for (const id of ids) {
     const tx = await load(db, id);
     writeTransaction(db, { ...tx, status: 'confirmed', reviewReason: null });
+    // CAP-13: answered here, so its notification has nothing left to ask.
+    cancelEntryNotification(id);
     if (tx.categoryReason === 'ai' && tx.reviewReason === 'category_unsure' && tx.counterparty) {
       const features = entryFeatures(tx, owned);
       const categoryId = features ? tx.postings[features.categoryPostingIndex]!.accountId : null;
