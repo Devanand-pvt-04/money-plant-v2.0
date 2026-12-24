@@ -22,6 +22,9 @@ import { captureQuestions } from '@/lib/senders';
 import { setupState, type SetupState } from '@/lib/setup';
 import { useLedger } from '@/lib/use-ledger';
 import { daysUntil, loadSafeToSpend, type SafeToSpend } from '@/lib/safe-to-spend';
+import { LeakNote } from '@/components/leak-notes';
+import { loadLeaks, type LeakData } from '@/lib/leaks';
+import { dateKey, homeLeaks } from '@money-plant/core';
 import { dueDayLabel, dueSoon, weekAhead, type DueItem } from '@/lib/week';
 import { hasSmsPermission, isSmsReaderAvailable } from '../../../modules/sms-reader';
 
@@ -36,7 +39,7 @@ async function loadHome() {
     categoriesReady = true;
   }
   const month = currentMonth();
-  const [balances, pending, imported, overview, income, week, recent, owed, setup, safe] = await Promise.all([
+  const [balances, pending, imported, overview, income, week, recent, owed, setup, safe, leaks] = await Promise.all([
     listAccountBalances(),
     // LED-6: entries waiting for a look, and senders waiting for their account.
     Promise.all([countPending(), captureQuestions().then((q) => q.senders.length, () => 0)]).then(([a, b]) => a + b),
@@ -49,8 +52,10 @@ async function loadHome() {
     setupState().catch(() => null),
     // HOME-6: never holds up Home; a failure just leaves the card out.
     loadSafeToSpend().catch(() => null),
+    // HOME-5: the same, for "Worth a look".
+    loadLeaks().catch(() => null),
   ]);
-  return { balances, pending, imported, month: overview.overall, outside: overview.outside, elapsed: overview.elapsed, income, week, recent, owed, setup, safe };
+  return { balances, pending, imported, month: overview.overall, outside: overview.outside, elapsed: overview.elapsed, income, week, recent, owed, setup, safe, leaks };
 }
 
 function greeting(now: Date): string {
@@ -78,6 +83,7 @@ export default function Home() {
       owed: null as OwedSummary | null,
       setup: null as SetupState | null,
       safe: null as SafeToSpend | null,
+      leaks: null as LeakData | null,
     },
     'home',
   );
@@ -146,6 +152,8 @@ export default function Home() {
             <Feather name="chevron-right" size={20} color={colors.muted} />
           </Pressable>
         )}
+
+        {data.leaks && <WorthALook data={data.leaks} />}
 
         {data.week.days.length > 0 && <ComingUp items={data.week.items} />}
 
@@ -234,6 +242,30 @@ function MonthCard({ line, outside, income, elapsed, safe }: { line: BudgetLine;
         {safe && <SafeLine safe={safe} />}
       </MoneyCard>
     </Pressable>
+  );
+}
+
+/** HOME-5 (decision 0059): up to three findings from the last 30 days; nothing at all when there are none. */
+function WorthALook({ data }: { data: LeakData }) {
+  const styles = useStyles();
+  const shown = homeLeaks(data.leaks, dateKey(new Date()));
+  if (shown.length === 0) return null;
+  return (
+    <View>
+      <View style={styles.sectionHead}>
+        <Text style={styles.sectionTitle}>Worth a look</Text>
+        {data.leaks.length > shown.length && (
+          <Pressable accessibilityRole="link" hitSlop={8} onPress={() => router.push('/worth-a-look')}>
+            <Text style={styles.sectionLink}>All {data.leaks.length}</Text>
+          </Pressable>
+        )}
+      </View>
+      <View style={styles.leaks}>
+        {shown.map((leak, i) => (
+          <LeakNote key={leak.key} leak={leak} data={data} grouped first={i === 0} />
+        ))}
+      </View>
+    </View>
   );
 }
 
@@ -451,5 +483,6 @@ const useStyles = makeStyles((colors) => ({
   safeText: { marginTop: 2 },
   safeValue: { fontSize: 18, fontWeight: '700', color: colors.heroAccent, ...figures },
   safeMeta: { fontSize: 13, color: colors.heroMuted, ...figures },
+  leaks: { borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, overflow: 'hidden' },
   pressed: { opacity: 0.85 },
 }));

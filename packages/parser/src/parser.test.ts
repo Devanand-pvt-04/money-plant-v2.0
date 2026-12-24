@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { identifyBankSender, isBusinessSender, looksLikeMoney, normaliseSender } from './senders';
-import { parseAnySms, parseBankText } from './sms';
+import { parseAnySms, parseBankText, parseSms } from './sms';
 import { cleanCounterparty, extractCounterparty } from './extract';
 import { parseNotification } from './notification';
 import { extractDate, parsePreDebitText } from './predebit';
@@ -256,5 +256,16 @@ describe('any business sender (CAP-11)', () => {
     const hdfc = parseAnySms({ sender: 'VM-HDFCBK', body: 'Sent Rs.450.00\nFrom HDFC Bank A/C *1234\nTo SWIGGY\nOn 21/10/26\nRef 629412345678' });
     expect(hdfc.status === 'parsed' && hdfc.transaction.bank).toBe('hdfc');
     expect(parseAnySms({ sender: '+919876543210', body: 'Sent Rs 450 to you' })).toEqual({ status: 'ignored', reason: 'unknown_sender' });
+  });
+});
+
+describe('bank fees (HOME-5)', () => {
+  it('marks a debit the message calls a fee, never an ordinary payment or a credit', () => {
+    const fee = parseSms({ sender: 'VM-HDFCBK', body: 'Rs.59.00 debited from A/c XX1234 on 01-11-26 towards SMS Charges for Jul-Sep 2026 quarter. Avl Bal Rs.12,345.00' });
+    expect(fee.status === 'parsed' && fee.transaction.fee).toBe(true);
+    const upi = parseSms({ sender: 'VM-HDFCBK', body: 'Rs.450.00 debited from A/c XX1234 on 03-12-26 to VPA swiggy@icici (UPI Ref No 634512345678). SMS BLOCK to stop alerts' });
+    expect(upi.status === 'parsed' && upi.transaction.fee).toBeUndefined();
+    const credit = parseSms({ sender: 'VM-ICICIB', body: 'Rs 1200 credited to Acct XX4321 on 05-Dec-26, reversal of late fee. Avl Bal Rs 9,200' });
+    expect(credit.status === 'parsed' && credit.transaction.fee).toBeUndefined();
   });
 });
