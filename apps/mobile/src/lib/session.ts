@@ -3,6 +3,7 @@ import { isAuthRetryableFetchError, type Session } from '@supabase/supabase-js';
 import { applyDoubtfulPeople } from './doubtful';
 import { applyHomeCurrency } from './home-currency';
 import { applySafeSettings } from './safe-settings';
+import { applyDismissedLeaks } from './leak-dismissed';
 import { authStorage } from './kv';
 import { AUTH_STORAGE_KEY, supabase } from './supabase';
 import { wipeLocal } from './wipe';
@@ -28,6 +29,7 @@ export function useSession() {
     applyHomeCurrency(next?.user?.user_metadata);
     applyDoubtfulPeople(next?.user?.user_metadata);
     applySafeSettings(next?.user?.user_metadata);
+    applyDismissedLeaks(next?.user?.user_metadata);
     setStoredSession(next);
   };
   const [loading, setLoading] = useState(true);

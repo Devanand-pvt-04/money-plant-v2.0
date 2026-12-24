@@ -1,0 +1,34 @@
+{
+  "cases": [
+    {
+      "sender": "VM-HDFCBK",
+      "body": "Rs.59.00 debited from A/c XX1234 on 01-11-26 towards SMS Charges for Jul-Sep 2026 quarter. Avl Bal Rs.12,345.00",
+      "expect": { "direction": "debit", "amount": 5900, "accountLast": "1234", "fee": true }
+    },
+    {
+      "sender": "JD-SBIBNK",
+      "body": "Your A/c XXXXX5678 is debited by Rs.354.00 on 02Nov26 for Minimum Balance Charges incl GST. Avl Bal Rs 2,100.50 -SBI",
+      "expect": { "direction": "debit", "amount": 35400, "accountLast": "5678", "fee": true }
+    },
+    {
+      "sender": "VM-ICICIB",
+      "body": "INR 499.00 debited from Acct XX4321 on 05-Dec-26 towards Annual Fee for Debit Card. Avl Bal INR 8,000.00",
+      "expect": { "direction": "debit", "amount": 49900, "fee": true }
+    },
+    {
+      "sender": "AD-HDFCBK",
+      "body": "Rs.236.00 spent on HDFC Bank Card x9876 at CROSS CURRENCY MARKUP FEE on 2026-12-06. Avl Limit: Rs 50,000",
+      "expect": { "direction": "debit", "amount": 23600, "fee": true }
+    },
+    {
+      "sender": "VM-HDFCBK",
+      "body": "Rs.450.00 debited from A/c XX1234 on 03-12-26 to VPA swiggy@icici (UPI Ref No 634512345678). Not you? Call 18002586161. SMS BLOCK to stop alerts",
+      "expect": { "direction": "debit", "amount": 45000 }
+    },
+    {
+      "sender": "VM-ICICIB",
+      "body": "Rs 1200 credited to Acct XX4321 on 05-Dec-26, reversal of late fee. Avl Bal Rs 9,200",
+      "expect": { "direction": "credit", "amount": 120000 }
+    }
+  ]
+}

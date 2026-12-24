@@ -90,6 +90,14 @@ const CREDIT_WORDS = /\b(?:credited|received|deposited|refund(?:ed)?|reversed|re
 
 const REFUND_WORDS = /\b(?:refund(?:ed)?|reversed|reversal|chargeback)\b/i;
 
+const FEE_WORDS =
+  /\b(?:sms (?:alert )?(?:charges?|chgs?|fee)|alert charges?|annual (?:fee|maintenance|charges?)|amc|late (?:payment )?(?:fee|charges?)|penalty|penal charges?|non[- ]?maintenance|min(?:imum)?\.? (?:avg\.? |average )?bal(?:ance)?\.? (?:charges?|chgs?|penalty|not maintained)|average balance (?:charges?|not maintained)|gst on|mark-?up (?:fee|charges?)|cross currency (?:fee|charges?|markup)|service charges?|card (?:issuance |replacement )?fee|finance charges?|interest charged|chgs|chrgs)\b/i;
+
+/** HOME-5: whether a debit message says the money went on a bank fee or charge. */
+export function isFeeText(text: string, direction: Direction): boolean {
+  return direction === 'debit' && FEE_WORDS.test(text);
+}
+
 /** LED-5: whether a credit message says the money is a refund or a reversal of an earlier payment. */
 export function isRefund(text: string, direction: Direction): boolean {
   return direction === 'credit' && REFUND_WORDS.test(text);
