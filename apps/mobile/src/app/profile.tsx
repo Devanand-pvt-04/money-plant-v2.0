@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Pressable, Switch, Text, View } from 'react-native';
+import { Pressable, Switch, View } from 'react-native';
+import { Text } from '@/components/text';
 import Feather from '@expo/vector-icons/Feather';
 import { router } from 'expo-router';
 import { CurrencyPicker, currencyLabel } from '@/components/currency-picker';

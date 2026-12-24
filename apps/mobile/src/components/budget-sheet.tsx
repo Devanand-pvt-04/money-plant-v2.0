@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { Pressable, View } from 'react-native';
+import { Text, TextInput } from '@/components/text';
 import { currencyInfo, formatMoney, paise, parseMoney, REVIEW_STEP, suggestionStep, type Paise } from '@money-plant/core';
 import { formatHome } from './format';
 import { homeCurrency } from '@/lib/home-currency';

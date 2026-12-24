@@ -1,5 +1,6 @@
 import { useState, type ComponentProps } from 'react';
-import { Alert, Pressable, Switch, Text, View } from 'react-native';
+import { Alert, Pressable, Switch, View } from 'react-native';
+import { Text } from '@/components/text';
 import { router } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import type { PatternMatch, Rule } from '@money-plant/categoriser';

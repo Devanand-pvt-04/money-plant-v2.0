@@ -1,4 +1,5 @@
-import { ScrollView, Text, View } from 'react-native';
+import { ScrollView, View } from 'react-native';
+import { Text } from '@/components/text';
 import { LeakNote } from '@/components/leak-notes';
 import { makeStyles } from '@/components/ui';
 import { loadLeaks, type LeakData } from '@/lib/leaks';

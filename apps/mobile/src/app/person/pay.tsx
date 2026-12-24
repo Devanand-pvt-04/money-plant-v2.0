@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Platform, Pressable, Text, View, useWindowDimensions } from 'react-native';
+import { Platform, Pressable, View, useWindowDimensions } from 'react-native';
+import { Text } from '@/components/text';
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { buildUpiUri, formatMoney, paise, type Paise } from '@money-plant/core';

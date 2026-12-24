@@ -1,7 +1,8 @@
 import { useEffect, type ReactNode } from 'react';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { BACKGROUND, useScheme, type Scheme } from '@/lib/theme';
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
+import { Text, TextInput } from '@/components/text';
 
 /**
  * Design tokens: "Charcoal and sage" (decision 0015). A soft grey ground with

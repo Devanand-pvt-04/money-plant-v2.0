@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Pressable, Text, View } from 'react-native';
+import { Alert, Pressable, View } from 'react-native';
+import { Text } from '@/components/text';
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { atTimeOf, currencyInfo, formatMoney, paise, parseMoney } from '@money-plant/core';

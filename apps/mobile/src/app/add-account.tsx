@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, View } from 'react-native';
+import { Text } from '@/components/text';
 import Feather from '@expo/vector-icons/Feather';
 import { router } from 'expo-router';
 import { ACCOUNT_TYPE_LABELS, DEFAULT_CURRENCY, LIABILITY_TYPES, currencyInfo, paise, parseMoney, type AccountType, type CurrencyCode } from '@money-plant/core';

@@ -1,8 +1,10 @@
 import type { ComponentProps } from 'react';
-import { View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Feather from '@expo/vector-icons/Feather';
+import { router } from 'expo-router';
 import { Tabs } from 'expo-router/js-tabs';
+import { Text } from '@/components/text';
 import { useColors } from '@/components/ui';
 import { countPending } from '@/lib/ledger';
 import { useLedger } from '@/lib/use-ledger';
@@ -25,23 +27,37 @@ function TabIcon({ name, focused }: { name: IconName; focused: boolean }) {
 
 const pill = { width: 56, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' } as const;
 
-/** NAV-1: the five places a user goes every day. Everything else opens on top of them. */
+/**
+ * NAV-1: the five places a user goes every day. Everything else opens on top
+ * of them. Quick add floats over every tab, in the same spot (decision 0060).
+ * Tab names and titles use the app's Text, so they grow with the phone's font
+ * size only as far as the rest of the app.
+ */
 export default function TabsLayout() {
   const colors = useColors();
   const { data: pending } = useLedger(countPending, 0, 'tab badge');
   const insets = useSafeAreaInsets();
   return (
+    <View style={StyleSheet.absoluteFill}>
     <Tabs
       screenOptions={{
         tabBarActiveTintColor: colors.text,
         tabBarInactiveTintColor: colors.muted,
         tabBarStyle: { height: 64 + insets.bottom, paddingTop: 6, backgroundColor: colors.surface, borderTopColor: colors.border },
         tabBarIconStyle: { width: 56, height: 30 },
-        tabBarLabelStyle: { fontSize: 11, fontWeight: '600', marginTop: 2 },
+        tabBarLabel: ({ focused, children }) => (
+          <Text style={{ fontSize: 11, fontWeight: '600', marginTop: 2, color: focused ? colors.text : colors.muted }} numberOfLines={1}>
+            {children}
+          </Text>
+        ),
         headerShadowVisible: false,
         headerStyle: { backgroundColor: colors.background },
         headerTitleAlign: 'left',
-        headerTitleStyle: { fontSize: 22, fontWeight: '700', color: colors.text },
+        headerTitle: ({ children }) => (
+          <Text accessibilityRole="header" style={{ fontSize: 22, fontWeight: '700', color: colors.text }} numberOfLines={1}>
+            {children}
+          </Text>
+        ),
         sceneStyle: { backgroundColor: colors.background },
       }}
     >
@@ -60,5 +76,16 @@ export default function TabsLayout() {
       <Tabs.Screen name="accounts" options={{ title: 'Accounts', headerShown: false, tabBarIcon: icon('credit-card') }} />
       <Tabs.Screen name="people" options={{ title: 'People', tabBarIcon: icon('users') }} />
     </Tabs>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Quick add"
+        onPress={() => router.push('/quick-add')}
+        style={({ pressed }) => [fab, { bottom: 64 + insets.bottom + 20, backgroundColor: colors.ink }, pressed && { opacity: 0.85 }]}
+      >
+        <Feather name="plus" size={26} color={colors.onInk} />
+      </Pressable>
+    </View>
   );
 }
+
+const fab = { position: 'absolute', right: 16, width: 56, height: 56, borderRadius: 20, alignItems: 'center', justifyContent: 'center', elevation: 4 } as const;

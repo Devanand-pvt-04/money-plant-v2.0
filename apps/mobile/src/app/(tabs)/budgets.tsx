@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { Text } from '@/components/text';
 import { router } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { BUDGET_SORTS, addMonths, budgetPace, combineBudgets, paise, sortBudgets, type BudgetSort, type MonthKey, type Paise, type SortableBudget } from '@money-plant/core';
@@ -588,7 +589,7 @@ function IncomeList({ month, income }: { month: MonthKey; income: { category: Ca
 }
 
 const useStyles = makeStyles((colors) => ({
-  container: { paddingHorizontal: 16, paddingBottom: 48, gap: 10 },
+  container: { paddingHorizontal: 16, paddingBottom: 104, gap: 10 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   arrow: { width: 36, height: 44, alignItems: 'center', justifyContent: 'center' },
   disabled: { opacity: 0.3 },

@@ -1,4 +1,5 @@
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, View } from 'react-native';
+import { Text } from '@/components/text';
 import { router } from 'expo-router';
 import { cleanCounterparty } from '@money-plant/parser';
 import { isEstimated } from '@money-plant/matcher';

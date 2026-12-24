@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, BackHandler, StyleSheet, Text, View } from 'react-native';
+import { AppState, BackHandler, StyleSheet, View } from 'react-native';
+import { Text } from '@/components/text';
 import Feather from '@expo/vector-icons/Feather';
 import { LOCK_AFTER_MS, lockAvailable, lockEnabled, unlock } from '@/lib/lock';
 import { setUnlocked, takeRestartPass } from '@/lib/lock-pass';
