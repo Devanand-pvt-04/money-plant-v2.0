@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
-import { AppState, Platform, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { AppState, Platform, Pressable, RefreshControl, ScrollView, View } from 'react-native';
+import { Text } from '@/components/text';
 import { router, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Feather from '@expo/vector-icons/Feather';
@@ -21,7 +22,6 @@ import { captureQuestions } from '@/lib/senders';
 import { setupState, type SetupState } from '@/lib/setup';
 import { useLedger } from '@/lib/use-ledger';
 import { daysUntil, loadSafeToSpend, type SafeToSpend } from '@/lib/safe-to-spend';
-import { LineChart } from '@/components/line-chart';
 import { dueDayLabel, dueSoon, weekAhead, type DueItem } from '@/lib/week';
 import { hasSmsPermission, isSmsReaderAvailable } from '../../../modules/sms-reader';
 
@@ -131,11 +131,9 @@ export default function Home() {
           </Pressable>
         )}
 
-        {data.month && <MonthCard line={data.month} outside={data.outside} income={data.income} elapsed={data.elapsed} />}
+        {data.month && <MonthCard line={data.month} outside={data.outside} income={data.income} elapsed={data.elapsed} safe={data.safe && data.safe.accounts.length > 0 ? data.safe : null} />}
 
         <Shortcuts pending={data.pending} />
-
-        {data.safe && data.safe.accounts.length > 0 && <SafeCard safe={data.safe} />}
 
         {data.setup && <SetupCard state={data.setup} onChange={reload} />}
 
@@ -185,14 +183,6 @@ export default function Home() {
         <OfflineNote />
       </ScrollView>
 
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Quick add"
-        onPress={() => router.push('/quick-add')}
-        style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]}
-      >
-        <Feather name="plus" size={26} color={colors.onInk} />
-      </Pressable>
     </View>
   );
 }
@@ -203,7 +193,7 @@ export default function Home() {
  * Without: what was spent. Money in counts income categories only, so
  * transfers and repayments never inflate it.
  */
-function MonthCard({ line, outside, income, elapsed }: { line: BudgetLine; outside: number; income: number; elapsed: number }) {
+function MonthCard({ line, outside, income, elapsed, safe }: { line: BudgetLine; outside: number; income: number; elapsed: number; safe: SafeToSpend | null }) {
   const colors = useColors();
   const styles = useStyles();
   const status = line.pace?.status ?? 'ok';
@@ -241,40 +231,39 @@ function MonthCard({ line, outside, income, elapsed }: { line: BudgetLine; outsi
           <Stat label="Days left" value={String(daysLeft)} />
         </View>
         {(note || outsideNote) && <Text style={styles.heroNote}>{[note, outsideNote].filter(Boolean).join(' · ')}</Text>}
+        {safe && <SafeLine safe={safe} />}
       </MoneyCard>
     </Pressable>
   );
 }
 
-/** HOME-6 (decision 0059): what is safe to spend until the next income day. */
-function SafeCard({ safe }: { safe: SafeToSpend }) {
+/**
+ * HOME-6 (decision 0059): what is safe to spend until the next income day, as
+ * one line at the foot of the money card (decision 0060). The day-by-day line
+ * is on the page it opens.
+ */
+function SafeLine({ safe }: { safe: SafeToSpend }) {
   const colors = useColors();
   const styles = useStyles();
   const f = safe.forecast;
   const until = new Date(`${safe.until}T12:00:00`);
-  const label = `${DAYS[until.getDay()]!.slice(0, 3)}, ${until.getDate()} ${MONTHS[until.getMonth()]!.slice(0, 3)}`;
+  const label = `${until.getDate()} ${MONTHS[until.getMonth()]!.slice(0, 3)}`;
   const days = daysUntil(safe);
+  const short = f.shortOn ? new Date(`${f.shortOn}T12:00:00`) : null;
   return (
-    <Pressable accessibilityRole="button" onPress={() => router.push('/safe-to-spend')} style={({ pressed }) => [styles.safe, pressed && styles.pressed]}>
-      <View style={styles.between}>
-        <Text style={styles.meta}>Safe to spend until {label}</Text>
-        <Feather name="chevron-right" size={18} color={colors.muted} />
-      </View>
-      <View style={styles.between}>
-        <View style={styles.grow}>
-          <Text style={[styles.safeValue, f.shortOn && { color: colors.danger }]} numberOfLines={1} adjustsFontSizeToFit>
-            {formatSummary(f.safe)}
+    <Pressable accessibilityRole="button" onPress={() => router.push('/safe-to-spend')} style={({ pressed }) => [styles.safeLine, pressed && styles.pressed]}>
+      <View style={styles.grow}>
+        <Text style={styles.statLabel}>Safe to spend until {label}</Text>
+        <Text style={styles.safeText} numberOfLines={1}>
+          <Text style={[styles.safeValue, short && { color: colors.heroDanger }]}>{formatSummary(f.safe)}</Text>
+          <Text style={[styles.safeMeta, short && { color: colors.heroDanger }]}>
+            {short
+              ? `  ·  runs short from ${short.getDate()} ${MONTHS[short.getMonth()]!.slice(0, 3)}`
+              : `  ·  ${formatSummary(f.perDay)} a day for ${days} ${days === 1 ? 'day' : 'days'}`}
           </Text>
-          <Text style={[styles.meta, f.shortOn && { color: colors.danger }]}>
-            {f.shortOn
-              ? `Runs short from ${new Date(`${f.shortOn}T12:00:00`).getDate()} ${MONTHS[new Date(`${f.shortOn}T12:00:00`).getMonth()]!.slice(0, 3)}`
-              : `About ${formatSummary(f.perDay)} a day for ${days} ${days === 1 ? 'day' : 'days'}`}
-          </Text>
-        </View>
-        <View style={styles.safeChart}>
-          <LineChart series={[{ values: f.days.map((d) => d.balance as number), color: f.shortOn ? colors.danger : colors.primary, thickness: 2 }]} height={40} label="Money day by day until the income day" />
-        </View>
+        </Text>
       </View>
+      <Feather name="chevron-right" size={18} color={colors.heroMuted} />
     </Pressable>
   );
 }
@@ -458,21 +447,9 @@ const useStyles = makeStyles((colors) => ({
   dueTitle: { fontSize: 14, fontWeight: '500', color: colors.text },
   dueAmount: { fontSize: 16, fontWeight: '700', color: colors.text, ...figures },
   owedText: { fontSize: 14, color: colors.text },
-  safe: { padding: 16, gap: 6, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, backgroundColor: colors.surface },
-  safeValue: { fontSize: 26, fontWeight: '700', color: colors.text, letterSpacing: -0.5, ...figures },
-  safeChart: { width: 110 },
+  safeLine: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.heroLine },
+  safeText: { marginTop: 2 },
+  safeValue: { fontSize: 18, fontWeight: '700', color: colors.heroAccent, ...figures },
+  safeMeta: { fontSize: 13, color: colors.heroMuted, ...figures },
   pressed: { opacity: 0.85 },
-  fab: {
-    position: 'absolute',
-    right: 16,
-    bottom: 20,
-    width: 56,
-    height: 56,
-    borderRadius: 20,
-    backgroundColor: colors.ink,
-    alignItems: 'center',
-    justifyContent: 'center',
-    elevation: 4,
-  },
-  fabPressed: { opacity: 0.85 },
 }));

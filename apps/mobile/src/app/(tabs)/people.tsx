@@ -1,5 +1,6 @@
 import { useEffect, useState, type ComponentProps } from 'react';
-import { Alert, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { Alert, Pressable, RefreshControl, ScrollView, View } from 'react-native';
+import { Text } from '@/components/text';
 import { router, useNavigation, type Href } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { formatAmount, formatSummary } from '@/components/format';
@@ -37,12 +38,14 @@ function personNote(person: Person, items: readonly ItemView[]): string {
 
 const REASONS: Record<DuplicateSuggestion['reason'], string> = { email: 'same email', vpa: 'same UPI ID', phone: 'same phone number', account: 'same bank account', name: 'same name' };
 
-type Filter = 'all' | 'owed' | 'owe' | 'settled';
+type Filter = 'all' | 'answer' | 'owed' | 'owe' | 'settled';
 
 /**
  * Decisions 0026 and 0028: where the user stands with everyone on a money
- * card, round shortcuts to start a split, loan or repayment, what waits for
- * the user, then people filtered by who owes whom.
+ * card, round shortcuts to start a split, loan or repayment, then people
+ * filtered by who owes whom. What waits for the user sits on that person's
+ * row, first in the list, the way an unread chat does (decision 0060); only
+ * an item with no person in the list keeps a banner of its own.
  */
 export default function People() {
   const colors = useColors();
@@ -87,16 +90,22 @@ export default function People() {
   const net = owedToMe - iOwe;
   // People with money open first, largest first, then the rest by name.
   const sorted = [...data.people].sort((a, b) => Math.abs(b.balance) - Math.abs(a.balance) || a.account.name.localeCompare(b.account.name));
-  const open = sorted.filter((p) => p.balances.length > 0);
-  const settled = sorted.filter((p) => p.balances.length === 0);
+  const waitingFor = new Map<string, ItemView[]>();
+  for (const v of data.waiting) if (v.personId) waitingFor.set(v.personId, [...(waitingFor.get(v.personId) ?? []), v]);
+  const toAnswer = sorted.filter((p) => waitingFor.has(p.account.id));
+  const listed = new Set(data.people.map((p) => p.account.id));
+  const unlisted = data.waiting.filter((v) => !v.personId || !listed.has(v.personId));
+  const open = [...toAnswer, ...sorted.filter((p) => p.balances.length > 0 && !waitingFor.has(p.account.id))];
+  const settled = sorted.filter((p) => p.balances.length === 0 && !waitingFor.has(p.account.id));
   const filters: { key: Filter; label: string; count: number }[] = [
     { key: 'all', label: 'All', count: open.length },
+    { key: 'answer', label: 'To answer', count: toAnswer.length },
     { key: 'owed', label: 'Owe you', count: owing.length },
     { key: 'owe', label: 'You owe', count: owed.length },
     { key: 'settled', label: 'Settled', count: settled.length },
   ];
   const active = filter !== 'all' && filters.find((f) => f.key === filter)!.count === 0 ? 'all' : filter;
-  const people = active === 'owed' ? owing : active === 'owe' ? owed : active === 'settled' ? settled : open;
+  const people = active === 'answer' ? toAnswer : active === 'owed' ? owing : active === 'owe' ? owed : active === 'settled' ? settled : open;
 
   const shortcuts: { icon: ComponentProps<typeof Feather>['name']; label: string; href: Href }[] = [
     { icon: 'users', label: 'Split a bill', href: '/split' },
@@ -153,7 +162,7 @@ export default function People() {
         </View>
       </MoneyCard>
 
-      {data.waiting.map((v) => (
+      {unlisted.map((v) => (
         <Pressable
           key={v.id}
           accessibilityRole="button"
@@ -214,9 +223,9 @@ export default function People() {
                   accessibilityRole="radio"
                   accessibilityState={{ selected: active === f.key }}
                   onPress={() => setFilter(f.key)}
-                  style={[styles.pill, active === f.key && styles.pillOn]}
+                  style={[styles.pill, f.key === 'answer' && styles.pillWarn, active === f.key && styles.pillOn]}
                 >
-                  <Text style={[styles.pillText, active === f.key && styles.pillTextOn]}>{f.key === 'all' ? f.label : `${f.label} ${f.count}`}</Text>
+                  <Text style={[styles.pillText, f.key === 'answer' && styles.pillTextWarn, active === f.key && styles.pillTextOn]}>{f.key === 'all' ? f.label : `${f.label} ${f.count}`}</Text>
                 </Pressable>
               ))}
           </View>
@@ -224,23 +233,37 @@ export default function People() {
             <Text style={styles.empty}>Everyone is settled up.</Text>
           ) : (
             <Card>
-              {people.map((p, i) => (
-                <Pressable
-                  key={p.account.id}
-                  accessibilityRole="button"
-                  onPress={() => router.push(`/person/${p.account.id}`)}
-                  style={({ pressed }) => [styles.row, i > 0 && styles.divided, pressed && styles.pressed]}
-                >
-                  <Initial name={p.account.name} />
-                  <View style={styles.grow}>
-                    <Text style={styles.name}>{p.account.name}</Text>
-                    <Text style={styles.meta} numberOfLines={1}>
-                      {personNote(p, data.items).replace(/^(Owes you|You owe) · /, '')}
-                    </Text>
-                  </View>
-                  <PersonAmount person={p} />
-                </Pressable>
-              ))}
+              {people.map((p, i) => {
+                const waits = waitingFor.get(p.account.id) ?? [];
+                const first = waits[0];
+                return (
+                  <Pressable
+                    key={p.account.id}
+                    accessibilityRole="button"
+                    accessibilityHint={first ? `${waits.length} waiting for you` : undefined}
+                    onPress={() => router.push(waits.length === 1 ? `/item/${first!.id}` : `/person/${p.account.id}`)}
+                    style={({ pressed }) => [styles.row, i > 0 && styles.divided, pressed && styles.pressed]}
+                  >
+                    <Initial name={p.account.name} />
+                    <View style={styles.grow}>
+                      <Text style={styles.name}>{p.account.name}</Text>
+                      {first ? (
+                        <Text style={[styles.meta, styles.waitingText]} numberOfLines={1}>
+                          {waits.length === 1
+                            ? `${first.reason ?? itemTitle(first)} · ${first.status === 'needs_answer' ? 'answer' : 'link'}`
+                            : `${waits.length} waiting for you`}
+                        </Text>
+                      ) : (
+                        <Text style={styles.meta} numberOfLines={1}>
+                          {personNote(p, data.items).replace(/^(Owes you|You owe) · /, '')}
+                        </Text>
+                      )}
+                    </View>
+                    <PersonAmount person={p} />
+                    {first && <View style={styles.waitingDot} />}
+                  </Pressable>
+                );
+              })}
             </Card>
           )}
           {active === 'all' && settled.length > 0 && (
@@ -274,7 +297,7 @@ function PersonAmount({ person }: { person: Person }) {
 }
 
 const useStyles = makeStyles((colors) => ({
-  container: { paddingHorizontal: 16, paddingBottom: 32, gap: 10 },
+  container: { paddingHorizontal: 16, paddingBottom: 104, gap: 10 },
   duplicateActions: { flexDirection: 'row', gap: 20, marginTop: 6 },
   link: { fontSize: 14, fontWeight: '600', color: colors.primary },
   linkMuted: { fontSize: 14, color: colors.muted },
@@ -317,6 +340,8 @@ const useStyles = makeStyles((colors) => ({
   pillOn: { backgroundColor: colors.ink, borderColor: colors.ink },
   pillText: { fontSize: 13, fontWeight: '600', color: colors.text },
   pillTextOn: { color: colors.onInk },
+  pillWarn: { backgroundColor: colors.warningSurface, borderColor: colors.warningSurface },
+  pillTextWarn: { color: colors.warning },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, paddingHorizontal: 14, paddingVertical: 12 },
   divided: { borderTopWidth: 1, borderTopColor: colors.divider },
   pressed: { backgroundColor: colors.pressed },
@@ -324,6 +349,8 @@ const useStyles = makeStyles((colors) => ({
   right: { alignItems: 'flex-end' },
   name: { fontSize: 15, fontWeight: '600', color: colors.text },
   meta: { fontSize: 12, color: colors.muted, marginTop: 2 },
+  waitingText: { color: colors.warning, fontWeight: '600' },
+  waitingDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.warning },
   amount: { fontSize: 15, fontWeight: '700', color: colors.text, ...figures },
   small: { fontSize: 11, color: colors.muted, marginTop: 1 },
   settled: { fontSize: 13, color: colors.muted },

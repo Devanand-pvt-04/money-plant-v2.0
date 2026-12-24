@@ -1,4 +1,5 @@
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, View } from 'react-native';
+import { Text } from '@/components/text';
 import { router } from 'expo-router';
 import { isBalanceScheme, paise, SCHEMES, type Paise, type SchemeKind } from '@money-plant/core';
 import type { LocalDeposit } from '@money-plant/db-schema';

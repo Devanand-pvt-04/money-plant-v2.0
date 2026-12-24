@@ -1,5 +1,6 @@
 import { type ComponentProps, useEffect, useState } from 'react';
-import { Linking, PermissionsAndroid, Platform, Pressable, Text, View } from 'react-native';
+import { Linking, PermissionsAndroid, Platform, Pressable, View } from 'react-native';
+import { Text } from '@/components/text';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Feather from '@expo/vector-icons/Feather';
 import { addMonthsToDate, dateKey, type CurrencyCode } from '@money-plant/core';

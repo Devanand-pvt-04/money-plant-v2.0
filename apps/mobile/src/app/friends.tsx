@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Pressable, RefreshControl, Share, Text, View } from 'react-native';
+import { Alert, Pressable, RefreshControl, Share, View } from 'react-native';
+import { Text } from '@/components/text';
 import { useFocusEffect } from 'expo-router';
 import { FormScroll } from '@/components/keyboard';
 import { Button, Card, ErrorText, Field, Initial, SectionTitle, makeStyles, useColors } from '@/components/ui';

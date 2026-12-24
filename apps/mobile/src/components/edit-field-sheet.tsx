@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, View } from 'react-native';
+import { Text, TextInput } from '@/components/text';
 import { DEFAULT_CURRENCY, formatMoney, paise, parseMoney } from '@money-plant/core';
 import type { TransactionRow } from '@/lib/ledger';
 import { editEntry, recentNotes } from '@/lib/entries';

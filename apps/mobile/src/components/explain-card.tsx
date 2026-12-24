@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, View } from 'react-native';
+import { Text } from '@/components/text';
 import Feather from '@expo/vector-icons/Feather';
 import type { LedgerTransaction } from '@money-plant/matcher';
 import { Button, Card, radius, useColors, makeStyles } from './ui';

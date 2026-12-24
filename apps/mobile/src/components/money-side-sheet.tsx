@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, View } from 'react-native';
+import { Text } from '@/components/text';
 import Feather from '@expo/vector-icons/Feather';
 import type { AccountType } from '@money-plant/core';
 import type { LedgerTransaction } from '@money-plant/matcher';

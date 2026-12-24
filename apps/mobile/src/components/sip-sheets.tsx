@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
+import { Text } from '@/components/text';
 import { addDays, dateKey, paise, parseMoney, scaleDecimal, type DateKey, type Paise, type SipOrder } from '@money-plant/core';
 import { confirmOrder, setSip } from '@/lib/funds';
 import { formatE4 } from './format';

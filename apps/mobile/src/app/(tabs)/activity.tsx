@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, RefreshControl, SectionList, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, RefreshControl, SectionList, StyleSheet, View } from 'react-native';
+import { Text, TextInput } from '@/components/text';
 import Feather from '@expo/vector-icons/Feather';
 import {
   addDays,
@@ -18,13 +19,13 @@ import {
   type DateKey,
   type MonthKey,
 } from '@money-plant/core';
-import { AnswerCard, AskBox } from '@/components/ask-card';
+import { AnswerCard, SearchAskBox } from '@/components/ask-card';
 import { FilterSheet, NO_FILTERS, activeChips, passes, type ActivityFilters, type FilterContext } from '@/components/activity-filters';
 import { formatAmount, formatDay, formatMonth, formatSummary } from '@/components/format';
 import { useAiOn } from '@/components/explain-card';
 import { OfflineNote } from '@/components/offline-note';
 import { TransactionItem, transactionTitle } from '@/components/transaction-item';
-import { Card, Chip, Chips, figures, makeStyles, radius, useColors } from '@/components/ui';
+import { Chip, Chips, figures, makeStyles, radius, useColors } from '@/components/ui';
 import { useAiWaiting } from '@/lib/ai-categorise';
 import { askMoney, type Asked } from '@/lib/ask-money';
 import { affordParams, readAffordQuestion } from '@/lib/afford-question';
@@ -131,20 +132,6 @@ function flows(rows: readonly TransactionRow[], data: Pick<Loaded, 'homes' | 'no
   return { moneyIn, moneyOut, unpriced };
 }
 
-/** The biggest source of money in, and how many others: "Salary and 2 more". */
-function incomeSources(rows: readonly TransactionRow[], homes: Loaded['homes']): string | null {
-  const byName = new Map<string, number>();
-  for (const row of rows) {
-    const home = homes.get(row.tx.id) ?? 0;
-    if (row.tx.kind !== 'income' || home <= 0) continue;
-    const name = row.category?.name ?? transactionTitle(row);
-    byName.set(name, (byName.get(name) ?? 0) + home);
-  }
-  const names = [...byName].sort((a, b) => b[1] - a[1]).map(([name]) => name);
-  if (names.length === 0) return null;
-  return names.length === 1 ? names[0]! : `${names[0]} and ${names.length - 1} more`;
-}
-
 /** Days of the month counted so far: all of a past month, up to today for this one. */
 function daysSoFar(month: MonthKey, thisMonth: MonthKey): number {
   if (month === thisMonth) return new Date().getDate();
@@ -212,7 +199,6 @@ export default function Activity() {
   const [month, setMonth] = useState<MonthKey>(() => monthOf(new Date()));
   const [filters, setFilters] = useState<ActivityFilters>(NO_FILTERS);
   const [filtering, setFiltering] = useState(false);
-  const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState('');
   const [asked, setAsked] = useState<Asked | null>(null);
   const [askBusy, setAskBusy] = useState(false);
@@ -276,7 +262,6 @@ export default function Activity() {
       const result = await askMoney(question);
       setAsked(result);
       setFocus(null);
-      setSearching(false);
       setQuery('');
     } catch {
       // Reading the ledger failed: the question stays in the box to try again.
@@ -285,11 +270,11 @@ export default function Activity() {
     }
   };
 
-  const { sections, totals, sources, toReview } = useMemo(() => {
+  const { sections, totals, toReview } = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (asked && answer) {
       const ids = new Set(focus ? (answer.groups.find((g) => g.key === focus)?.ids ?? answer.ids) : answer.ids);
-      return { sections: byDay(data.rows.filter((row) => ids.has(row.tx.id)), data), totals: flows([], data), sources: null, toReview: 0 };
+      return { sections: byDay(data.rows.filter((row) => ids.has(row.tx.id)), data), totals: flows([], data), toReview: 0 };
     }
     const shown = data.rows.filter((row) => passes(row, filters, data.context) && matchesQuery(row, q));
     // The totals leave out the type filter: picking Spends narrows the list,
@@ -298,7 +283,6 @@ export default function Activity() {
     return {
       sections: byDay(shown, data),
       totals: flows(counted, data),
-      sources: incomeSources(counted, data.homes),
       toReview: data.rows.filter((row) => row.tx.status === 'pending').length,
     };
   }, [data, filters, query, asked, answer, focus]);
@@ -351,30 +335,6 @@ export default function Activity() {
                   </Pressable>
                 </>
               )}
-              {!asked && (
-                <>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={searching ? 'Close search' : 'Search'}
-                    accessibilityState={{ expanded: searching }}
-                    onPress={() => {
-                      if (searching) setQuery('');
-                      setSearching(!searching);
-                    }}
-                    style={[styles.filterButton, searching && styles.filterOn]}
-                  >
-                    <Feather name={searching ? 'x' : 'search'} size={18} color={searching ? colors.onInk : colors.text} />
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={filterCount > 0 ? `Filters, ${filterCount} on` : 'Filters'}
-                    onPress={() => setFiltering(true)}
-                    style={[styles.filterButton, filterCount > 0 && styles.filterOn]}
-                  >
-                    <Feather name="sliders" size={18} color={filterCount > 0 ? colors.onInk : colors.text} />
-                  </Pressable>
-                </>
-              )}
             </View>
             {asked && answer ? (
               <AnswerCard
@@ -394,23 +354,15 @@ export default function Activity() {
                 }}
               />
             ) : (
-              !searching && <AskBox busy={askBusy} aiOn={aiOn} onAsk={(q) => void ask(q)} />
-            )}
-            {searching && (
-              <View style={styles.search}>
-                <Feather name="search" size={18} color={colors.muted} />
-                <TextInput
-                  value={query}
-                  onChangeText={setQuery}
-                  placeholder="Search payee, category or amount"
-                  placeholderTextColor={colors.placeholder}
-                  accessibilityLabel="Search"
-                  style={styles.searchInput}
-                  autoFocus
-                  autoCorrect={false}
-                  returnKeyType="search"
-                />
-              </View>
+              <SearchAskBox
+                query={query}
+                onQuery={setQuery}
+                busy={askBusy}
+                aiOn={aiOn}
+                onAsk={(q) => void ask(q)}
+                filterCount={filterCount}
+                onFilters={() => setFiltering(true)}
+              />
             )}
             <OfflineNote />
             {syncError && <Text style={styles.note}>{syncError}</Text>}
@@ -424,9 +376,13 @@ export default function Activity() {
             )}
             {!asked && (
               <>
-                <View style={styles.summary}>
-                  <Total label="Spent" value={formatSummary(totals.moneyOut)} note={perDay !== null && totals.moneyOut > 0 ? `${formatSummary(perDay)} a day` : null} />
-                  <Total label="Money in" value={formatSummary(totals.moneyIn)} color={totals.moneyIn > 0 ? colors.primary : undefined} note={sources} />
+                <View style={styles.summary} accessible accessibilityLabel={`Spent ${formatSummary(totals.moneyOut)}${perDay !== null && totals.moneyOut > 0 ? `, ${formatSummary(perDay)} a day` : ''}. Money in ${formatSummary(totals.moneyIn)}`}>
+                  <Text style={styles.totalLabel}>Spent</Text>
+                  <Text style={styles.totalValue}>{formatSummary(totals.moneyOut)}</Text>
+                  {perDay !== null && totals.moneyOut > 0 && <Text style={styles.totalLabel}>· {formatSummary(perDay)} a day</Text>}
+                  <View style={styles.spacer} />
+                  <Text style={styles.totalLabel}>In</Text>
+                  <Text style={[styles.totalValue, totals.moneyIn > 0 && { color: colors.primary }]}>{formatSummary(totals.moneyIn)}</Text>
                 </View>
                 {totals.unpriced > 0 && (
                   <Text style={styles.note}>
@@ -502,24 +458,6 @@ export default function Activity() {
   );
 }
 
-/** One of the month's two totals, with a short note under it. */
-function Total({ label, value, color, note }: { label: string; value: string; color?: string; note?: string | null }) {
-  const styles = useStyles();
-  return (
-    <Card style={styles.total}>
-      <Text style={styles.totalLabel}>{label}</Text>
-      <Text style={[styles.totalValue, color ? { color } : null]} numberOfLines={1} adjustsFontSizeToFit>
-        {value}
-      </Text>
-      {note ? (
-        <Text style={styles.totalLabel} numberOfLines={1}>
-          {note}
-        </Text>
-      ) : null}
-    </Card>
-  );
-}
-
 /** "3 Nov to 18 Nov 2026" for a filter's dates; an unset end reads as its month's start or end. */
 function dateLabel(f: Pick<ActivityFilters, 'from' | 'to'>): string {
   const day = (key: DateKey) => formatDay(startOfDate(key).toISOString());
@@ -529,37 +467,12 @@ function dateLabel(f: Pick<ActivityFilters, 'from' | 'to'>): string {
 }
 
 const useStyles = makeStyles((colors) => ({
-  list: { paddingHorizontal: 16, paddingBottom: 48, backgroundColor: colors.background, flexGrow: 1 },
+  list: { paddingHorizontal: 16, paddingBottom: 104, backgroundColor: colors.background, flexGrow: 1 },
   monthRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginVertical: 8 },
   arrow: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   off: { opacity: 0.3 },
   grow: { flex: 1, textAlign: 'center' },
   month: { fontSize: 17, fontWeight: '600', color: colors.text },
-  filterButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginLeft: 4,
-  },
-  filterOn: { borderColor: colors.ink, backgroundColor: colors.ink },
-  search: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    minHeight: 46,
-    paddingHorizontal: 14,
-    marginBottom: 8,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  searchInput: { flex: 1, fontSize: 15, color: colors.text, paddingVertical: 10 },
   quick: { marginBottom: 8 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 8 },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 32, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: colors.primarySurface },
@@ -567,10 +480,10 @@ const useStyles = makeStyles((colors) => ({
   note: { fontSize: 13, color: colors.muted, marginBottom: 8 },
   waiting: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 },
   waitingText: { fontSize: 13, color: colors.muted },
-  summary: { flexDirection: 'row', gap: 10, marginBottom: 8 },
-  total: { flex: 1, gap: 4, padding: 14 },
-  totalLabel: { fontSize: 12, color: colors.muted },
-  totalValue: { fontSize: 20, fontWeight: '700', color: colors.text, ...figures },
+  summary: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 6, rowGap: 2, paddingHorizontal: 4, marginBottom: 10 },
+  spacer: { flexGrow: 1 },
+  totalLabel: { fontSize: 13, color: colors.muted },
+  totalValue: { fontSize: 17, fontWeight: '700', color: colors.text, ...figures },
   dayRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 12, paddingTop: 18, paddingBottom: 6, backgroundColor: colors.background },
   day: { fontSize: 13, fontWeight: '600', color: colors.muted },
   cardRow: { paddingHorizontal: 14, backgroundColor: colors.surface, borderLeftWidth: 1, borderRightWidth: 1, borderColor: colors.border },

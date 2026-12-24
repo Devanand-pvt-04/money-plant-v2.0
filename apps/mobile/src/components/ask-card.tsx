@@ -1,60 +1,84 @@
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, View } from 'react-native';
+import { Text, TextInput } from '@/components/text';
 import Feather from '@expo/vector-icons/Feather';
 import { askRange, startOfDate, type AskAnswer, type AskQuery, type DateKey } from '@money-plant/core';
 import type { Asked } from '@/lib/ask-money';
 import { formatDay, formatMonth, formatSummary } from './format';
 import { Card, figures, makeStyles, radius, useColors } from './ui';
 
-/** AI-2: the Ask box above Activity. Works with AI off too: the phone reads simple questions itself. */
-export function AskBox(props: { busy: boolean; aiOn: boolean; onAsk: (question: string) => void }) {
+/**
+ * HOME-2 and AI-2 (decision 0060): one box above Activity for searching and
+ * asking. Typing searches the loaded entries as before; Enter or the arrow
+ * asks the words as a question instead. Asking works with AI off too: the
+ * phone reads simple questions itself. Filters open from the box's right end.
+ */
+export function SearchAskBox(props: {
+  query: string;
+  onQuery: (query: string) => void;
+  busy: boolean;
+  aiOn: boolean;
+  onAsk: (question: string) => void;
+  filterCount: number;
+  onFilters: () => void;
+}) {
   const colors = useColors();
   const styles = useStyles();
-  const [open, setOpen] = useState(false);
-  const [text, setText] = useState('');
+  const [focused, setFocused] = useState(false);
+  const text = props.query;
+  const canAsk = text.trim().length >= 3 && !props.busy;
   const submit = () => {
-    if (text.trim().length < 3 || props.busy) return;
-    props.onAsk(text.trim());
+    if (canAsk) props.onAsk(text.trim());
   };
-  if (!open) {
-    return (
-      <Pressable accessibilityRole="button" onPress={() => setOpen(true)} style={styles.box}>
-        <Feather name="message-circle" size={18} color={colors.muted} />
-        <Text style={styles.boxHint}>Ask about your money</Text>
-      </Pressable>
-    );
-  }
+  const hint = [
+    canAsk ? 'Showing matches. Press Enter to ask it as a question instead.' : null,
+    props.aiOn && (focused || text) ? "Words you ask may be read by AI, with your people's and accounts' names left out." : null,
+  ]
+    .filter(Boolean)
+    .join(' ');
   return (
     <View>
       <View style={styles.box}>
-        <Feather name="message-circle" size={18} color={colors.muted} />
+        <Feather name="search" size={18} color={colors.muted} />
         <TextInput
           value={text}
-          onChangeText={setText}
-          placeholder="How much on food since October?"
+          onChangeText={props.onQuery}
+          placeholder="Search, or ask a question"
           placeholderTextColor={colors.placeholder}
-          accessibilityLabel="Ask about your money"
+          accessibilityLabel="Search, or ask a question"
           style={styles.input}
-          autoFocus
+          autoCorrect={false}
           returnKeyType="search"
           onSubmitEditing={submit}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
           maxLength={200}
           editable={!props.busy}
         />
         {props.busy ? (
           <ActivityIndicator color={colors.primary} />
-        ) : (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={text ? 'Ask' : 'Close'}
-            hitSlop={8}
-            onPress={() => (text ? submit() : setOpen(false))}
-          >
-            <Feather name={text ? 'arrow-right' : 'x'} size={18} color={text ? colors.primary : colors.muted} />
-          </Pressable>
-        )}
+        ) : text ? (
+          <>
+            <Pressable accessibilityRole="button" accessibilityLabel="Clear" hitSlop={8} onPress={() => props.onQuery('')}>
+              <Feather name="x" size={18} color={colors.muted} />
+            </Pressable>
+            {canAsk && (
+              <Pressable accessibilityRole="button" accessibilityLabel="Ask this as a question" hitSlop={8} onPress={submit}>
+                <Feather name="arrow-right" size={18} color={colors.primary} />
+              </Pressable>
+            )}
+          </>
+        ) : null}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={props.filterCount > 0 ? `Filters, ${props.filterCount} on` : 'Filters'}
+          onPress={props.onFilters}
+          style={[styles.filters, props.filterCount > 0 && styles.filtersOn]}
+        >
+          <Feather name="sliders" size={16} color={props.filterCount > 0 ? colors.onInk : colors.text} />
+        </Pressable>
       </View>
-      {props.aiOn && <Text style={styles.hint}>Words you type may be read by AI, with your people's and accounts' names left out.</Text>}
+      {hint ? <Text style={styles.hint}>{hint}</Text> : null}
     </View>
   );
 }
@@ -216,14 +240,16 @@ const useStyles = makeStyles((colors) => ({
     alignItems: 'center',
     gap: 10,
     minHeight: 44,
-    paddingHorizontal: 14,
+    paddingLeft: 14,
+    paddingRight: 6,
     marginBottom: 8,
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
   },
-  boxHint: { flex: 1, fontSize: 15, color: colors.placeholder },
+  filters: { width: 34, height: 34, borderRadius: 17, backgroundColor: colors.subtle, alignItems: 'center', justifyContent: 'center' },
+  filtersOn: { backgroundColor: colors.ink },
   input: { flex: 1, fontSize: 15, color: colors.text, paddingVertical: 10 },
   hint: { fontSize: 12, color: colors.muted, marginTop: -4, marginBottom: 8, paddingHorizontal: 4 },
   card: { gap: 4, padding: 14, marginBottom: 8 },

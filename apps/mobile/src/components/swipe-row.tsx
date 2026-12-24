@@ -1,5 +1,6 @@
 import { useRef, type ReactNode } from 'react';
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
+import { Text } from '@/components/text';
 import Swipeable, { SwipeDirection, type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
 import Feather from '@expo/vector-icons/Feather';
 import { radius, useColors, makeStyles } from './ui';

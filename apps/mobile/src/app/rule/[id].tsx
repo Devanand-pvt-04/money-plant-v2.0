@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Alert, Switch, Text, View } from 'react-native';
+import { Alert, Switch, View } from 'react-native';
+import { Text } from '@/components/text';
 import { router, useLocalSearchParams } from 'expo-router';
 import { formatMoney, paise, parseMoney, type CurrencyCode, type Paise } from '@money-plant/core';
 import { normaliseMerchant, type PatternMatch, type Rule, type RuleMatch } from '@money-plant/categoriser';

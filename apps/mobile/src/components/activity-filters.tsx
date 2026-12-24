@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Pressable, Switch, Text, TextInput, View } from 'react-native';
+import { Pressable, Switch, View } from 'react-native';
+import { Text, TextInput } from '@/components/text';
 import Feather from '@expo/vector-icons/Feather';
 import { currencyInfo, paise, parseMoney, type DateKey, type Paise } from '@money-plant/core';
 import type { SourceKind } from '@money-plant/matcher';

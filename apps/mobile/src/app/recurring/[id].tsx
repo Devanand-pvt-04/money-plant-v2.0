@@ -1,5 +1,6 @@
 import { useEffect, useState, type ComponentProps } from 'react';
-import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
+import { Alert, Pressable, ScrollView, View } from 'react-native';
+import { Text } from '@/components/text';
 import Feather from '@expo/vector-icons/Feather';
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import {

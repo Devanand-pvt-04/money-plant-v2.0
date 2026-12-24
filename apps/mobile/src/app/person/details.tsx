@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type ComponentProps } from 'react';
-import { Alert, Platform, Pressable, ScrollView, Share, Switch, Text, View } from 'react-native';
+import { Alert, Platform, Pressable, ScrollView, Share, Switch, View } from 'react-native';
+import { Text } from '@/components/text';
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { mobileDigits } from '@money-plant/matcher';

@@ -1,4 +1,5 @@
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, View } from 'react-native';
+import { Text } from '@/components/text';
 import { router } from 'expo-router';
 import { itemTitle, statusText, type ItemView } from '@/lib/shared';
 import { formatAmount, formatDate } from './format';
