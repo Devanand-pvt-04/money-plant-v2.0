@@ -20,6 +20,8 @@ import { catchUpDue, usePullToRefresh } from '@/lib/use-sync';
 import { captureQuestions } from '@/lib/senders';
 import { setupState, type SetupState } from '@/lib/setup';
 import { useLedger } from '@/lib/use-ledger';
+import { daysUntil, loadSafeToSpend, type SafeToSpend } from '@/lib/safe-to-spend';
+import { LineChart } from '@/components/line-chart';
 import { dueDayLabel, dueSoon, weekAhead, type DueItem } from '@/lib/week';
 import { hasSmsPermission, isSmsReaderAvailable } from '../../../modules/sms-reader';
 
@@ -34,7 +36,7 @@ async function loadHome() {
     categoriesReady = true;
   }
   const month = currentMonth();
-  const [balances, pending, imported, overview, income, week, recent, owed, setup] = await Promise.all([
+  const [balances, pending, imported, overview, income, week, recent, owed, setup, safe] = await Promise.all([
     listAccountBalances(),
     // LED-6: entries waiting for a look, and senders waiting for their account.
     Promise.all([countPending(), captureQuestions().then((q) => q.senders.length, () => 0)]).then(([a, b]) => a + b),
@@ -45,8 +47,10 @@ async function loadHome() {
     listLatestTransactions(3),
     owedSummary(),
     setupState().catch(() => null),
+    // HOME-6: never holds up Home; a failure just leaves the card out.
+    loadSafeToSpend().catch(() => null),
   ]);
-  return { balances, pending, imported, month: overview.overall, outside: overview.outside, elapsed: overview.elapsed, income, week, recent, owed, setup };
+  return { balances, pending, imported, month: overview.overall, outside: overview.outside, elapsed: overview.elapsed, income, week, recent, owed, setup, safe };
 }
 
 function greeting(now: Date): string {
@@ -73,6 +77,7 @@ export default function Home() {
       recent: [] as TransactionRow[],
       owed: null as OwedSummary | null,
       setup: null as SetupState | null,
+      safe: null as SafeToSpend | null,
     },
     'home',
   );
@@ -129,6 +134,8 @@ export default function Home() {
         {data.month && <MonthCard line={data.month} outside={data.outside} income={data.income} elapsed={data.elapsed} />}
 
         <Shortcuts pending={data.pending} />
+
+        {data.safe && data.safe.accounts.length > 0 && <SafeCard safe={data.safe} />}
 
         {data.setup && <SetupCard state={data.setup} onChange={reload} />}
 
@@ -235,6 +242,39 @@ function MonthCard({ line, outside, income, elapsed }: { line: BudgetLine; outsi
         </View>
         {(note || outsideNote) && <Text style={styles.heroNote}>{[note, outsideNote].filter(Boolean).join(' · ')}</Text>}
       </MoneyCard>
+    </Pressable>
+  );
+}
+
+/** HOME-6 (decision 0059): what is safe to spend until the next income day. */
+function SafeCard({ safe }: { safe: SafeToSpend }) {
+  const colors = useColors();
+  const styles = useStyles();
+  const f = safe.forecast;
+  const until = new Date(`${safe.until}T12:00:00`);
+  const label = `${DAYS[until.getDay()]!.slice(0, 3)}, ${until.getDate()} ${MONTHS[until.getMonth()]!.slice(0, 3)}`;
+  const days = daysUntil(safe);
+  return (
+    <Pressable accessibilityRole="button" onPress={() => router.push('/safe-to-spend')} style={({ pressed }) => [styles.safe, pressed && styles.pressed]}>
+      <View style={styles.between}>
+        <Text style={styles.meta}>Safe to spend until {label}</Text>
+        <Feather name="chevron-right" size={18} color={colors.muted} />
+      </View>
+      <View style={styles.between}>
+        <View style={styles.grow}>
+          <Text style={[styles.safeValue, f.shortOn && { color: colors.danger }]} numberOfLines={1} adjustsFontSizeToFit>
+            {formatSummary(f.safe)}
+          </Text>
+          <Text style={[styles.meta, f.shortOn && { color: colors.danger }]}>
+            {f.shortOn
+              ? `Runs short from ${new Date(`${f.shortOn}T12:00:00`).getDate()} ${MONTHS[new Date(`${f.shortOn}T12:00:00`).getMonth()]!.slice(0, 3)}`
+              : `About ${formatSummary(f.perDay)} a day for ${days} ${days === 1 ? 'day' : 'days'}`}
+          </Text>
+        </View>
+        <View style={styles.safeChart}>
+          <LineChart series={[{ values: f.days.map((d) => d.balance as number), color: f.shortOn ? colors.danger : colors.primary, thickness: 2 }]} height={40} label="Money day by day until the income day" />
+        </View>
+      </View>
     </Pressable>
   );
 }
@@ -418,6 +458,9 @@ const useStyles = makeStyles((colors) => ({
   dueTitle: { fontSize: 14, fontWeight: '500', color: colors.text },
   dueAmount: { fontSize: 16, fontWeight: '700', color: colors.text, ...figures },
   owedText: { fontSize: 14, color: colors.text },
+  safe: { padding: 16, gap: 6, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, backgroundColor: colors.surface },
+  safeValue: { fontSize: 26, fontWeight: '700', color: colors.text, letterSpacing: -0.5, ...figures },
+  safeChart: { width: 110 },
   pressed: { opacity: 0.85 },
   fab: {
     position: 'absolute',

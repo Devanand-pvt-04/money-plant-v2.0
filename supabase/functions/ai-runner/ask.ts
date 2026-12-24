@@ -7,6 +7,11 @@
 // query on its own ledger and works the answer out there. The model never
 // sees an entry or an amount from the ledger. The payload and answer are
 // cleared within an hour (20261217000000_ai_ask.sql).
+//
+// HOME-6 (decision 0059): the same job also reads "can I afford a 24k phone
+// next week" when the phone couldn't. Then the model returns only what was
+// asked about (an amount the question holds, a day, monthly parts); the
+// phone works out the answer from its own forecast.
 
 import { lineAmounts } from './draft.ts';
 import type { JsonRequest, Model } from './model.ts';
@@ -40,7 +45,18 @@ export type AskResult =
       max: string | null;
       measure: AskMeasure;
       groupBy: AskGroup;
+      /** Set when the question asks whether something can be afforded. */
+      afford: AffordAsk | null;
     };
+
+export interface AffordAsk {
+  /** A plain decimal the question holds, or null. */
+  amount: string | null;
+  /** Today or later, within a year. */
+  date: string | null;
+  /** Monthly parts, 2 to 60, or null for one go. */
+  parts: number | null;
+}
 
 const NONE = 'none';
 const MAX_QUESTION = 200;
@@ -66,6 +82,7 @@ Fill in:
 - min, max: an amount range the question names ("over 500" is min "500"), as plain decimals, or "".
 - measure: "total" (how much), "count" (how many times), "list" (which entries) or "average" (per month).
 - groupBy: "category", "payee" (by shop, or where they spend most), "month", "account", or "none".
+- afford: true only if they ask whether they can afford or buy something. Then also fill afford_amount (the price as written, a plain decimal, "" if none), afford_date (when they would buy it, YYYY-MM-DD, today or later, "" if not said) and afford_parts (the number of monthly parts or EMIs as digits, "" for one go). For any other question, afford is false and those three are "".
 Only use what the question says.`;
 
 export function parseAskPayload(payload: unknown): AskPayload {
@@ -118,8 +135,12 @@ export function askRequest(payload: AskPayload): JsonRequest {
         max: { type: 'string' },
         measure: { type: 'string', enum: [...MEASURES] },
         groupBy: { type: 'string', enum: [...GROUPS] },
+        afford: { type: 'boolean' },
+        afford_amount: { type: 'string' },
+        afford_date: { type: 'string' },
+        afford_parts: { type: 'string' },
       },
-      required: ['answerable', 'from', 'to', 'flow', 'categories', 'accounts', 'people', 'words', 'min', 'max', 'measure', 'groupBy'],
+      required: ['answerable', 'from', 'to', 'flow', 'categories', 'accounts', 'people', 'words', 'min', 'max', 'measure', 'groupBy', 'afford', 'afford_amount', 'afford_date', 'afford_parts'],
     },
     maxTokens: 900,
   };
@@ -139,7 +160,8 @@ const validDate = (value: unknown): string | null =>
 export function checkAsk(payload: AskPayload, answer: unknown): AskResult {
   const raw = answer as Record<string, unknown> | null;
   if (!raw || typeof raw !== 'object') throw new Error('The model answer was not an object');
-  if (raw.answerable === false) return { answerable: false };
+  const afford = raw.afford === true ? checkAfford(payload, raw) : null;
+  if (raw.answerable === false && !afford) return { answerable: false };
 
   const earliest = `${Number(payload.today.slice(0, 4)) - MAX_YEARS_BACK}${payload.today.slice(4)}`;
   let from = validDate(raw.from);
@@ -188,7 +210,28 @@ export function checkAsk(payload: AskPayload, answer: unknown): AskResult {
     max,
     measure: MEASURES.includes(raw.measure as AskMeasure) ? (raw.measure as AskMeasure) : 'total',
     groupBy: GROUPS.includes(raw.groupBy as AskGroup) ? (raw.groupBy as AskGroup) : 'none',
+    afford,
   };
+}
+
+/** Days ahead an afford question may reach. */
+const MAX_AFFORD_DAYS = 366;
+
+/**
+ * An afford reading keeps only what the question holds: an amount it names,
+ * a day from today up to a year ahead, and 2 to 60 monthly parts. A field
+ * that fails is dropped, never repaired; the phone fills in the rest.
+ */
+function checkAfford(payload: AskPayload, raw: Record<string, unknown>): AffordAsk {
+  const amounts = lineAmounts(payload.question);
+  const text = typeof raw.afford_amount === 'string' ? raw.afford_amount.trim() : '';
+  const amount = /^\d+(\.\d{1,2})?$/.test(text) && Number(text) > 0 && amounts.includes(Number(text)) ? text : null;
+  const latest = new Date(Date.parse(`${payload.today}T00:00:00Z`) + MAX_AFFORD_DAYS * 86_400_000).toISOString().slice(0, 10);
+  const day = validDate(raw.afford_date);
+  const date = day !== null && day >= payload.today && day <= latest ? day : null;
+  const partsText = typeof raw.afford_parts === 'string' ? raw.afford_parts.trim() : '';
+  const parts = /^\d{1,2}$/.test(partsText) && Number(partsText) >= 2 && Number(partsText) <= 60 && payload.question.includes(partsText) ? Number(partsText) : null;
+  return { amount, date, parts };
 }
 
 export async function runAsk(model: Model, payload: unknown): Promise<AskResult> {

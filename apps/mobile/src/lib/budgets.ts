@@ -188,6 +188,13 @@ export async function incomeThisMonth(month: MonthKey): Promise<Paise> {
   return paise(-[...totals.values()].reduce((sum, amount) => sum + amount, 0));
 }
 
+/** HOME-6: everything spent in a month on spending categories, budgeted or not, in the home currency. */
+export async function spendingInMonth(month: MonthKey): Promise<Paise> {
+  const { tree, ids, parents } = await spendingTree();
+  const spent = rollUp(await spendByCategory(month, ids), parents);
+  return paise(tree.reduce((sum, root) => sum + (spent.get(root.id) ?? 0), 0));
+}
+
 function budgetRows(db: Awaited<ReturnType<typeof getDb>>) {
   return db
     .select()

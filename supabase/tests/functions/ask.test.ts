@@ -52,7 +52,7 @@ describe('ask job (AI-2)', () => {
   });
 
   it('passes a good query, with payee words in lower case', () => {
-    expect(checkAsk(parseAskPayload(payload), good)).toEqual({ ...good, words: ['swiggy'], max: null });
+    expect(checkAsk(parseAskPayload(payload), good)).toEqual({ ...good, words: ['swiggy'], max: null, afford: null });
   });
 
   it('passes "not about your entries" as an answer, not a failure', () => {
@@ -92,5 +92,33 @@ describe('ask job (AI-2)', () => {
   it('fails an answer that is not an object', async () => {
     const model: Model = { name: 'fake', json: async () => null };
     await expect(runAsk(model, payload)).rejects.toThrow('not an object');
+  });
+});
+
+describe('afford questions on the ask job (HOME-6)', () => {
+  const afford = parseAskPayload({ ...payload, question: 'can I afford a new phone for 24k around pongal in 3 parts' });
+  const reading = { ...good, answerable: false, afford: true, afford_amount: '24000', afford_date: '2027-01-14', afford_parts: '3' };
+
+  it('asks for the price, day and parts', () => {
+    const props = (askRequest(afford).schema as { properties: Record<string, unknown> }).properties;
+    expect(Object.keys(props)).toEqual(expect.arrayContaining(['afford', 'afford_amount', 'afford_date', 'afford_parts']));
+  });
+
+  it('keeps a reading the question holds, even when the search part is not answerable', () => {
+    const result = checkAsk(afford, reading);
+    expect(result.answerable).toBe(true);
+    expect(result.answerable && result.afford).toEqual({ amount: '24000', date: '2027-01-14', parts: 3 });
+  });
+
+  it('drops an amount, a day or parts the question does not hold', () => {
+    const result = checkAsk(afford, { ...reading, afford_amount: '25000', afford_date: '2026-12-01', afford_parts: '6' });
+    expect(result.answerable && result.afford).toEqual({ amount: null, date: null, parts: null });
+    const far = checkAsk(afford, { ...reading, afford_date: '2028-06-01' });
+    expect(far.answerable && far.afford?.date).toBeNull();
+  });
+
+  it('leaves afford out of ordinary questions', () => {
+    const result = checkAsk(parseAskPayload(payload), { ...good, afford: false, afford_amount: '', afford_date: '', afford_parts: '' });
+    expect(result.answerable && result.afford).toBeNull();
   });
 });
