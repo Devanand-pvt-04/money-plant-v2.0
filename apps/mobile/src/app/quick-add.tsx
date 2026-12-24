@@ -23,6 +23,8 @@ import { quickAddDefaults, rememberAccount, type QuickAddDefaults } from '@/lib/
 import { createItem, listItems } from '@/lib/shared';
 import { syncNow } from '@/lib/sync';
 import { readTypedLine, type TypedEntry } from '@/lib/type-it';
+import { affordParams, readAffordQuestion } from '@/lib/afford-question';
+import { isAffordQuestion } from '@money-plant/core';
 
 type Mode = 'debit' | 'credit' | 'transfer';
 const MODE_LABELS: Record<Mode, string> = { debit: 'Spent', credit: 'Received', transfer: 'Transfer' };
@@ -128,6 +130,12 @@ export default function QuickAdd() {
     setReading(true);
     setError(null);
     try {
+      // HOME-6: "afford 24000 phone" checks the forecast instead of adding an entry.
+      if (isAffordQuestion(typed)) {
+        const draft = await readAffordQuestion(typed);
+        router.replace({ pathname: '/safe-to-spend', params: affordParams(draft) });
+        return;
+      }
       await apply(await readTypedLine(typed, defaults!.accounts));
     } catch {
       setReadNote("Couldn't read that. Fill in the form instead.");

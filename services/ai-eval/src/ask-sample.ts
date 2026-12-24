@@ -16,6 +16,8 @@ interface Expected {
   people?: string[];
   accounts?: string[];
   min?: string;
+  /** HOME-6 afford questions: the price, the day (with slack) and monthly parts. */
+  afford?: { amount: string | null; date: [day: string, slack: number] | null; parts: number | null };
 }
 
 /**
@@ -33,6 +35,9 @@ const ASK_SAMPLE: readonly [question: string, people: string[], accounts: string
   ['big spends over 5000 since christmas last year', [], [], { answerable: true, from: ['2025-12-25', 1], min: '5000' }],
   ['medicines over the past 3 months month by month', [], [], { answerable: true, key: 'health', groupBy: 'month' }],
   ['what is the weather in Chennai today', [], [], { answerable: false }],
+  ['can I afford a new phone for 24k around pongal in 3 parts', [], [], { answerable: true, afford: { amount: '24000', date: ['2027-01-14', 2], parts: 3 } }],
+  ['can i afford a 45,000 trip to goa in march', [], [], { answerable: true, afford: { amount: '45000', date: ['2027-03-01', 30], parts: null } }],
+  ['can I afford a 1500 dinner this saturday', [], [], { answerable: true, afford: { amount: '1500', date: ['2026-12-19', 0], parts: null } }],
 ];
 
 export interface AskCase {
@@ -88,7 +93,12 @@ export function scoreAsk(model: string, cases: readonly AskCase[], answers: read
       (!e.groupBy || a.groupBy === e.groupBy) &&
       (!e.people || same(a.people, e.people)) &&
       (!e.accounts || same(a.accounts, e.accounts)) &&
-      (!e.min || a.min === e.min);
+      (!e.min || a.min === e.min) &&
+      (!e.afford ||
+        (a.afford !== null &&
+          a.afford.amount === e.afford.amount &&
+          a.afford.parts === e.afford.parts &&
+          (e.afford.date === null ? a.afford.date === null : a.afford.date !== null && days(a.afford.date, e.afford.date[0]) <= e.afford.date[1])));
     if (ok) all++;
   });
   const n = cases.length || 1;

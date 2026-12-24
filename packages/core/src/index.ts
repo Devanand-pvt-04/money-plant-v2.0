@@ -21,3 +21,4 @@ export * from './card-bill';
 export * from './health';
 export * from './quick-line';
 export * from './ask';
+export * from './forecast';

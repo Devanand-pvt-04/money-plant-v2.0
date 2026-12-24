@@ -86,8 +86,10 @@ forecast and "Can I afford it?".
 ## How it runs
 
 - HOME-5 and HOME-6 are JS and packages/core only (over-the-air). CAP-13
-  needs a native build. HOME-5's dismissals and HOME-6's settings (spending
-  accounts, income day) sync, so any new table gets `updated_at`,
+  needs a native build. HOME-6's settings (spending accounts, income day and
+  amount, irregular) ride in the user's metadata like the home currency, so
+  they reach every device without a table. HOME-5's dismissals sync, so any
+  new table gets `updated_at`,
   `deleted_at`, a client UUID, RLS policies and a case in
   `supabase/tests/database/rls.test.sql`.
 - The new AI parts use existing job kinds where they can (categorise,

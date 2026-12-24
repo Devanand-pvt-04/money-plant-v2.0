@@ -130,7 +130,7 @@ describe('ask cases (AI-2)', () => {
   it('count a refusal as right only when the question is not about entries', () => {
     const refuse = cases.find((c) => !c.expected.answerable)!;
     const swiggy = cases[0]!;
-    const good = { answerable: true as const, from: '2026-11-09', to: null, flow: 'out' as const, categories: [], accounts: [], people: [], words: ['swiggy'], min: null, max: null, measure: 'total' as const, groupBy: 'none' as const };
+    const good = { answerable: true as const, from: '2026-11-09', to: null, flow: 'out' as const, categories: [], accounts: [], people: [], words: ['swiggy'], min: null, max: null, measure: 'total' as const, groupBy: 'none' as const, afford: null };
     const s = scoreAsk('fake', [refuse, swiggy, swiggy], [{ answerable: false }, good, { answerable: false }], 3);
     expect(s.allRight).toBeCloseTo(2 / 3);
     expect(s.answerableRight).toBeCloseTo(2 / 3);

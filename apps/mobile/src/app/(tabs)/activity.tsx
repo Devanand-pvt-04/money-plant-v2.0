@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, RefreshControl, SectionList, StyleSheet, Text, TextInput, View } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
@@ -26,6 +27,8 @@ import { TransactionItem, transactionTitle } from '@/components/transaction-item
 import { Card, Chip, Chips, figures, makeStyles, radius, useColors } from '@/components/ui';
 import { useAiWaiting } from '@/lib/ai-categorise';
 import { askMoney, type Asked } from '@/lib/ask-money';
+import { affordParams, readAffordQuestion } from '@/lib/afford-question';
+import { isAffordQuestion } from '@money-plant/core';
 import { flatten, listCategories, type CategoryNode } from '@/lib/categories';
 import { homeConverter } from '@/lib/home-money';
 import { listAccountBalances, listTransactions, type AccountBalance, type TransactionRow } from '@/lib/ledger';
@@ -264,6 +267,12 @@ export default function Activity() {
   const ask = async (question: string) => {
     setAskBusy(true);
     try {
+      // HOME-6: "can I afford ..." opens the forecast's what-if instead of a search.
+      if (isAffordQuestion(question)) {
+        const draft = await readAffordQuestion(question);
+        router.push({ pathname: '/safe-to-spend', params: affordParams(draft) });
+        return;
+      }
       const result = await askMoney(question);
       setAsked(result);
       setFocus(null);
