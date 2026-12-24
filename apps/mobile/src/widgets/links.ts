@@ -1,5 +1,6 @@
 /**
- * Links from home screen widgets (decision 0036). A widget opens
+ * Links from home screen widgets (decision 0036) and from entry notifications
+ * (CAP-13, decision 0059). A widget opens
  * `moneyplant://widget?open=<path>`; app/+native-intent.tsx sends the app to
  * Home and keeps the path here, and the root layout opens it once the app is
  * ready (signed in, consented, database open), the way a tapped notification
@@ -8,7 +9,7 @@
 
 const SCHEME = 'moneyplant';
 
-/** The only places a widget link may open, so other apps can't use it to reach any screen. */
+/** The only places a widget or notification link may open, so other apps can't use it to reach any screen. */
 const ALLOWED: readonly RegExp[] = [
   /^\/budgets$/,
   /^\/quick-add(\?mode=credit)?$/,
@@ -17,6 +18,10 @@ const ALLOWED: readonly RegExp[] = [
   /^\/recurring$/,
   /^\/recurring\/[A-Za-z0-9-]+$/,
   /^\/account\/[A-Za-z0-9-]+$/,
+  // CAP-13: an entry, its category picker, splitting it, or what it was with a person.
+  /^\/transaction\/[A-Za-z0-9-]+(\?pick=1)?$/,
+  /^\/split\?from=[A-Za-z0-9-]+$/,
+  /^\/item\/new\?from=[A-Za-z0-9-]+&kind=(loan|repayment)$/,
 ];
 
 export function isWidgetTarget(path: string): boolean {

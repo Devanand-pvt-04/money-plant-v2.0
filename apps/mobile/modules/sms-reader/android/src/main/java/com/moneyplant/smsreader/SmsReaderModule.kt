@@ -89,6 +89,27 @@ class SmsReaderModule : Module() {
       if (on) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
       else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }.runOnQueue(Queues.MAIN)
+
+    // CAP-13: an entry's notification with its answer buttons; false when notifications are off.
+    Function("postEntryNotification") { entryId: String, title: String, text: String, tapUri: String, actions: List<Map<String, String>>, showOnLockScreen: Boolean ->
+      EntryNotifications.post(
+        context,
+        entryId,
+        title,
+        text,
+        tapUri,
+        actions.map { EntryNotifications.Action(it["label"] ?: "", it["answer"], it["categoryId"], it["uri"]) },
+        showOnLockScreen,
+      )
+    }
+
+    Function("postEntrySummary") { title: String, text: String, tapUri: String ->
+      EntryNotifications.postSummary(context, title, text, tapUri)
+    }
+
+    Function("cancelEntryNotification") { entryId: String ->
+      EntryNotifications.cancel(context, entryId)
+    }
   }
 }
 

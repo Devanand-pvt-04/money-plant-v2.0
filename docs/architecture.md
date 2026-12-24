@@ -41,7 +41,7 @@ Everything is TypeScript except a few small native modules. The parser and ledge
 | Local database | expo-sqlite with SQLCipher (`useSQLCipher` config plugin); key in SecureStore. The web build uses expo-sqlite's WebAssembly version without SQLCipher (decision 0039) | Encrypted at rest, works offline, maintained with the Expo SDK, and also stores the auth session |
 | Local queries | Drizzle ORM | Typed schema shared with the server's Postgres schema |
 | State | TanStack Query for server data; Zustand for UI state | Simple, well-known patterns |
-| Native modules | Kotlin: SMS receiver and notification listener. Swift (later): App Intent for Shortcuts | The only platform-specific code |
+| Native modules | Kotlin: SMS receiver, notification listener, and entry notifications whose one-tap answers go to the capture task (CAP-13). Swift (later): App Intent for Shortcuts | The only platform-specific code |
 | Backend | Supabase: Postgres, Auth, Row-Level Security, Storage, Edge Functions (TypeScript on Deno), scheduled jobs | Managed, free tier |
 | Sign-in | Supabase Auth with email OTP through a free SMTP sender, behind a Cloudflare Turnstile captcha that Supabase Auth checks, and Auth's rate limits (decision 0048). The widget runs in a WebView on Android and straight in the page on the web. Phone OTP comes later via a DLT-registered provider such as MSG91 | Email is free; SMS OTPs cost money; Turnstile is free with no request limit |
 | CAS and statement PDFs | A small Python service (`services/cas-parser`: casparser for CAS, a table reader for bank statement PDFs) on Render's free tier, called only by edge functions with a shared secret | casparser is Python; files and passwords are never stored |
@@ -59,7 +59,7 @@ money-plant/
   CLAUDE.md                     stack, conventions, commands, rules
   apps/
     mobile/                     Expo app (screens, routes, native modules)
-      modules/sms-reader/       Kotlin: SMS receiver, notification listener
+      modules/sms-reader/       Kotlin: SMS receiver, notification listener, entry notifications
       modules/shortcut-intent/  Swift: App Intent for iOS Shortcuts (later)
   packages/
     core/                       ledger types, posting rules, money in minor units, currencies

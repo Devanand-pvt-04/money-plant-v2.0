@@ -43,6 +43,24 @@ would ask, with buttons:
 | Limits | At most 20 a day; past that, entries wait in Review and one summary notification says how many | |
 | Build | Native change (notification actions) so app.json moves to the next version and a new APK is built | Over-the-air updates must not reach a build without it |
 
+As built (app 2.0.8):
+
+- Android shows at most three buttons, so a payment to a person asks Lent ·
+  Split · Spent (Choose is a tap on the notification, which opens the
+  entry). Lent opens the app, because it needs the person picked, as in
+  Review. Money from a person asks Paid me back · I borrowed it · Looks right.
+- "Not mine" removes the entry, as Remove does in Review (a soft delete, so
+  the message is never imported again).
+- The AI part uses the categorise job only. The capture task's categorise
+  run answers first; if the AI queued the payee, one more run is made before
+  the 8 seconds end. An explain answer adds nothing a button can use, so it
+  stays on the entry's "What is this?".
+- Settings live in the user's metadata under `entry_notify` (mode and lock
+  screen amounts), like HOME-6's. The day's count stays on the phone.
+- Links from the notification use the widgets' link list (decision 0036), so
+  only the entry, its category picker, Split and the person screens can open.
+- Answering in Review, or removing the entry, clears its notification.
+
 ## HOME-5 Leak finder ("Worth a look")
 
 The phone checks entries and recurring payments with plain rules and lists

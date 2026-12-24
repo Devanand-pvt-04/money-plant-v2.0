@@ -22,6 +22,7 @@ import { notifyLedgerChange } from './events';
 import { fundValues } from './funds';
 import { homeConverter } from './home-money';
 import { loadTransactions, rebaseOpening, setBalanceRef, SqliteLedgerStore } from './ledger-store';
+import { cancelEntryNotification } from '../../modules/sms-reader';
 
 /** Accounts the user owns, as opposed to categories and people, which are accounts too. */
 export const OWN_TYPES: AccountType[] = ['bank', 'cash', 'wallet', 'credit_card', 'loan', 'fd', 'rd', 'mutual_fund', 'stock', 'nps', 'savings_scheme', 'custom'];
@@ -304,6 +305,7 @@ export async function deleteTransaction(id: string): Promise<void> {
     .where(eq(transactions.id, id))
     .run();
   for (const { id: accountId } of accountIds) rebaseOpening(db, accountId);
+  cancelEntryNotification(id);
   notifyLedgerChange();
 }
 

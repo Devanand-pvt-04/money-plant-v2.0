@@ -17,6 +17,21 @@ import { setThemePreference, useThemePreference, type ThemePreference } from '@/
 import { DELETE_ACCOUNT_URL, PRIVACY_POLICY_URL } from '@/lib/web-app';
 import { setWidgetAmountsShown, widgetAmountsShown } from '@/lib/widget-settings';
 import { refreshWidgets } from '@/widgets';
+import { canPostEntryNotifications } from '../../modules/sms-reader';
+import { setEntryNotifySettings, useEntryNotifySettings, type NotifyMode } from '@/lib/entry-notify-settings';
+import { requestNotificationPermission } from '@/lib/notifications';
+
+const NOTIFY_MODES: { key: NotifyMode; label: string }[] = [
+  { key: 'needed', label: 'When needed' },
+  { key: 'all', label: 'Every entry' },
+  { key: 'off', label: 'Off' },
+];
+
+const NOTIFY_TEXT: Record<NotifyMode, string> = {
+  needed: 'A new entry that needs you asks from the notification: tap Looks right, a category, or Lent.',
+  all: 'Every new entry asks from the notification, also when it looks sorted.',
+  off: 'New entries wait in Review without a notification.',
+};
 
 const THEMES: { key: ThemePreference; label: string }[] = [
   { key: 'system', label: 'Phone' },
@@ -193,6 +208,7 @@ export default function Settings() {
           <SectionTitle>Capture</SectionTitle>
           <Card style={styles.card}>
             <Link icon="message-square" title="Bank SMS" href="/capture" first />
+            {canPostEntryNotifications && <EntryNotifyRows />}
           </Card>
         </>
       )}
@@ -227,6 +243,62 @@ const CHECK_TEXT: Record<UpdateCheck | 'checking', string> = {
 };
 
 /** What version is running and when it was last updated, and a check for a newer update on tap. */
+/** CAP-13 (decision 0059): which new entries notify, and whether amounts show on the lock screen. */
+function EntryNotifyRows() {
+  const colors = useColors();
+  const styles = useStyles();
+  const settings = useEntryNotifySettings();
+  const [error, setError] = useState<string | null>(null);
+  const save = (change: Parameters<typeof setEntryNotifySettings>[0]) => {
+    setError(null);
+    setEntryNotifySettings(change).catch(() => setError("Couldn't save. Check the connection and try again."));
+  };
+  return (
+    <>
+      <View style={[styles.row, styles.divided, styles.stacked]}>
+        <View style={styles.stackedHead}>
+          <Feather name="bell" size={18} color={colors.muted} />
+          <View style={styles.grow}>
+            <Text style={styles.name}>Notify me</Text>
+            <Text style={styles.meta}>{error ?? NOTIFY_TEXT[settings.mode]}</Text>
+          </View>
+        </View>
+        <View style={[styles.segment, styles.segmentIndent]}>
+          {NOTIFY_MODES.map((m) => (
+            <Pressable
+              key={m.key}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: settings.mode === m.key }}
+              onPress={() => {
+                if (settings.mode === m.key) return;
+                if (m.key !== 'off') void requestNotificationPermission().catch(() => false);
+                save({ mode: m.key });
+              }}
+              style={[styles.segmentItem, settings.mode === m.key && styles.segmentOn]}
+            >
+              <Text style={[styles.segmentText, settings.mode === m.key && styles.segmentTextOn]}>{m.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+      </View>
+      {settings.mode !== 'off' && (
+        <View style={[styles.row, styles.divided]}>
+          <Feather name="smartphone" size={18} color={colors.muted} />
+          <View style={styles.grow}>
+            <Text style={styles.name}>Show amounts on lock screen</Text>
+            <Text style={styles.meta}>Off shows "New entry to check" until the phone is unlocked.</Text>
+          </View>
+          <Switch
+            accessibilityLabel="Show amounts on lock screen"
+            value={settings.lockScreenAmounts}
+            onValueChange={(next) => save({ lockScreenAmounts: next })}
+          />
+        </View>
+      )}
+    </>
+  );
+}
+
 function UpdateRow() {
   const colors = useColors();
   const styles = useStyles();
@@ -310,6 +382,8 @@ const useStyles = makeStyles((colors) => ({
   card: { padding: 0, overflow: 'hidden' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingHorizontal: 16, paddingVertical: 10 },
   divided: { borderTopWidth: 1, borderTopColor: colors.divider },
+  stacked: { flexDirection: 'column', alignItems: 'stretch' },
+  stackedHead: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   pressed: { backgroundColor: colors.pressed },
   grow: { flex: 1, minWidth: 0 },
   name: { fontSize: 15, color: colors.text },
@@ -317,6 +391,7 @@ const useStyles = makeStyles((colors) => ({
   segment: { flexDirection: 'row', backgroundColor: colors.subtle, borderRadius: 999, padding: 3 },
   segmentItem: { paddingHorizontal: 12, minHeight: 32, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
   segmentOn: { backgroundColor: colors.ink },
+  segmentIndent: { alignSelf: 'flex-start', marginLeft: 30 },
   segmentText: { fontSize: 13, fontWeight: '600', color: colors.muted },
   segmentTextOn: { color: colors.onInk },
   signOut: { alignSelf: 'center', marginTop: 24, paddingHorizontal: 20, paddingVertical: 12, borderRadius: 12 },

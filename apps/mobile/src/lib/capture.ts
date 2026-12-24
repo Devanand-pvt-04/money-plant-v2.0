@@ -20,6 +20,8 @@ import { applyCardStatement } from './cards';
 import { readInbox, type CaptureTaskData } from '../../modules/sms-reader';
 import { categoriseWithAi } from './ai-categorise';
 import { checkPaceAlerts } from './budgets';
+import { answerEntry, notifyCaptured, updateWithAi } from './entry-notify';
+import { applyEntryNotifySettings } from './entry-notify-settings';
 import { pipelineCategoriser } from './categories';
 import { applyPreDebitNotice, refreshRecurring } from './recurring';
 import { getDb, type Database } from './db';
@@ -494,22 +496,33 @@ export async function retryFailedMessages(): Promise<number> {
 export async function runCaptureTask(data: CaptureTaskData): Promise<void> {
   const { data: session } = await supabase.auth.getSession();
   if (!session.session) return;
+  // CAP-13's settings ride in the user's metadata; a closed app hasn't read them yet.
+  applyEntryNotifySettings(session.session.user.user_metadata);
   try {
     await ensureBalanceRefs();
+    if (data.kind === 'answer') {
+      // CAP-13: a one-tap answer on an entry's notification.
+      await answerEntry(data.entryId, data.answer, data.categoryId);
+      await syncNow();
+      return;
+    }
+    let result: IngestResult | null;
     if (data.kind === 'sms') {
-      await captureSms({ sender: data.sender, body: data.body, receivedAt: data.receivedAt, sentAt: data.sentAt });
+      result = await captureSms({ sender: data.sender, body: data.body, receivedAt: data.receivedAt, sentAt: data.sentAt });
     } else if (data.kind === 'app_candidate') {
       // Decision 0019: other apps are never read. App builds from before it still send their names; drop them.
       return;
     } else {
-      await captureNotification(data);
+      result = await captureNotification(data);
     }
     notifyLedgerChange();
+    const asked = await notifyCaptured(result).catch(() => null);
     await checkPaceAlerts().catch(quietly);
     await refreshRecurring().catch(quietly);
     await reconcileItems().catch(quietly);
     await syncNow();
     await categoriseWithAi();
+    await updateWithAi(asked).catch(quietly);
   } catch (e) {
     // Keep message contents out of logs: only the error's name.
     console.warn('Capture task failed:', e instanceof Error ? e.name : 'unknown error');
