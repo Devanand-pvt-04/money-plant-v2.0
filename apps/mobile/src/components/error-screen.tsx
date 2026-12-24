@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
+import { Text } from '@/components/text';
 import type { ErrorBoundaryProps } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { reportError } from '@/lib/errors';

@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, View } from 'react-native';
+import { Text } from '@/components/text';
 import { router } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { FormScroll } from '@/components/keyboard';

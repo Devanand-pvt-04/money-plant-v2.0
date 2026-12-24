@@ -1,4 +1,5 @@
-import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, View } from 'react-native';
+import { Text } from '@/components/text';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { lentBorrowed, percentLabel, wholePercents } from '@money-plant/core';
@@ -163,17 +164,46 @@ export default function Accounts() {
             </View>
           </>
         )}
+        <View style={styles.heroStats}>
+          <View style={styles.grow}>
+            <Text style={styles.heroMuted}>You own</Text>
+            <Text style={styles.heroStat}>{formatSummary(own + owed.lent)}</Text>
+          </View>
+          <View style={styles.grow}>
+            <Text style={styles.heroMuted}>You owe</Text>
+            <Text style={styles.heroStat}>{formatSummary(owe + owed.borrowed)}</Text>
+          </View>
+        </View>
       </MoneyCard>
 
+      {/* Decision 0060: the two tools sit just under the card instead of at the bottom of the tab. */}
       <View style={styles.pair}>
-        <View style={styles.tile}>
-          <Text style={styles.meta}>You own</Text>
-          <Text style={styles.tileValue}>{formatSummary(own + owed.lent)}</Text>
-        </View>
-        <View style={styles.tile}>
-          <Text style={styles.meta}>You owe</Text>
-          <Text style={styles.tileValue}>{formatSummary(owe + owed.borrowed)}</Text>
-        </View>
+        <Pressable accessibilityRole="button" onPress={() => router.push('/recurring')} style={({ pressed }) => [styles.tool, pressed && styles.pressed]}>
+          <View style={styles.toolIcon}>
+            <Feather name="repeat" size={16} color={colors.text} />
+          </View>
+          <View style={styles.grow}>
+            <Text style={styles.toolName} numberOfLines={1}>
+              Recurring
+            </Text>
+            <Text style={styles.meta} numberOfLines={1}>
+              {next ? `${next.item.name} ${formatAmount(next.item.amount, next.item.currency ?? homeCurrency())}` : 'Autopays and EMIs'}
+            </Text>
+          </View>
+        </Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="Import investments" onPress={() => router.push('/cas-import')} style={({ pressed }) => [styles.tool, pressed && styles.pressed]}>
+          <View style={styles.toolIcon}>
+            <Feather name="trending-up" size={16} color={colors.text} />
+          </View>
+          <View style={styles.grow}>
+            <Text style={styles.toolName} numberOfLines={1}>
+              Import
+            </Text>
+            <Text style={styles.meta} numberOfLines={1}>
+              CAS, NSDL, CDSL
+            </Text>
+          </View>
+        </Pressable>
       </View>
 
       {groups.length === 0 && !showOwed ? (
@@ -235,25 +265,6 @@ export default function Accounts() {
         </View>
       )}
 
-      <Pressable accessibilityRole="button" onPress={() => router.push('/cas-import')} style={({ pressed }) => [styles.link, pressed && styles.pressed]}>
-        <Feather name="trending-up" size={18} color={colors.muted} />
-        <View style={styles.grow}>
-          <Text style={styles.name}>Import investments</Text>
-          <Text style={styles.meta}>Funds from a CAS, shares and NPS from an NSDL or CDSL statement</Text>
-        </View>
-        <Feather name="chevron-right" size={18} color={colors.muted} />
-      </Pressable>
-
-      <Pressable accessibilityRole="button" onPress={() => router.push('/recurring')} style={({ pressed }) => [styles.link, pressed && styles.pressed]}>
-        <Feather name="repeat" size={18} color={colors.muted} />
-        <View style={styles.grow}>
-          <Text style={styles.name}>Recurring payments</Text>
-          <Text style={styles.meta}>
-            {next ? `${data.upcoming.length} active · next ${next.item.name} ${formatAmount(next.item.amount, next.item.currency ?? homeCurrency())}` : 'Autopays, EMIs and subscriptions'}
-          </Text>
-        </View>
-        <Feather name="chevron-right" size={18} color={colors.muted} />
-      </Pressable>
     </ScrollView>
   );
 }
@@ -314,7 +325,7 @@ function History({ points }: { points: NetWorthPoint[] }) {
 }
 
 const useStyles = makeStyles((colors) => ({
-  container: { paddingHorizontal: 16, paddingBottom: 48, gap: 14 },
+  container: { paddingHorizontal: 16, paddingBottom: 104, gap: 14 },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   title: { flex: 1, fontSize: 24, fontWeight: '700', color: colors.text, letterSpacing: -0.3 },
   roundButton: {
@@ -338,8 +349,11 @@ const useStyles = makeStyles((colors) => ({
   legendDot: { width: 8, height: 8, borderRadius: 4 },
   legendText: { fontSize: 12, color: colors.heroMuted, ...figures },
   pair: { flexDirection: 'row', gap: 10 },
-  tile: { flex: 1, paddingVertical: 12, paddingHorizontal: 14, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  tileValue: { fontSize: 17, fontWeight: '700', color: colors.text, marginTop: 2, ...figures },
+  tool: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  toolIcon: { width: 32, height: 32, borderRadius: 10, backgroundColor: colors.subtle, alignItems: 'center', justifyContent: 'center' },
+  toolName: { fontSize: 14, fontWeight: '600', color: colors.text },
+  heroStats: { flexDirection: 'row', gap: 8, paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.heroLine },
+  heroStat: { fontSize: 16, fontWeight: '600', color: colors.heroText, marginTop: 2, ...figures },
   tileWide: { padding: 14, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, gap: 10 },
   sectionTitle: { fontSize: 13, fontWeight: '600', color: colors.muted },
   card: { borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, paddingHorizontal: 14, overflow: 'hidden' },
@@ -363,15 +377,4 @@ const useStyles = makeStyles((colors) => ({
   historyBar: { width: '100%', borderRadius: 4 },
   historyLabel: { fontSize: 11, color: colors.muted },
   historyLabelOn: { color: colors.text, fontWeight: '600' },
-  link: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    minHeight: 60,
-    paddingHorizontal: 14,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
 }));

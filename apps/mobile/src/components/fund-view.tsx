@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactElement } from 'react';
-import { FlatList, Pressable, Text, View } from 'react-native';
+import { FlatList, Pressable, View } from 'react-native';
+import { Text } from '@/components/text';
 import Feather from '@expo/vector-icons/Feather';
 import { Stack } from 'expo-router';
 import { dateKey, daysBetween, paise, sipDue, type SipOrder } from '@money-plant/core';

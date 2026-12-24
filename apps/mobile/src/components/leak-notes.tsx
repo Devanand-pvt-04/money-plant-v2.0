@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, View } from 'react-native';
+import { Text } from '@/components/text';
 import { router } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { dismissKey, type Leak } from '@money-plant/core';
@@ -16,9 +17,10 @@ const NAMEABLE = new Set<Leak['kind']>(['twice', 'new_currency', 'big_first']);
  * HOME-5 (decision 0059): one "Worth a look" note. Compact on Home and in the
  * month review; in full on its own screen, with the entries it points at and,
  * for a cryptic payee, "What is this?" (AI-3), which with AI off or failing
- * simply leaves the payee as the bank wrote it.
+ * simply leaves the payee as the bank wrote it. On Home the notes are rows of
+ * one card (`grouped`, decision 0060).
  */
-export function LeakNote({ leak, data, full }: { leak: Leak; data: LeakData; full?: boolean }) {
+export function LeakNote({ leak, data, full, grouped, first }: { leak: Leak; data: LeakData; full?: boolean; grouped?: boolean; first?: boolean }) {
   const colors = useColors();
   const styles = useStyles();
   const [error, setError] = useState<string | null>(null);
@@ -39,7 +41,7 @@ export function LeakNote({ leak, data, full }: { leak: Leak; data: LeakData; ful
   }
 
   return (
-    <View style={styles.note}>
+    <View style={grouped ? [styles.grouped, !first && styles.divided] : styles.note}>
       <Pressable
         accessibilityRole="button"
         disabled={full}
@@ -76,6 +78,9 @@ export function LeakNote({ leak, data, full }: { leak: Leak; data: LeakData; ful
 }
 
 const useStyles = makeStyles((colors) => ({
+  /** A row in one card with the others, on Home (decision 0060). */
+  grouped: { padding: 14, gap: 8 },
+  divided: { borderTopWidth: 1, borderTopColor: colors.divider },
   note: { padding: 14, gap: 8, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   head: { flexDirection: 'row', gap: 12, alignItems: 'flex-start' },
   grow: { flex: 1, gap: 2 },

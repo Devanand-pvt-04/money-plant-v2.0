@@ -1,5 +1,6 @@
 import { useEffect, useState, type ComponentProps } from 'react';
-import { FlatList, Pressable, Text, TextInput, View } from 'react-native';
+import { FlatList, Pressable, View } from 'react-native';
+import { Text, TextInput } from '@/components/text';
 import Feather from '@expo/vector-icons/Feather';
 import { ACCOUNT_TYPE_LABELS, LIABILITY_TYPES, currencyInfo, formatMoney, paise, parseMoney, type AccountType } from '@money-plant/core';
 import { createAccount } from '@/lib/accounts';

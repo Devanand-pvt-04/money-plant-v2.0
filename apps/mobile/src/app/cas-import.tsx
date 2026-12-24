@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Linking, Pressable, Text, View } from 'react-native';
+import { Linking, Pressable, View } from 'react-native';
+import { Text } from '@/components/text';
 import { router } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { pickPdf } from '@/lib/pick-pdf';

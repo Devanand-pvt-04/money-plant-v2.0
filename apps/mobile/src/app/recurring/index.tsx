@@ -1,4 +1,5 @@
-import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, View } from 'react-native';
+import { Text } from '@/components/text';
 import { router } from 'expo-router';
 import { CADENCE_LABELS } from '@money-plant/core';
 import type { RecurringPayment } from '@money-plant/matcher';

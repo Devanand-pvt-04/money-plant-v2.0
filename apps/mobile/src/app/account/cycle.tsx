@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
+import { Text } from '@/components/text';
 import { router, useLocalSearchParams } from 'expo-router';
 import { FormScroll } from '@/components/keyboard';
 import { Button, ErrorText, Field, makeStyles } from '@/components/ui';

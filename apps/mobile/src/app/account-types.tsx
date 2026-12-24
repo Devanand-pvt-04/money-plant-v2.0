@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Alert, Switch, Text, View } from 'react-native';
+import { Alert, Switch, View } from 'react-native';
+import { Text } from '@/components/text';
 import type { AccountClass } from '@money-plant/core';
 import type { LocalAccountType } from '@money-plant/db-schema';
 import { FormScroll } from '@/components/keyboard';

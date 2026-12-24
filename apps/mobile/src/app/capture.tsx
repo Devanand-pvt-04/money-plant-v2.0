@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { router } from 'expo-router';
-import { PermissionsAndroid, Platform, Pressable, ScrollView, Share, Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
+import { PermissionsAndroid, Platform, Pressable, ScrollView, Share, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Text, TextInput } from '@/components/text';
 import Feather from '@expo/vector-icons/Feather';
 import { addMonthsToDate, dateKey, formatMoney, type DateKey } from '@money-plant/core';
 import { anonymiseSms, parseAnySms, parseBankText, type SmsParseResult } from '@money-plant/parser';

@@ -1,4 +1,5 @@
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, View } from 'react-native';
+import { Text } from '@/components/text';
 import { REVIEW_EARLY_CHOICES, type ReviewEarly } from '@money-plant/core';
 import { scheduleMonthReview } from '@/lib/review';
 import { setReviewEarly, useReviewEarly } from '@/lib/review-window';

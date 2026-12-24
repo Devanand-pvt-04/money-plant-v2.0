@@ -1,4 +1,5 @@
-import { Pressable, ScrollView, Share, Text, View } from 'react-native';
+import { Pressable, ScrollView, Share, View } from 'react-native';
+import { Text } from '@/components/text';
 import { router } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { balanceMet, formatMoney, HEALTH_DAYS, HEALTH_TARGETS, type Share as Ratio } from '@money-plant/core';

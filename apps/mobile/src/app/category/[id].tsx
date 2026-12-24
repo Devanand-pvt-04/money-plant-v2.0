@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Pressable, Text, View } from 'react-native';
+import { Alert, Pressable, View } from 'react-native';
+import { Text } from '@/components/text';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { ICON_CHOICES, searchIcons } from '@money-plant/categoriser';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
