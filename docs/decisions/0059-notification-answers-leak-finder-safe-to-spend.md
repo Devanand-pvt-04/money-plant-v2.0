@@ -60,10 +60,10 @@ the month's):
 
 | Part | Choice | Why |
 | --- | --- | --- |
-| Each note | Says what was found with the phone's numbers, opens its entries, and has "This is fine", which hides that note (and that check for that payee) for good, on every device | A dismissed note never returns |
-| AI part | AI-3 names cryptic payees on notes; the model also writes one plain sentence per note from the check kind, the cleaned payee and its category, with the phone filling in every amount and date. "Still paying for it?" asks the model whether the payee is a subscription, a utility, an EMI or a one-off, so it only asks about real subscriptions | Plainer notes, fewer wrong "still paying" questions |
-| Without AI | Fixed sentences per check kind; subscription kind comes from the dictionary or the recurring payment's category, and the user can say "Not a subscription" | Every check still runs; only the wording is plainer |
-| Bank charges | The parser's fee mark is made on the phone from the SMS; only the mark and parsed fields leave it | Raw SMS stays on the phone |
+| Each note | Says what was found with the phone's numbers, opens its entries, and has "This is fine", which hides that finding for good on every device. For a double charge it hides that payee's (some shops split one order in two), for a subscription its yearly reminder, and for bank charges that quarter's note. A later, different finding about the same payee can still show | A dismissed note never returns |
+| AI part | Notes on a payee that may be cryptic (double charge, new currency, big first payment) carry AI-3's "What is this?", which names the business and suggests a category. Accepting it files the payee, so a payee AI calls a subscription is then asked about in "Still paying for it?" | Plainer payees, more subscriptions found |
+| Without AI | Fixed sentences per check, with every amount from the phone. Subscriptions come from the payment's category (Subscriptions, Fitness, DTH), set by the user, a rule or the dictionary | Every check still runs; only payee names stay as the bank wrote them |
+| Bank charges | The parser marks a debit SMS that names a fee or charge, on the phone; only the mark leaves it, with the parsed fields. Entries in the Bank charges and fees, or Card interest and fees, categories count too, so statement rows are found | Raw SMS stays on the phone |
 | Noise | At most three on Home, newest and largest first; nothing found shows nothing (no empty card) | |
 
 ## HOME-6 Safe to spend, and can I afford it
@@ -87,22 +87,21 @@ forecast and "Can I afford it?".
 
 - HOME-5 and HOME-6 are JS and packages/core only (over-the-air). CAP-13
   needs a native build. HOME-6's settings (spending accounts, income day and
-  amount, irregular) ride in the user's metadata like the home currency, so
-  they reach every device without a table. HOME-5's dismissals sync, so any
-  new table gets `updated_at`,
-  `deleted_at`, a client UUID, RLS policies and a case in
-  `supabase/tests/database/rls.test.sql`.
-- The new AI parts use existing job kinds where they can (categorise,
-  explain, ask). The note-sentence and subscription-kind questions are a new
-  `note` job kind with its own cap of 30 a day per user, in the same queue,
-  with answers checked against fixed shapes as in decision 0051.
+  amount, irregular) and HOME-5's dismissals ride in the user's metadata like
+  the home currency, so they reach every device without a table or migration.
+- The AI parts use existing job kinds: categorise and explain for CAP-13,
+  explain (AI-3) for HOME-5's notes, and ask (AI-2) for HOME-6's afford
+  questions. No new job kind or cap is needed. (The first draft of this
+  decision had a `note` job for AI-written sentences; it was dropped while
+  building HOME-5, because fixed sentences with the phone's numbers say the
+  same and a new kind would need a migration and its own cap.)
 
 ## Order of work
 
 | Build | What |
 | --- | --- |
 | 1. HOME-6 Safe to spend | Forecast in packages/core with tests, Home card and forecast screen, then the what-if and the Ask route |
-| 2. HOME-5 Leak finder | Checks in packages/core with tests, the parser's fee mark with fixtures, Home and month review lists, dismissals, then the `note` job |
+| 2. HOME-5 Leak finder | Checks in packages/core with tests, the parser's fee mark with fixtures, Home and month review lists, dismissals, and "What is this?" on notes |
 | 3. CAP-13 Notification answers | Native actions and headless handling, the likeliest-categories reader, settings, the AI update in place; new APK version |
 
 Safe to spend goes first because it is JS only and the leak finder's "still

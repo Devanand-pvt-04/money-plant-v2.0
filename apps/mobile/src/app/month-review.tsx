@@ -8,6 +8,9 @@ import { formatDate, formatMonth, formatHome as rupees } from '@/components/form
 import { reviewRoundingText } from '@/components/budget-sheet';
 import { CategoryIcon } from '@/components/category-icon';
 import { ReviewTimingSheet } from '@/components/review-timing';
+import { LeakNote } from '@/components/leak-notes';
+import { loadLeaks, type LeakData } from '@/lib/leaks';
+import { monthLeaks } from '@money-plant/core';
 import { ProgressBar, SectionTitle, radius, useColors, makeStyles, MoneyCard } from '@/components/ui';
 import { aiReviewFor, type AiReview } from '@/lib/ai-review';
 import { aiEnabled } from '@/lib/ai-settings';
@@ -175,6 +178,8 @@ function Body({ review, ai, onEdit, onIgnored }: { review: MonthReview; ai: AiRe
 
       <HabitTiles review={review} />
       <AiWriteUp ai={ai} next={monthName(addMonths(month, 1))} />
+
+      <MonthLeaks month={month} />
 
       {review.uncategorised && (
         <>
@@ -1016,3 +1021,18 @@ const useStyles = makeStyles((colors) => ({
   dividedRow: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 8 },
   causeText: { fontSize: 13, color: colors.secondary, lineHeight: 19, flex: 1, fontStyle: 'italic' },
 }));
+
+/** HOME-5 (decision 0059): the month's findings worth a look; nothing when there are none. */
+function MonthLeaks({ month }: { month: MonthKey }) {
+  const { data } = useLedger<LeakData | null>(loadLeaks, null, 'month-leaks');
+  const shown = data ? monthLeaks(data.leaks, month) : [];
+  if (!data || shown.length === 0) return null;
+  return (
+    <>
+      <SectionTitle>Worth a look</SectionTitle>
+      {shown.map((leak) => (
+        <LeakNote key={leak.key} leak={leak} data={data} />
+      ))}
+    </>
+  );
+}

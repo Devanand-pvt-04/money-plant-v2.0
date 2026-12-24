@@ -64,6 +64,8 @@ export interface ParsedTransaction {
    * said. A statement row replaces the estimate (CAP-10).
    */
   foreign?: { amount: number; currency: CurrencyCode };
+  /** HOME-5: a debit the message calls a bank fee or charge (SMS alerts, minimum balance, annual or late fee, GST on charges, markup). Missing means no. */
+  fee?: boolean;
   /** The debit pays a credit card bill, so it is a transfer to that card. Missing means no. */
   cardBill?: CardBill;
 }

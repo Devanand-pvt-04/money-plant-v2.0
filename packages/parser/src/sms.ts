@@ -12,6 +12,7 @@ import {
   extractReference,
   extractVpa,
   isRefund,
+  isFeeText,
   ignoreReason,
   lastDigits,
 } from './extract';
@@ -92,6 +93,7 @@ export function parseBankText(bank: BankId | null, rawBody: string): SmsParseRes
       template: 'generic',
       confidence: !bank ? UNKNOWN_SENDER_CONFIDENCE : accountLast ? GENERIC_CONFIDENCE : GENERIC_NO_ACCOUNT_CONFIDENCE,
       refund: isRefund(body, direction),
+      ...(isFeeText(body, direction) ? { fee: true } : {}),
       ...cardBillField(body, direction, instrument),
       ...(foreign ? { currency: foreign.currency } : {}),
     },
@@ -129,6 +131,7 @@ function matchTemplate(bank: BankId, body: string, amounts: ReturnType<typeof ex
       template: template.id,
       confidence: TEMPLATE_CONFIDENCE,
       refund: isRefund(body, template.direction),
+      ...(isFeeText(body, template.direction) ? { fee: true } : {}),
       ...cardBillField(body, template.direction, instrument),
     };
   }
