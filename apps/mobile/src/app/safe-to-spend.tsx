@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { Pressable, ScrollView, View } from 'react-native';
 import { Text, TextInput } from '@/components/text';
 import { useLocalSearchParams } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
@@ -7,6 +7,8 @@ import { isDateKey, parseMoney, paise, type DateKey, type Forecast } from '@mone
 import { DateField } from '@/components/date-field';
 import { formatDate, formatSummary } from '@/components/format';
 import { LineChart } from '@/components/line-chart';
+import { LinkRow } from '@/components/option-row';
+import { Sheet } from '@/components/sheet';
 import { Button, Card, Chip, Chips, ErrorText, MoneyCard, SectionTitle, figures, makeStyles, radius, useColors } from '@/components/ui';
 import { listAccountBalances, type AccountBalance } from '@/lib/ledger';
 import { setSafeSettings, useSafeSettings } from '@/lib/safe-settings';
@@ -25,7 +27,9 @@ const BY_NOTE: Record<string, string> = {
 /**
  * HOME-6 (decision 0059): what is safe to spend until the next income day,
  * how it was worked out, and "Can I afford it?". Every number is a sum the
- * phone makes from the ledger; nothing here waits on AI.
+ * phone makes from the ledger; nothing here waits on AI. Decision 0061: the
+ * forecast first, the sum as plain rows, "Can I afford it?" and the two
+ * settings in sheets, so the page is two cards instead of four.
  */
 export default function SafeToSpendScreen() {
   const colors = useColors();
@@ -43,6 +47,9 @@ export default function SafeToSpendScreen() {
   const [parts, setParts] = useState(params.parts ? Math.max(1, Number(params.parts)) : 1);
   const [cardId, setCardId] = useState<string | null>(params.card === '1' ? (cards[0]?.account.id ?? null) : null);
   const what = params.what?.trim() || null;
+  // A question that opened the screen ("can I afford a 24k phone") opens the check straight away.
+  const [affording, setAffording] = useState(!!params.amount);
+  const [sheet, setSheet] = useState<'income' | 'accounts' | null>(null);
   useEffect(() => {
     if (params.card === '1' && cardId === null && cards[0]) setCardId(cards[0].account.id);
   }, [params.card, cardId, cards]);
@@ -74,41 +81,17 @@ export default function SafeToSpendScreen() {
         <Chart forecast={f} after={result?.after ?? null} />
       </MoneyCard>
 
-      <View>
-        <SectionTitle>Can I afford it?</SectionTitle>
-        <Card style={styles.gap}>
-          {what && <Text style={styles.rowTitle}>{what.charAt(0).toUpperCase() + what.slice(1)}</Text>}
-          {params.by && BY_NOTE[params.by] && <Text style={styles.meta}>{BY_NOTE[params.by]}</Text>}
-          <Text style={styles.label}>Amount</Text>
-          <TextInput
-            value={amountText}
-            onChangeText={setAmountText}
-            keyboardType="decimal-pad"
-            placeholder="24000"
-            placeholderTextColor={colors.muted}
-            style={styles.input}
-            accessibilityLabel="Amount"
-          />
-          <DateField label="When" value={when ?? safe.today} min={safe.today} onChange={setWhen} />
-          <Text style={styles.label}>How you pay</Text>
-          <Chips>
-            <Chip label="In one go" selected={parts === 1 && cardId === null} onPress={() => (setParts(1), setCardId(null))} />
-            {cards.map((c) => (
-              <Chip key={c.account.id} label={`On ${c.account.name}`} selected={cardId === c.account.id && parts === 1} onPress={() => (setParts(1), setCardId(c.account.id))} />
-            ))}
-            {PART_CHOICES.map((n) => (
-              <Chip key={n} label={`${n} monthly parts`} selected={parts === n} onPress={() => (setParts(n), setCardId(null))} />
-            ))}
-            {parts > 1 && !PART_CHOICES.includes(parts) && <Chip label={`${parts} monthly parts`} selected onPress={() => {}} />}
-          </Chips>
-          {result && <Verdict result={result} />}
+      <Button title="Can I afford it?" onPress={() => setAffording(true)} />
+      {result && !affording && (
+        <Card style={styles.padded}>
+          <Verdict result={result} />
         </Card>
-      </View>
+      )}
 
-      <View>
+      <View style={styles.section}>
         <SectionTitle>How it's worked out</SectionTitle>
-        <Card style={styles.gap}>
-          <Line label={`Money now in ${safe.accounts.length === 1 ? safe.accounts[0]!.account.name : `${safe.accounts.length} accounts`}`} value={formatSummary(safe.input.start)} />
+        <Card>
+          <Line label={`Money now in ${safe.accounts.length === 1 ? safe.accounts[0]!.account.name : `${safe.accounts.length} accounts`}`} value={formatSummary(safe.input.start)} first />
           {f.days.flatMap((d) => d.items).map((item, i) => (
             <Line
               key={`${item.title}-${i}`}
@@ -118,19 +101,71 @@ export default function SafeToSpendScreen() {
           ))}
           <Line
             label={safe.fromBudgets ? 'Left in this month’s budgets' : `Usual spending, ${formatSummary(safe.dailySpend)} a day`}
-            value={`− ${formatSummary(f.spend)}`}
+            value={f.spend > 0 ? `− ${formatSummary(f.spend)}` : safe.fromBudgets ? 'Nothing left' : formatSummary(0)}
+            muted={f.spend === 0}
           />
           <Line label="Lowest point" value={formatSummary(f.lowest.balance)} strong />
-          {safe.estimate && <Text style={styles.meta}>Accounts in other currencies use today's rate, so this is an estimate.</Text>}
-          {safe.unconverted.length > 0 && (
-            <Text style={styles.meta}>Left out until their exchange rate arrives: {safe.unconverted.map((b) => b.account.name).join(', ')}.</Text>
-          )}
-          {safe.fromBudgets && <Text style={styles.meta}>Bills that count against a budget are taken from it once, not twice.</Text>}
+        </Card>
+        {safe.estimate && <Text style={styles.meta}>Accounts in other currencies use today's rate, so this is an estimate.</Text>}
+        {safe.unconverted.length > 0 && (
+          <Text style={styles.meta}>Left out until their exchange rate arrives: {safe.unconverted.map((b) => b.account.name).join(', ')}.</Text>
+        )}
+        {safe.fromBudgets && <Text style={styles.meta}>Bills that count against a budget are taken from it once, not twice.</Text>}
+      </View>
+
+      <View style={styles.section}>
+        <SectionTitle>Settings</SectionTitle>
+        <Card>
+          <LinkRow icon="calendar" title="Income day" meta={incomeSummary(safe, settings)} first onPress={() => setSheet('income')} />
+          <LinkRow icon="credit-card" title="Money to spend from" meta={spendingSummary(balances, settings.accounts)} onPress={() => setSheet('accounts')} />
         </Card>
       </View>
 
-      <IncomeDay safe={safe} />
-      <SpendingAccounts balances={balances} chosen={settings.accounts} />
+      <Sheet visible={affording} onClose={() => setAffording(false)} title="Can I afford it?" tall>
+        <ScrollView contentContainerStyle={styles.sheetBody} keyboardShouldPersistTaps="handled">
+          {what && <Text style={styles.rowTitle}>{what.charAt(0).toUpperCase() + what.slice(1)}</Text>}
+          {params.by && BY_NOTE[params.by] && <Text style={styles.meta}>{BY_NOTE[params.by]}</Text>}
+          <View style={styles.pair}>
+            <View style={styles.grow}>
+              <Text style={styles.label}>Amount</Text>
+              <TextInput
+                value={amountText}
+                onChangeText={setAmountText}
+                keyboardType="decimal-pad"
+                placeholder="24000"
+                placeholderTextColor={colors.placeholder}
+                style={styles.input}
+                accessibilityLabel="Amount"
+                autoFocus={!amountText}
+              />
+            </View>
+            <View style={styles.grow}>
+              <DateField label="When" value={when ?? safe.today} min={safe.today} onChange={setWhen} />
+            </View>
+          </View>
+          <Text style={styles.label}>How you pay</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.payRow} keyboardShouldPersistTaps="handled">
+            <SmallChip label="In one go" selected={parts === 1 && cardId === null} onPress={() => (setParts(1), setCardId(null))} />
+            {cards.map((c) => (
+              <SmallChip key={c.account.id} label={c.account.name} selected={cardId === c.account.id && parts === 1} onPress={() => (setParts(1), setCardId(c.account.id))} />
+            ))}
+            {PART_CHOICES.map((n) => (
+              <SmallChip key={n} label={`${n} parts`} selected={parts === n} onPress={() => (setParts(n), setCardId(null))} />
+            ))}
+            {parts > 1 && !PART_CHOICES.includes(parts) && <SmallChip label={`${parts} parts`} selected onPress={() => {}} />}
+          </ScrollView>
+          {parts > 1 && <Text style={styles.meta}>In {parts} equal monthly parts, the first on the day you pick.</Text>}
+          {result ? <Verdict result={result} /> : <Text style={styles.meta}>Type an amount to check it against your forecast.</Text>}
+          <Button title="Done" variant="secondary" onPress={() => setAffording(false)} />
+        </ScrollView>
+      </Sheet>
+
+      <Sheet visible={sheet === 'income'} onClose={() => setSheet(null)} title="Income day">
+        <IncomeDay safe={safe} onDone={() => setSheet(null)} />
+      </Sheet>
+      <Sheet visible={sheet === 'accounts'} onClose={() => setSheet(null)} title="Money to spend from">
+        <SpendingAccounts balances={balances} chosen={settings.accounts} />
+      </Sheet>
     </ScrollView>
   );
 }
@@ -173,20 +208,50 @@ function Verdict({ result }: { result: AffordResult }) {
   );
 }
 
-function Line({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+function Line({ label, value, strong, muted, first }: { label: string; value: string; strong?: boolean; muted?: boolean; first?: boolean }) {
   const styles = useStyles();
   return (
-    <View style={styles.line}>
+    <View style={[styles.line, !first && styles.divided]}>
       <Text style={[styles.lineLabel, strong && styles.rowTitle]} numberOfLines={2}>
         {label}
       </Text>
-      <Text style={[styles.lineValue, strong && styles.rowTitle]}>{value}</Text>
+      <Text style={[styles.lineValue, strong && styles.rowTitle, muted && styles.lineMuted]}>{value}</Text>
     </View>
   );
 }
 
+/** A small choice for the pay row, which scrolls sideways instead of wrapping. */
+function SmallChip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
+  const styles = useStyles();
+  return (
+    <Pressable accessibilityRole="radio" accessibilityState={{ selected }} onPress={onPress} style={[styles.small, selected && styles.smallOn]}>
+      <Text style={[styles.smallText, selected && styles.smallTextOn]} numberOfLines={1}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+/** The income day in a few words, for its settings row. */
+function incomeSummary(safe: SafeToSpend, settings: ReturnType<typeof useSafeSettings>): string {
+  if (settings.irregular) return 'Not regular, so to the end of the month';
+  if (safe.income.from === 'set') return `Around the ${ordinal(settings.day!)}, as you set it`;
+  const guess = safe.income.guess;
+  return guess ? `Looks like the ${ordinal(guess.day)}, from ${guess.payer}. Check it` : 'None found yet, so to the end of the month';
+}
+
+/** The accounts counted as money to spend, for their settings row. */
+function spendingSummary(balances: AccountBalance[], chosen: string[] | null): string {
+  const options = spendable(balances);
+  const on = chosen ?? options.filter(isDefaultSpending).map((b) => b.account.id);
+  const names = options.filter((b) => on.includes(b.account.id)).map((b) => b.account.name);
+  return names.length === 0 ? 'None picked' : names.join(', ');
+}
+
+const spendable = (balances: AccountBalance[]) => balances.filter((b) => !b.liability && ['bank', 'cash', 'wallet', 'custom'].includes(b.account.type));
+
 /** Where the income day comes from, and changing it. */
-function IncomeDay({ safe }: { safe: SafeToSpend }) {
+function IncomeDay({ safe, onDone }: { safe: SafeToSpend; onDone: () => void }) {
   const colors = useColors();
   const styles = useStyles();
   const settings = useSafeSettings();
@@ -201,6 +266,7 @@ function IncomeDay({ safe }: { safe: SafeToSpend }) {
     try {
       await setSafeSettings(change);
       setEditing(false);
+      onDone();
     } catch {
       setError('Couldn’t save that. Check your connection and try again.');
     }
@@ -216,9 +282,7 @@ function IncomeDay({ safe }: { safe: SafeToSpend }) {
           : 'No regular income found yet, so this runs to the end of the month.';
 
   return (
-    <View>
-      <SectionTitle>Income day</SectionTitle>
-      <Card style={styles.gap}>
+    <View style={styles.gap}>
         <Text style={styles.body}>{said}</Text>
         {!editing ? (
           <Chips>
@@ -245,7 +309,6 @@ function IncomeDay({ safe }: { safe: SafeToSpend }) {
           </View>
         )}
         {error && <ErrorText>{error}</ErrorText>}
-      </Card>
     </View>
   );
 }
@@ -254,7 +317,7 @@ function IncomeDay({ safe }: { safe: SafeToSpend }) {
 function SpendingAccounts({ balances, chosen }: { balances: AccountBalance[]; chosen: string[] | null }) {
   const styles = useStyles();
   const [error, setError] = useState<string | null>(null);
-  const options = balances.filter((b) => !b.liability && ['bank', 'cash', 'wallet', 'custom'].includes(b.account.type));
+  const options = spendable(balances);
   const on = new Set(chosen ?? options.filter(isDefaultSpending).map((b) => b.account.id));
   async function toggle(id: string) {
     const next = new Set(on);
@@ -265,9 +328,7 @@ function SpendingAccounts({ balances, chosen }: { balances: AccountBalance[]; ch
   }
   if (options.length === 0) return null;
   return (
-    <View>
-      <SectionTitle>Money to spend from</SectionTitle>
-      <Card style={styles.gap}>
+    <View style={styles.gap}>
         <Chips>
           {options.map((b) => (
             <Chip key={b.account.id} label={b.account.name} selected={on.has(b.account.id)} onPress={() => void toggle(b.account.id)} />
@@ -275,7 +336,6 @@ function SpendingAccounts({ balances, chosen }: { balances: AccountBalance[]; ch
         </Chips>
         <Text style={styles.meta}>Cards aren't counted here: their bills are, on the day they're due.</Text>
         {error && <ErrorText>{error}</ErrorText>}
-      </Card>
     </View>
   );
 }
@@ -287,7 +347,12 @@ function ordinal(n: number): string {
 
 const useStyles = makeStyles((colors) => ({
   screen: { flex: 1, backgroundColor: colors.background },
-  container: { padding: 16, paddingBottom: 48, gap: 20 },
+  container: { padding: 16, paddingBottom: 48, gap: 16 },
+  section: { gap: 8 },
+  padded: { padding: 14 },
+  sheetBody: { gap: 12, paddingBottom: 8 },
+  pair: { flexDirection: 'row', gap: 10, alignItems: 'flex-end' },
+  payRow: { gap: 8, paddingRight: 8 },
   heroLabel: { fontSize: 13, fontWeight: '500', color: colors.heroMuted },
   heroValue: { fontSize: 40, fontWeight: '700', color: colors.heroText, letterSpacing: -1, ...figures },
   heroNote: { fontSize: 13, color: colors.heroMuted, lineHeight: 19 },
@@ -309,7 +374,13 @@ const useStyles = makeStyles((colors) => ({
     ...figures,
   },
   verdict: { flexDirection: 'row', gap: 10, alignItems: 'flex-start', paddingTop: 4 },
-  line: { flexDirection: 'row', justifyContent: 'space-between', gap: 12 },
+  line: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12, minHeight: 44, paddingHorizontal: 14, paddingVertical: 10 },
+  divided: { borderTopWidth: 1, borderTopColor: colors.divider },
   lineLabel: { flex: 1, fontSize: 14, color: colors.secondary },
-  lineValue: { fontSize: 14, color: colors.text, ...figures },
+  lineValue: { fontSize: 14, fontWeight: '500', color: colors.text, ...figures },
+  lineMuted: { color: colors.muted, fontWeight: '400' },
+  small: { minHeight: 34, justifyContent: 'center', paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: colors.subtle },
+  smallOn: { backgroundColor: colors.ink },
+  smallText: { fontSize: 13, fontWeight: '500', color: colors.text },
+  smallTextOn: { color: colors.onInk, fontWeight: '600' },
 }));
