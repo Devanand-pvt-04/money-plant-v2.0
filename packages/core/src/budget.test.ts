@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { paise } from './money';
-import { OVERALL, daysInMonth, runningTotals, spentThrough, standout, addMonths, breakdown, budgetPace, budgetSettings, budgetTotal, countedBudgets, effectiveBudgets, rollUp, suggestBudget, suggestionStep, sortBudgets, combineBudgets, withCarries, carryQuestions, absorbDebts, debtClearsBy, coverPlan, resettleCarry, resettleCover, capPlan, carryPreview, monthsToKeep, changeStartsFrom, reviewChangeStartsFrom, type CarryDebt } from './budget';
+import { OVERALL, daysInMonth, runningTotals, spentThrough, standout, addMonths, breakdown, budgetPace, budgetSettings, budgetTotal, countedBudgets, effectiveBudgets, rollUp, suggestBudget, suggestionStep, sortBudgets, combineBudgets, withCarries, carryQuestions, absorbDebts, debtClearsBy, coverPlan, resettleCarry, resettleCover, capPlan, carryPreview, monthsToKeep, changeStartsFrom, reviewChangeStartsFrom, averageSpend, type CarryDebt } from './budget';
 
 describe('effectiveBudgets', () => {
   const rows = [
@@ -484,3 +484,16 @@ describe('reviewChangeStartsFrom (decision 0058)', () => {
     expect(reviewChangeStartsFrom('2026-08', '2026-12')).toBe('2026-12');
   });
 });
+
+describe('averageSpend', () => {
+  it('averages the months and rounds down', () => {
+    expect(averageSpend([paise(100000), paise(200000), paise(200001)])).toBe(166667);
+  });
+  it('counts a month of net refunds as nothing', () => {
+    expect(averageSpend([paise(-30000), paise(60000), paise(30000)])).toBe(30000);
+  });
+  it('is zero with no months', () => {
+    expect(averageSpend([])).toBe(0);
+  });
+});
+

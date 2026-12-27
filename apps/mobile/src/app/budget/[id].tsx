@@ -6,7 +6,7 @@ import Feather from '@expo/vector-icons/Feather';
 import { addMonths, budgetPace, daysInMonth, paise, standout, type MonthKey, type Pace, type Paise } from '@money-plant/core';
 import { askToReplaceBudgets } from '@/components/budget-overlap';
 import { CoverSheet } from '@/components/cover-sheet';
-import { BudgetSheet } from '@/components/budget-sheet';
+import { BudgetSheet, startChoiceFor } from '@/components/budget-sheet';
 import { categoryStyle } from '@/components/category-style';
 import { formatDate, formatDay, formatMonth, formatHome as rupees } from '@/components/format';
 import { LineChart } from '@/components/line-chart';
@@ -25,6 +25,7 @@ import {
   defaultChangeStarts,
   monthOverview,
   setBudget,
+  setEveryMonthBudget,
   spreadText,
   stopOverspend,
   type BudgetEntry,
@@ -84,11 +85,12 @@ const percent = (share: number) => `${Math.round(share * 100)}%`;
 /**
  * Decision 0058: what the every-month sheet says. A change to an existing
  * budget applies from next month, so this month keeps its budget unless the
- * user changes it with "<Month> only".
+ * user changes it with "<Month> only". With the start choice on the sheet
+ * (decision 0062) the choice says it instead.
  */
-function defaultNote(data: Data, setting: { default: Paise | null; override: Paise | null }): string {
+function defaultNote(data: Data, setting: { default: Paise | null; override: Paise | null }, choosing: boolean): string {
   const now = currentMonth();
-  if (setting.default === null || data.changesFrom <= now) return 'Applies to every month unless you change one.';
+  if (setting.default === null || data.changesFrom <= now || choosing) return 'Applies to every month unless you change one.';
   const from = `Changes apply from ${monthName(data.changesFrom)}.`;
   if (data.month !== now) return `${from} ${monthName(now)} and the months before keep their budget.`;
   return `${from} ${monthName(now)} stays at ${rupees(setting.override ?? setting.default)}; change it with "${monthName(now)} only".`;
@@ -171,6 +173,11 @@ export default function CategoryMonth() {
   const setting = line?.setting ?? { default: null, override: null, limit: null };
   const left = daysLeft(month);
   const current = month === currentMonth();
+  // Decision 0062: changing an existing every-month budget asks whether it starts now or next month.
+  const choice =
+    setting.default !== null
+      ? startChoiceFor(data.changesFrom, current && setting.limit !== null ? { limit: setting.limit, own: setting.override !== null } : undefined)
+      : undefined;
   const limit = !income && line?.limit != null ? line.limit : null;
   const daily = perDay(line, month);
   const stands = standout(detail.entries.map((e) => ({ ...e, counterparty: e.payee })));
@@ -196,9 +203,10 @@ export default function CategoryMonth() {
     setEditing(target);
   }
 
-  async function save(target: 'default' | 'month', value: Paise | null) {
+  async function save(target: 'default' | 'month', value: Paise | null, now = false) {
     setEditing(null);
-    await setBudget(target === 'default' ? null : month, categoryId!, value);
+    if (target === 'default') await setEveryMonthBudget(categoryId!, value, now);
+    else await setBudget(month, categoryId!, value);
     if (value !== null) await requestNotificationPermission();
   }
 
@@ -600,10 +608,11 @@ export default function CategoryMonth() {
       <BudgetSheet
         visible={editing === 'default'}
         title={`${title}: every month`}
-        note={defaultNote(data, setting)}
+        note={defaultNote(data, setting, choice !== undefined)}
         value={setting.default ?? start}
         removeLabel={setting.default !== null ? 'Remove budget' : undefined}
-        onSave={(value) => save('default', value)}
+        startChoice={choice}
+        onSave={(value, now) => save('default', value, now)}
         onClose={() => setEditing(null)}
       />
       <BudgetSheet
@@ -853,7 +862,7 @@ function BudgetSettings(props: {
             setting.default === null
               ? 'No budget yet. It applies to every month unless you change one'
               : props.data.changesFrom > currentMonth()
-                ? `A change applies from ${monthName(props.data.changesFrom)}`
+                ? `A change starts in ${monthName(props.data.changesFrom)}, or now if you choose`
                 : 'Applies to every month unless you change one'
           }
           amount={setting.default}
