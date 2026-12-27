@@ -572,6 +572,17 @@ export function reviewChangeStartsFrom(reviewed: MonthKey, current: MonthKey): M
 }
 
 /**
+ * Decision 0062: what a category usually spends a month, the plain average
+ * of the given monthly totals (refunds beyond spending count as nothing),
+ * rounded down to whole minor units.
+ */
+export function averageSpend(monthlyTotals: readonly Paise[]): Paise {
+  if (monthlyTotals.length === 0) return paise(0);
+  const total = monthlyTotals.reduce((sum, amount) => sum + Math.max(0, amount), 0);
+  return paise(Math.floor(total / monthlyTotals.length));
+}
+
+/**
  * BUD-1 (decisions 0055, 0058): the months that keep the old every-month
  * budget when it changes: each month from `from` (when the old budget was
  * set, or an earlier month a carry reaches back to) up to the month before
