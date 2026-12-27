@@ -19,7 +19,11 @@ export type CategoryReason = (typeof CATEGORY_REASONS)[number];
  */
 export interface RuleMatch {
   kind: 'rule';
-  /** Normalised merchant name (see normaliseMerchant), compared exactly. */
+  /**
+   * Normalised merchant name (see normaliseMerchant). Matches that name, the
+   * same name written with or without spaces, and, for businesses, longer
+   * names that start with it as whole words ("irctc" matches "irctc ticketing").
+   */
   merchant?: string;
   /** Full UPI ID, lowercase. */
   vpa?: string;
@@ -89,9 +93,23 @@ export function ruleMatches(match: RuleMatch, input: CategoriseInput): boolean {
   if (!match.merchant && !match.vpa && !match.keyword) return false;
   const label = input.counterparty ? normaliseMerchant(input.counterparty) : null;
   if (match.vpa && input.vpa?.toLowerCase() !== match.vpa) return false;
-  if (match.merchant && label !== match.merchant) return false;
+  if (match.merchant && !merchantMatches(match.merchant, label, input.payeeKind)) return false;
   if (match.keyword && !label?.includes(match.keyword)) return false;
   return true;
+}
+
+const squash = (text: string) => text.replace(/ /g, '');
+
+/**
+ * People are compared by the whole name, so a rule for "ravi" never files
+ * "Ravi Kumar". A business often sends a longer name than the one the rule was
+ * made from ("IRCTC" then "IRCTC Ticketing"), so a business name may go on
+ * after the rule's words. Spelling is never guessed.
+ */
+function merchantMatches(merchant: string, label: string | null, payeeKind: PayeeKind): boolean {
+  if (!label) return false;
+  if (label === merchant || squash(label) === squash(merchant)) return true;
+  return payeeKind === 'business' && label.startsWith(`${merchant} `);
 }
 
 export function patternMatches(match: PatternMatch, input: CategoriseInput): boolean {
@@ -106,7 +124,11 @@ export function patternMatches(match: PatternMatch, input: CategoriseInput): boo
   );
 }
 
-/** More specific rules win: a UPI ID beats a merchant name, which beats a keyword; an amount range adds to it. */
+/**
+ * More specific rules win: a UPI ID beats a merchant name, which beats a
+ * keyword; an amount range adds to it. Callers break ties by the longer
+ * merchant name (see compareRules).
+ */
 export function ruleSpecificity(match: RuleMatch): number {
   return (
     (match.vpa ? 8 : 0) +
@@ -114,4 +136,9 @@ export function ruleSpecificity(match: RuleMatch): number {
     (match.keyword ? 2 : 0) +
     (match.minAmount !== undefined || match.maxAmount !== undefined ? 1 : 0)
   );
+}
+
+/** Sort order for rules: most specific first, then the longer merchant name ("irctc ticketing" before "irctc"). */
+export function compareRules(a: RuleMatch, b: RuleMatch): number {
+  return ruleSpecificity(b) - ruleSpecificity(a) || (b.merchant?.length ?? 0) - (a.merchant?.length ?? 0);
 }
