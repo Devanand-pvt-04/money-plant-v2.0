@@ -133,7 +133,7 @@ The MVP has 73 requirements across 11 areas. "Must" items block the first releas
 | REC-1 | Detect recurring payments from history and from pre-debit SMS | Must |
 | REC-2 | Let the user add a recurring payment manually (EMI, rent, subscription) | Must |
 | REC-3 | Reminders 3 days and 1 day before, with a warning if the linked account looks short | Must |
-| REC-4 | Mark a recurring payment paid automatically when the matching debit arrives | Must |
+| REC-4 | Mark a recurring payment paid automatically when the matching debit arrives, including a late payment, a new price, or after a missed month (decision 0063) | Must |
 | REC-5 | A recurring payment says what it goes into: a spending category, or an RD, PPF-type scheme or fund it pays into, linked by itself from the payee and amount and changeable by the user. Payments into an investment count as money moved, not spending (decision 0042) | Must |
 | REC-6 | The user decides which entry paid a recurring payment: pick it, or unlink a wrong match so it is never taken again; the due date follows the picked entry, and the entry takes the payment's category. Amount alone matches only autopay-notice payments or ones with no payee (decision 0057) | Must |
 
