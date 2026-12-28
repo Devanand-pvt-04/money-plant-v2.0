@@ -23,6 +23,8 @@ import {
   fromRemoteRule,
   fromRemoteSharedItem,
   fromRemoteSipConfirmation,
+  fromRemoteDispute,
+  disputes,
   fromRemoteTransaction,
   holdings,
   itemLinks,
@@ -48,6 +50,7 @@ import {
   toRemoteRule,
   toRemoteSharedItem,
   toRemoteSipConfirmation,
+  toRemoteDispute,
   toTransactionPush,
   transactions,
   type RemoteAccount,
@@ -63,6 +66,7 @@ import {
   type RemoteRule,
   type RemoteSharedItem,
   type RemoteSipConfirmation,
+  type RemoteDispute,
   type RemoteTransaction,
 } from '@money-plant/db-schema';
 import { ensureDefaultCategories } from './categories';
@@ -87,6 +91,7 @@ const RULES_CURSOR = 'sync.rules.cursor';
 const DEPOSITS_CURSOR = 'sync.deposits.cursor';
 const HOLDINGS_CURSOR = 'sync.holdings.cursor';
 const SIP_CONFIRMATIONS_CURSOR = 'sync.sip_confirmations.cursor';
+const DISPUTES_CURSOR = 'sync.disputes.cursor';
 const PERSON_IDENTIFIERS_CURSOR = 'sync.person_identifiers.cursor';
 const SHARED_ITEMS_CURSOR = 'sync.shared_items.cursor';
 const ITEM_LINKS_CURSOR = 'sync.item_links.cursor';
@@ -467,6 +472,28 @@ async function pullSipConfirmations(): Promise<number> {
   });
 }
 
+/** HOME-7 (decision 0064): disputes point at entries, so they go after them. */
+async function pushDisputes(): Promise<number> {
+  const db = await getDb();
+  const waiting = new Set(db.select({ id: transactions.id }).from(transactions).where(eq(transactions.dirty, 1)).all().map((row) => row.id));
+  const rows = db.select().from(disputes).where(eq(disputes.dirty, 1)).all().filter((row) => !waiting.has(row.transactionId));
+  return pushSimple('disputes', rows, toRemoteDispute, (row) =>
+    db.update(disputes).set({ dirty: 0 }).where(and(eq(disputes.id, row.id), eq(disputes.rev, row.rev))).run(),
+  );
+}
+
+async function pullDisputes(): Promise<number> {
+  const db = await getDb();
+  return pullTable<RemoteDispute>('disputes', '*', DISPUTES_CURSOR, (rows) => {
+    for (const row of rows) {
+      const local = db.select({ dirty: disputes.dirty }).from(disputes).where(eq(disputes.id, row.id)).get();
+      if (local?.dirty === 1) continue;
+      const incoming = fromRemoteDispute(row);
+      db.insert(disputes).values(incoming).onConflictDoUpdate({ target: disputes.id, set: incoming }).run();
+    }
+  });
+}
+
 async function pullDeposits(): Promise<number> {
   const db = await getDb();
   return pullTable<RemoteDeposit>('deposits', '*', DEPOSITS_CURSOR, (rows) => {
@@ -621,7 +648,8 @@ export async function countWaiting(): Promise<number> {
     dirtyIn(itemLinks, eq(itemLinks.dirty, 1)) +
     dirtyIn(deposits, eq(deposits.dirty, 1)) +
     dirtyIn(holdings, eq(holdings.dirty, 1)) +
-    dirtyIn(sipConfirmations, eq(sipConfirmations.dirty, 1))
+    dirtyIn(sipConfirmations, eq(sipConfirmations.dirty, 1)) +
+    dirtyIn(disputes, eq(disputes.dirty, 1))
   );
 }
 
@@ -672,7 +700,7 @@ async function wipeIfClearedElsewhere(clearedAt: unknown): Promise<void> {
 /**
  * Pushes this phone's changes, then pulls everyone else's (ACC-3). Account
  * types, accounts, category rules, entries, balance checks, budgets,
- * recurring payments, deposits, holdings, SIP confirmations, people's identifiers, shared items
+ * recurring payments, deposits, holdings, SIP confirmations, disputes, people's identifiers, shared items
  * and item links for now; the other tables join in reference order as they move over from v1.
  * Concurrent calls share one run. A failure still reaches the caller;
  * offline, a retry is also scheduled.
@@ -701,6 +729,7 @@ export function syncNow(): Promise<SyncResult> {
         (await pushDeposits()) +
         (await pushHoldings()) +
         (await pushSipConfirmations()) +
+        (await pushDisputes()) +
         (await pushPersonIdentifiers()) +
         (await pushSharedItems(me)) +
         (await pushItemLinks());
@@ -716,6 +745,7 @@ export function syncNow(): Promise<SyncResult> {
         (await pullDeposits()) +
         (await pullHoldings()) +
         (await pullSipConfirmations()) +
+        (await pullDisputes()) +
         (await pullPersonIdentifiers()) +
         (await pullSharedItems()) +
         (await dropHiddenItems(me)) +

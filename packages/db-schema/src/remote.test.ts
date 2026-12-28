@@ -7,6 +7,8 @@ import {
   fromRemoteHolding,
   toRemoteHolding,
   toRemoteSipConfirmation,
+  toRemoteDispute,
+  fromRemoteDispute,
   fromRemoteSipConfirmation,
   toRemoteDeposit,
   toRemoteRecurring,
@@ -435,5 +437,30 @@ describe('SIP confirmation mapping (decision 0054)', () => {
     const back = fromRemoteSipConfirmation({ ...remote, user_id: 'u', updated_at: '2026-12-16T10:00:01+00:00', units_e4: '123410' as unknown as number, created_at: '2026-12-16T10:00:00+00:00' });
     expect(back).toEqual({ ...local, updatedAt: '2026-12-16T10:00:01+00:00', dirty: 0, rev: 0 });
     expect(fromRemoteSipConfirmation({ ...remote, units_e4: null, user_id: 'u', updated_at: 'x' }).unitsE4).toBeNull();
+  });
+});
+
+describe('dispute mapping (HOME-7, decision 0064)', () => {
+  it('round-trips steps as an object and keeps reference numbers', () => {
+    const local = {
+      id: 'd-1',
+      transactionId: 't-1',
+      reportedAt: '2026-12-28T02:20:00.000Z',
+      steps: '{"block":"2026-12-28T02:25:00.000Z"}',
+      bankRef: 'CMP123',
+      cyberRef: null,
+      state: 'open' as const,
+      createdAt: '2026-12-28T02:20:00.000Z',
+      updatedAt: null,
+      deletedAt: null,
+      dirty: 1,
+      rev: 1,
+    };
+    const remote = toRemoteDispute(local);
+    expect(remote).toMatchObject({ transaction_id: 't-1', steps: { block: '2026-12-28T02:25:00.000Z' }, bank_ref: 'CMP123' });
+    const back = fromRemoteDispute({ ...remote, user_id: 'u', updated_at: '2026-12-28T02:20:01+00:00', created_at: '2026-12-28T02:20:00+00:00', reported_at: '2026-12-28T02:20:00+00:00' });
+    expect(back).toEqual({ ...local, updatedAt: '2026-12-28T02:20:01+00:00', dirty: 0, rev: 0 });
+    expect(toRemoteDispute({ ...local, steps: 'broken' }).steps).toEqual({});
+    expect(fromRemoteDispute({ ...remote, state: 'weird' as never, user_id: 'u', updated_at: 'x' }).state).toBe('open');
   });
 });

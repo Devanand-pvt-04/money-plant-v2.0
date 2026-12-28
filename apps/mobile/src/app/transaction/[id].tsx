@@ -22,6 +22,7 @@ import { confirmEntry, editEntry, notATransfer } from '@/lib/entries';
 import { toError } from '@/lib/errors';
 import { listCategories, type CategoryNode } from '@/lib/categories';
 import { homeCurrency } from '@/lib/home-currency';
+import { getDispute, type Dispute } from '@/lib/disputes';
 import { deleteTransaction, getTransaction, listAccountBalances, type AccountBalance, type TransactionRow } from '@/lib/ledger';
 import { itemsOnEntry, setEntryCategory, type ItemView } from '@/lib/shared';
 import { CategoryPicker } from '@/components/category-picker';
@@ -61,6 +62,8 @@ export default function TransactionDetail() {
   const styles = useStyles();
   const { id, explain, pick } = useLocalSearchParams<{ id: string; explain?: string; pick?: string }>();
   const { data: row } = useLedger(() => getTransaction(id), null as TransactionRow | null, 'entry');
+  // HOME-7: a payment the user said they didn't make.
+  const { data: dispute } = useLedger(() => getDispute(id), null as Dispute | null, 'entry-dispute');
   const [rule, setRule] = useState<Rule | null>(null);
   const [editing, setEditing] = useState<EditField | null>(null);
   const [pickingAccount, setPickingAccount] = useState(false);
@@ -235,6 +238,15 @@ export default function TransactionDetail() {
         )}
         {paidFor && <Line label="Recurring" value={paidFor.name} note="This entry paid it" icon="chevron-right" onPress={() => router.push(`/recurring/${paidFor.id}`)} />}
         {refundOf && <Line label="Refund of" value="The earlier payment" icon="chevron-right" onPress={() => router.push(`/transaction/${refundOf}`)} />}
+        {dispute && (
+          <Line
+            label="Disputed"
+            value={dispute.state === 'open' ? 'Getting the money back' : dispute.state === 'money_back' ? 'Money back' : 'Closed'}
+            warn={dispute.state === 'open'}
+            icon="chevron-right"
+            onPress={() => router.push(`/rescue/${tx.id}`)}
+          />
+        )}
         {!isTransfer && <Line label="Payee" value={tx.counterparty?.trim() || transactionTitle(row)} onPress={() => setEditing('payee')} />}
         <Line
           label={isTransfer ? 'From account' : 'Account'}
@@ -342,6 +354,16 @@ export default function TransactionDetail() {
               setMore(false);
               // Decision 0063: back to its own payments; this one keeps the money-out side.
               void notATransfer(tx.id).catch((e) => Alert.alert("Couldn't split it", toError(e).message));
+            }}
+          />
+        )}
+        {out && !dispute && (
+          <MenuItem
+            icon="shield"
+            title="I didn't make this payment"
+            onPress={() => {
+              setMore(false);
+              router.push(`/rescue/${tx.id}`);
             }}
           />
         )}

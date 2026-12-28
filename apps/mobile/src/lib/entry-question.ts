@@ -82,3 +82,31 @@ export function entryQuestion(e: EntryFacts): EntryQuestion | null {
     ],
   };
 }
+
+/**
+ * HOME-7 (decision 0064): a debit that looks odd asks "Was this you?" instead.
+ * "Yes, me" is remembered; "No, get help" opens the rescue.
+ */
+export function wasThisYouQuestion(e: Pick<EntryFacts, 'id' | 'amount' | 'payee'>, why: string): EntryQuestion {
+  const rescue = open(`/rescue/${e.id}`);
+  return {
+    title: `${e.amount} at ${e.payee}. Was this you?`,
+    text: why,
+    tapUri: open(`/transaction/${e.id}`),
+    actions: [
+      { label: 'Yes, me', answer: 'mine' },
+      { label: 'No, get help', uri: rescue },
+    ],
+  };
+}
+
+/** HOME-7: after a one-tap "Not mine" on a debit, a way back in case the money really left. */
+export function removedQuestion(e: Pick<EntryFacts, 'id' | 'amount' | 'payee'>): EntryQuestion {
+  const rescue = open(`/rescue/${e.id}`);
+  return {
+    title: `Removed ${e.amount} at ${e.payee}`,
+    text: 'Didn’t make this payment? Get help getting the money back.',
+    tapUri: rescue,
+    actions: [{ label: 'Get help', uri: rescue }],
+  };
+}

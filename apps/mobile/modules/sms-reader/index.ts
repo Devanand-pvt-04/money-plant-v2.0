@@ -21,8 +21,8 @@ export type CaptureTaskData =
   /** CAP-13: a one-tap answer on an entry's notification. */
   | { kind: 'answer'; entryId: string; answer: EntryAnswer; categoryId?: string; receivedAt: number };
 
-/** What a notification button that doesn't open the app answers (CAP-13). */
-export type EntryAnswer = 'confirm' | 'remove' | 'category';
+/** What a notification button that doesn't open the app answers (CAP-13; 'mine' is HOME-7's "Yes, me"). */
+export type EntryAnswer = 'confirm' | 'remove' | 'category' | 'mine';
 
 /** A notification button: an answer saved without opening the app, or a screen to open. */
 export type EntryAction = { label: string; answer: EntryAnswer; categoryId?: string } | { label: string; uri: string };
