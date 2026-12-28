@@ -14,6 +14,7 @@ import { loadLeaks, type LeakData } from '@/lib/leaks';
 import { monthLeaks } from '@money-plant/core';
 import { Card, ProgressBar, SectionTitle, radius, useColors, makeStyles, MoneyCard } from '@/components/ui';
 import { behindLine, listGoals, type GoalView } from '@/lib/goals';
+import { reviewScore, type ReviewScore } from '@/lib/checkup';
 import { aiReviewFor, type AiReview } from '@/lib/ai-review';
 import { aiEnabled } from '@/lib/ai-settings';
 import { requestNotificationPermission } from '@/lib/notifications';
@@ -206,6 +207,7 @@ function Body({ review, ai, onEdit, onIgnored }: { review: MonthReview; ai: AiRe
       )}
 
       <GoalsBehind />
+      {review.month < currentMonth() && <CheckupLine month={review.month} />}
 
       {review.suggestions.length > 0 && (
         <>
@@ -1060,6 +1062,27 @@ function GoalsBehind() {
               {line}
             </Text>
           ))}
+        </Card>
+      </Pressable>
+    </>
+  );
+}
+
+/** NW-8 (decision 0064): the check-up score, its change since last month and the first fix, in fixed words. */
+function CheckupLine({ month }: { month: MonthKey }) {
+  const styles = useStyles();
+  const { data } = useLedger<ReviewScore | null>(() => reviewScore(month), null, `review-checkup:${month}`);
+  if (!data) return null;
+  const change = data.change === null || data.change === 0 ? (data.change === 0 ? ', same as last month' : '') : data.change > 0 ? `, up ${data.change} from last month` : `, down ${-data.change} from last month`;
+  return (
+    <>
+      <SectionTitle>Money check-up</SectionTitle>
+      <Pressable accessibilityRole="button" onPress={() => router.push('/checkup')}>
+        <Card style={{ padding: 16, gap: 6 }}>
+          <Text style={styles.name}>
+            {data.score} out of 100{change}
+          </Text>
+          {data.fixFirst && <Text style={styles.meta}>Fix first: {data.fixFirst.title}. {data.fixFirst.step}</Text>}
         </Card>
       </Pressable>
     </>

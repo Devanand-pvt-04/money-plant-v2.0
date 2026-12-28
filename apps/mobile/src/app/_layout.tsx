@@ -199,6 +199,7 @@ export default function RootLayout() {
           <Stack.Screen name="rescue/[id]" options={headed("Didn't make this payment?")} />
           <Stack.Screen name="goals" options={headed('Goals and yearly costs')} />
           <Stack.Screen name="payday" options={headed('Payday plan')} />
+          <Stack.Screen name="checkup" options={headed('Money check-up')} />
           <Stack.Screen name="settings" options={headed('Settings')} />
           <Stack.Screen name="profile" options={headed('Profile')} />
           <Stack.Screen name="data" options={headed('Your data')} />

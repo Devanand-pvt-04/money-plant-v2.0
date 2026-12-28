@@ -355,6 +355,19 @@ export interface MonthReviewFacts {
    * gets it back on track. Missing from phones before it.
    */
   goals?: { name: string; target: number; saved: number; behind: number; monthly: number; due: string }[];
+  /** NW-8 (decision 0064): the money check-up's score and numbers, with the fixed first step. */
+  checkup?: {
+    score: number;
+    fixFirst: { title: string; aim: string; step: string } | null;
+    emergencyMonths: number | null;
+    savingsPercent: number | null;
+    cardUsePercent: number | null;
+    debtPercent: number | null;
+    insurance: string | null;
+    budgetsKept: string | null;
+    /** The aims, so the write-up may quote them. */
+    aims: { emergencyMonths: number; savingsPercent: number; cardUsePercent: number; debtPercent: number };
+  };
 }
 
 /** The AI's write-up for a month review: checked by the worker against the facts it was given. */
