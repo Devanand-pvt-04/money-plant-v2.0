@@ -28,6 +28,7 @@ import {
 } from '@money-plant/matcher';
 import type { ParsedTransaction } from '@money-plant/parser';
 import { getDb, type Database } from './db';
+import { homeCurrency } from './home-currency';
 import { notifyLedgerChange } from './events';
 import { currentUserId, derivedId } from './ids';
 import { kvGet, kvSet } from './kv';
@@ -306,7 +307,15 @@ function categoriserContext(db: Database, tree: readonly CategoryNode[]) {
     // The Uncategorised accounts are never a decision.
     categories: flatten(tree).filter((c) => !c.system),
     knownMerchant: merchantLookup(db),
+    homeCurrency: homeCurrency(),
+    currencyOf: accountCurrencies(db),
   };
+}
+
+/** Each account's currency, read once for a run. */
+function accountCurrencies(db: Database): (accountId: string) => string | null {
+  const byId = new Map(db.select({ id: accounts.id, currency: accounts.currency }).from(accounts).all().map((a) => [a.id, a.currency]));
+  return (id) => byId.get(id) ?? null;
 }
 
 const offset = (iso: string) => -new Date(iso).getTimezoneOffset();

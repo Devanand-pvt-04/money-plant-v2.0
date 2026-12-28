@@ -24,6 +24,14 @@ export interface CategoriserContext {
   categories: readonly UserCategory[];
   /** Looks up a normalised merchant name in the phone's merchant cache. */
   knownMerchant?: (merchant: string) => KnownMerchant | null;
+  /**
+   * Decision 0063: a rule's amounts are in the user's main currency, and a
+   * pattern's in its account's (the main currency when it is on any account).
+   * With both of these set, an amount is only compared in that currency, so a
+   * band of 100 to 500 rupees never takes a 300 dollar payment.
+   */
+  homeCurrency?: string;
+  currencyOf?: (accountId: string) => string | null;
 }
 
 export interface CategoryDecision {
@@ -55,7 +63,9 @@ export function categorise(input: CategoriseInput, ctx: CategoriserContext): Cat
   const rules = active
     .filter((rule): rule is Rule & { match: RuleMatch } => rule.match.kind === 'rule')
     .sort((a, b) => compareRules(a.match, b.match));
-  const rule = rules.find((r) => ruleMatches(r.match, input));
+  const homeMoney = !ctx.homeCurrency || !ctx.currencyOf || (ctx.currencyOf(input.accountId) ?? ctx.homeCurrency) === ctx.homeCurrency;
+  const hasBand = (m: RuleMatch) => m.minAmount !== undefined || m.maxAmount !== undefined;
+  const rule = rules.find((r) => (homeMoney || !hasBand(r.match)) && ruleMatches(r.match, input));
   if (rule) {
     return { categoryId: rule.categoryId, reason: 'rule', ruleId: rule.id, confidence: RULE_CONFIDENCE, autoConfirm: rule.autoConfirm, note: rule.note ?? null };
   }
@@ -64,7 +74,7 @@ export function categorise(input: CategoriseInput, ctx: CategoriserContext): Cat
     .filter((r): r is Rule & { match: PatternMatch } => r.match.kind === 'pattern')
     // The narrower amount band is the better guess when two patterns overlap.
     .sort((a, b) => a.match.maxAmount - a.match.minAmount - (b.match.maxAmount - b.match.minAmount));
-  const pattern = patterns.find((p) => patternMatches(p.match, input));
+  const pattern = patterns.find((p) => (homeMoney || p.match.accountId !== null) && patternMatches(p.match, input));
   if (pattern) {
     return {
       categoryId: pattern.categoryId,

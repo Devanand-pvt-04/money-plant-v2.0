@@ -56,6 +56,42 @@ describe('merchant dictionary', () => {
     expect(lookupBuiltin(null, 'netflix.upi@hdfcbank')?.key).toBe('entertainment.subscriptions');
     expect(lookupBuiltin('RAVI KUMAR', 'ravi.k@okaxis')).toBeNull();
   });
+
+  it("doesn't read common words as merchants (decision 0063)", () => {
+    expect(lookupBuiltin('VI JAYAN', null)).toBeNull();
+    expect(lookupBuiltin('BRIGHT IDEA STUDIO', null)).toBeNull();
+    expect(lookupBuiltin('RENT A BIKE GOA', null)).toBeNull();
+    expect(lookupBuiltin('SEA SHELL CAFE', null)).toBeNull();
+    expect(lookupBuiltin('DISTRICT COURT FEES', null)).toBeNull();
+    expect(lookupBuiltin('APOLLO TYRES', null)).toBeNull();
+    expect(lookupBuiltin('VODAFONE IDEA LTD', null)?.key).toBe('bills.recharge');
+    expect(lookupBuiltin('SHELL INDIA MARKETS', null)?.key).toBe('transport.fuel');
+    expect(lookupBuiltin('APOLLO PHARMACY', null)?.key).toBe('health.medicines');
+    expect(lookupBuiltin('APOLLO HOSPITALS', null)?.key).toBe('health.doctor');
+    expect(lookupBuiltin('RENTOK', null)?.key).toBe('housing.rent');
+  });
+
+  it('files Jio Cinema and Amazon Prime as streaming', () => {
+    expect(lookupBuiltin('JIO CINEMA', null)?.key).toBe('entertainment.subscriptions');
+    expect(lookupBuiltin('AMAZON PRIME', null)?.key).toBe('entertainment.subscriptions');
+    expect(lookupBuiltin('RELIANCE JIO', null)?.key).toBe('bills.recharge');
+    expect(lookupBuiltin('AMAZON', null)?.key).toBe('shopping.online');
+  });
+});
+
+describe('amounts and currency (decision 0063)', () => {
+  const band = rule({ match: { kind: 'rule', merchant: 'swiggy', minAmount: paise(10000), maxAmount: paise(50000) }, categoryId: 'cat:food.eating_out' });
+  const ctx = (currency: string) => ({ rules: [band], categories, homeCurrency: 'INR', currencyOf: () => currency });
+
+  it('compares a rule amount only in the main currency', () => {
+    expect(categorise(base, ctx('INR'))?.reason).toBe('rule');
+    expect(categorise(base, ctx('USD'))?.reason).not.toBe('rule');
+  });
+
+  it('keeps a rule without amounts for every currency', () => {
+    const plain = rule({ match: { kind: 'rule', merchant: 'swiggy' }, categoryId: 'cat:food.eating_out' });
+    expect(categorise(base, { rules: [plain], categories, homeCurrency: 'INR', currencyOf: () => 'USD' })?.reason).toBe('rule');
+  });
 });
 
 describe('categorise (CAT-2 order)', () => {

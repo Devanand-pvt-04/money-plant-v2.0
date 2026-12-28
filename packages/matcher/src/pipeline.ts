@@ -137,7 +137,7 @@ export async function ingestSms(ctx: PipelineContext, capture: SmsCapture): Prom
   const duplicate =
     findDuplicate(recent, { accountId: account.id, amount, at, reference: parsed.reference, sender: capture.sender }) ??
     findPaidCardLeg(recent, { account, amount, at });
-  const transfer = duplicate ? null : findTransferLeg(recent, accountsById, { account, amount, at, reference: parsed.reference });
+  const transfer = duplicate ? null : findTransferLeg(recent, accountsById, { account, amount, at, reference: parsed.reference, currency: parsed.currency ?? null });
   // Decision 0023: a debit that pays a credit card bill goes to that card.
   const card = parsed.direction === 'debit' ? paidCard(accounts, account, parsed.cardBill) : null;
 
@@ -666,7 +666,7 @@ function findAppPayment(
 function findTransferLeg(
   recent: readonly LedgerTransaction[],
   accountsById: ReadonlyMap<string, LedgerAccount>,
-  c: { account: LedgerAccount; amount: Paise; at: number; reference: string | null },
+  c: { account: LedgerAccount; amount: Paise; at: number; reference: string | null; currency?: string | null },
 ): { transaction: LedgerTransaction; refsMatch: boolean } | null {
   const candidates: { transaction: LedgerTransaction; refsMatch: boolean }[] = [];
   for (const tx of recent) {
@@ -679,6 +679,8 @@ function findTransferLeg(
     if (owned.length !== 1 || tx.postings.length !== 2) continue;
     const leg = owned[0]!;
     if (leg.accountId === c.account.id || leg.amount !== -c.amount) continue;
+    // The same number in two currencies is not the same money (decision 0063). INR when left out.
+    if (c.currency && (leg.currency ?? 'INR') !== c.currency) continue;
     const legAccount = accountsById.get(leg.accountId)!;
     const window = legAccount.type === 'credit_card' || c.account.type === 'credit_card' ? CARD_PAYMENT_WINDOW : TRANSFER_WINDOW;
     if (Math.abs(Date.parse(tx.occurredAt) - c.at) > window) continue;
