@@ -81,7 +81,7 @@ The MVP has 73 requirements across 11 areas. "Must" items block the first releas
 | LED-1 | Double-entry ledger: every entry moves money between two accounts | Must |
 | LED-2 | Every entry stores its sources and a confidence score, and the user can see them | Must |
 | LED-3 | Merge duplicates of the same payment from different sources | Must |
-| LED-4 | Detect transfers between the user's own accounts and card bill payments | Must |
+| LED-4 | Detect transfers between the user's own accounts and card bill payments; the user can undo a wrong pairing ("Not a transfer"), which is never made again (decision 0063) | Must |
 | LED-5 | Match refunds and reversals to the original debit: a credit whose SMS says refund, refunded, reversed or chargeback links to an expense from the same account in the 60 days before, of at least that amount and to the same payee or for the exact amount, and takes its category (decision 0013) | Should |
 | LED-6 | Review inbox for low-confidence entries, new merchants and payments to people. Entries can be reviewed a payee at a time ("category for all", "all look right"), entries older than 30 days confirmed together, and a single entry accepted with a swipe right or removed with a swipe left (after a confirm). Questions (balance gaps, new senders, patterns) are one-line rows that open their choices in a sheet, and entries that already have a category can be confirmed together (decision 0028) | Must |
 | LED-7 | Compare the ledger balance with balances in SMS and statements, and flag gaps | Must |
