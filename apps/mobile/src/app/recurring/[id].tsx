@@ -270,7 +270,7 @@ export default function RecurringDetail() {
           <DetailRow label="Wrong payment?" value="Pick the entry that paid it" onPress={() => void choose('change')} />
         </Card>
         <Text style={styles.origin}>
-          {ORIGIN_LABELS[item.origin]}. A debit to this payee within 3 days of the due date and 10% of the amount counts as paid.
+          {ORIGIN_LABELS[item.origin]}. A debit to this payee counts as paid from 3 days before the due date to 10 days after it. A new price counts too, and becomes the amount.
         </Text>
         <Sheet visible={choosing !== null} onClose={() => setChoosing(null)} title="Which entry paid it?" tall={choices.length > 4}>
           <Text style={styles.hint}>
@@ -345,7 +345,7 @@ export default function RecurringDetail() {
         placeholder="NETFLIX or landlord@okicici"
         autoCapitalize="none"
       />
-      <Text style={styles.hint}>A debit to this payee within 3 days of the due date, and within 10% of the amount, marks it paid.</Text>
+      <Text style={styles.hint}>A debit to this payee from 3 days before the due date to 10 days after it marks it paid, at a new price too.</Text>
 
       <Text style={styles.label}>Goes into</Text>
       {investments.length > 0 && (

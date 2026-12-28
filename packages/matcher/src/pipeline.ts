@@ -661,6 +661,8 @@ function findTransferLeg(
     if (tx.kind !== 'expense' && tx.kind !== 'income') continue;
     // The user already said what this entry is.
     if (tx.userSetFields.includes('category') || tx.userSetFields.includes('kind')) continue;
+    // Decision 0063: a payment the dictionary named, a refund or a recurring payment's debit was spent, not moved.
+    if (tx.categoryReason === 'dictionary' || tx.categoryReason === 'refund' || tx.categoryReason === 'recurring') continue;
     const owned = tx.postings.filter((p) => OWNED.has(accountsById.get(p.accountId)?.type ?? 'category'));
     if (owned.length !== 1 || tx.postings.length !== 2) continue;
     const leg = owned[0]!;

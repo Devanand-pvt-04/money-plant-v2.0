@@ -3,14 +3,14 @@ import { and, desc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { DEFAULT_CURRENCY, currencyInfo, paise, type AccountType, type CurrencyCode, type Paise } from '@money-plant/core';
 import { normaliseMerchant, ruleFromEntry, ruleMatches, widenedPattern, type Rule, type RuleMatch } from '@money-plant/categoriser';
 import { accounts, transactions } from '@money-plant/db-schema';
-import type { LedgerTransaction, UserSetField } from '@money-plant/matcher';
+import { splitTransfer, type LedgerTransaction, type UserSetField } from '@money-plant/matcher';
 import { entryFeatures, ownedAccountIds as ledgerAccountIds, recategoriseHistory, toInput } from './categories';
 import { getDb, type Database } from './db';
 import { notifyLedgerChange } from './events';
 import { derivedId } from './ids';
 import { kvGet, kvSet } from './kv';
 import { OWN_TYPES } from './ledger';
-import { loadTransactions, rebaseOpening, writeTransaction } from './ledger-store';
+import { loadTransactions, rebaseOpening, systemAccountId, writeTransaction } from './ledger-store';
 import { countCorrection, createRule, deleteRule, getRule, learnPatterns, listRules, updateRule } from './rules-store';
 import { supabase } from './supabase';
 import { cancelEntryNotification } from '../../modules/sms-reader';
@@ -367,6 +367,28 @@ export async function setCategoryForEntries(ids: readonly string[], categoryId: 
     (rule) => rule.status === 'active' && rule.categoryId === categoryId && rule.match.kind === 'rule' && ruleMatches(rule.match, input),
   );
   return { offer: covered ? null : match, proposed };
+}
+
+/**
+ * Decision 0063 (LED-4): the user says an entry matched as a transfer between
+ * their own accounts isn't one. It goes back to its own entries, each with
+ * the payee its message named, filed again by rules and the dictionary, and
+ * never paired again. Returns the entries' ids.
+ */
+export async function notATransfer(id: string): Promise<string[]> {
+  const db = await getDb();
+  const tx = await load(db, id);
+  const owned = ledgerAccountIds(db);
+  const uncategorised = { expense: await systemAccountId('uncategorised_expense'), income: await systemAccountId('uncategorised_income') };
+  const split = splitTransfer(tx, (accountId) => owned.has(accountId), uncategorised, () => Crypto.randomUUID());
+  if (!split) throw new Error("This entry can't be split back into payments");
+  for (const entry of split) writeTransaction(db, entry);
+  for (const posting of tx.postings) rebaseOpening(db, posting.accountId);
+  const ids = new Set(split.map((entry) => entry.id));
+  await recategoriseHistory({ only: (entry) => ids.has(entry.id) });
+  cancelEntryNotification(id);
+  notifyLedgerChange();
+  return [...ids];
 }
 
 /** CAT-3: turns a correction into a rule and applies it to earlier entries automation may still change. */

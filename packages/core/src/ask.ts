@@ -260,8 +260,16 @@ export interface AskItem {
   id: string;
   day: DateKey;
   kind: string;
-  /** The entry's own-account amount in home minor units: a spend is negative. Null while its rate isn't known. */
+  /** The entry's own-account amount in home minor units: a spend is negative. Null while its rate isn't known. Sets the entry's size. */
   home: number | null;
+  /**
+   * Decision 0063: the flow the entry counts in, from its category postings,
+   * as Budgets and Home count it: out for a spending category (a refund too),
+   * in for an income category; null for transfers, loans and money moved.
+   */
+  flow: AskFlow | null;
+  /** What the entry counts in that flow, home minor units: spent (a refund negative) or earned. Null while its rate isn't known. */
+  counted: number | null;
   categoryId: string | null;
   categoryParentId: string | null;
   categoryName: string;
@@ -277,16 +285,14 @@ export interface AskItem {
 
 /** An entry's amount in the asked flow, or null when it doesn't count: refunds lower a spend. */
 function flowValue(item: AskItem, flow: AskFlow): number | null {
-  if (item.home === null) return null;
-  if (flow === 'out') return item.kind === 'expense' && item.spending ? -item.home : null;
-  return item.kind === 'income' && item.spending && item.home > 0 ? item.home : null;
+  return item.flow === flow && item.spending ? item.counted : null;
 }
 
 /** Whether an entry passes the query, its amount aside. */
 export function askMatches(item: AskItem, query: AskQuery, today: DateKey): boolean {
   const { from, to } = askRange(query, today);
   if (item.day < from || item.day > to) return false;
-  if (query.flow === 'out' ? item.kind !== 'expense' : item.kind !== 'income') return false;
+  if (item.flow !== query.flow) return false;
   if (!item.spending) return false;
   if (query.categoryIds.length > 0) {
     const ids = new Set(query.categoryIds);
