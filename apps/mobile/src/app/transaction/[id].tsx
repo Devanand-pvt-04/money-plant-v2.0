@@ -17,6 +17,7 @@ import { formatAmount, formatDay, formatTime } from '@/components/format';
 import { displayAmount, transactionTitle } from '@/components/transaction-item';
 import { useCategoryChange } from '@/components/use-category-change';
 import { whyLabel } from '@/components/why';
+import { LinkContactSheet } from '@/components/link-contact';
 import { confirmEntry, editEntry, notATransfer } from '@/lib/entries';
 import { toError } from '@/lib/errors';
 import { listCategories, type CategoryNode } from '@/lib/categories';
@@ -68,6 +69,7 @@ export default function TransactionDetail() {
   const [pickingAccount, setPickingAccount] = useState(false);
   const [accountChoices, setAccountChoices] = useState<AccountBalance[]>([]);
   const [more, setMore] = useState(false);
+  const [linking, setLinking] = useState(false);
   const { picker, change } = useCategoryChange();
   // A refund keeps the entry it gives money back for in categoryRuleId (LED-5).
   const refundOf = row?.tx.categoryReason === 'refund' ? row.tx.categoryRuleId : null;
@@ -365,8 +367,19 @@ export default function TransactionDetail() {
             }}
           />
         )}
+        {!isTransfer && (tx.kind === 'expense' || tx.kind === 'income') && tx.counterparty && (
+          <MenuItem
+            icon="user-plus"
+            title="Link to a contact"
+            onPress={() => {
+              setMore(false);
+              setLinking(true);
+            }}
+          />
+        )}
         <MenuItem icon="trash-2" title="Remove entry" danger onPress={remove} />
       </Sheet>
+      <LinkContactSheet transactionId={linking ? tx.id : null} onClose={() => setLinking(false)} onError={(message) => Alert.alert("Couldn't link it", message)} />
     </ScrollView>
   );
 }

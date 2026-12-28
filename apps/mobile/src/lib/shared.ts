@@ -9,6 +9,7 @@ import {
   linkPostings,
   shareEntryPostings,
   sharedBalance,
+  sourcePayee,
   unlinkPostings,
   viewerFlow,
   type CandidateEntry,
@@ -204,8 +205,7 @@ const linkedFields = (view: Pick<ItemView, 'kind' | 'flow' | 'amount' | 'currenc
 
 /** The payee of an entry as the bank wrote it. */
 function payeeOf(tx: LedgerTransaction): { name: string | null; vpa: string | null } {
-  const vpa = tx.sources.find((s) => s.kind === 'sms')?.parsedFields.vpa;
-  return { name: tx.counterparty, vpa: typeof vpa === 'string' ? vpa : null };
+  return { name: tx.counterparty, vpa: sourcePayee(tx).vpa };
 }
 
 /**

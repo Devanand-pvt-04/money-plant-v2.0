@@ -21,12 +21,14 @@ import {
   decisionReview,
   looksLikePerson,
   noteFor,
+  sourcePayee,
   type CategoriseRequest,
   type LedgerTransaction,
   type SystemAccountKey,
 } from '@money-plant/matcher';
 import type { ParsedTransaction } from '@money-plant/parser';
 import { getDb, type Database } from './db';
+import { homeCurrency } from './home-currency';
 import { notifyLedgerChange } from './events';
 import { currentUserId, derivedId } from './ids';
 import { kvGet, kvSet } from './kv';
@@ -305,7 +307,15 @@ function categoriserContext(db: Database, tree: readonly CategoryNode[]) {
     // The Uncategorised accounts are never a decision.
     categories: flatten(tree).filter((c) => !c.system),
     knownMerchant: merchantLookup(db),
+    homeCurrency: homeCurrency(),
+    currencyOf: accountCurrencies(db),
   };
+}
+
+/** Each account's currency, read once for a run. */
+function accountCurrencies(db: Database): (accountId: string) => string | null {
+  const byId = new Map(db.select({ id: accounts.id, currency: accounts.currency }).from(accounts).all().map((a) => [a.id, a.currency]));
+  return (id) => byId.get(id) ?? null;
 }
 
 const offset = (iso: string) => -new Date(iso).getTimezoneOffset();
@@ -337,9 +347,9 @@ export function entryFeatures(tx: LedgerTransaction, ownedIds: ReadonlySet<strin
   const ownIndex = tx.postings.findIndex((p) => ownedIds.has(p.accountId));
   if (ownIndex === -1) return null;
   const own = tx.postings[ownIndex]!;
-  const sms = tx.sources.find((s) => s.kind === 'sms')?.parsedFields as Partial<ParsedTransaction> | undefined;
-  const vpa = sms?.vpa ?? null;
-  const person = looksLikePerson({ channel: sms?.channel ?? 'upi', counterparty: tx.counterparty, vpa });
+  // Decision 0063: an entry from a statement keeps its UPI ID and channel too.
+  const { vpa, channel } = sourcePayee(tx);
+  const person = looksLikePerson({ channel: channel ?? 'upi', counterparty: tx.counterparty, vpa });
   return {
     direction: own.amount < 0 ? 'debit' : 'credit',
     amount: paise(Math.abs(own.amount)),

@@ -29,7 +29,7 @@ import { notifyLedgerChange } from './events';
 import { ensureBalanceRefs } from './ledger';
 import { loadRates, requestRates } from './fx';
 import { localDay } from './home-money';
-import { selfCheck } from './identity';
+import { personCheck, selfCheck } from './identity';
 import { kvGet, kvSet } from './kv';
 import { senderChoices, setSenderReplay, syncCaptureFilters } from './senders';
 import { SqliteLedgerStore } from './ledger-store';
@@ -62,7 +62,7 @@ function serial<T>(work: () => Promise<T>): Promise<T> {
 }
 
 async function context(): Promise<PipelineContext> {
-  return scanContext ?? { store: await SqliteLedgerStore.open(), newId: () => Crypto.randomUUID(), categorise: await pipelineCategoriser(), isSelf: await selfCheck() };
+  return scanContext ?? { store: await SqliteLedgerStore.open(), newId: () => Crypto.randomUUID(), categorise: await pipelineCategoriser(), isSelf: await selfCheck(), isPerson: await personCheck() };
 }
 
 /**

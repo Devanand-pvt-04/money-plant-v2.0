@@ -6,6 +6,7 @@ import {
   compareRules,
   type CategoriseInput,
   type CategoryReason,
+  type PayeeKind,
   type PatternMatch,
   type Rule,
   type RuleMatch,
@@ -23,6 +24,14 @@ export interface CategoriserContext {
   categories: readonly UserCategory[];
   /** Looks up a normalised merchant name in the phone's merchant cache. */
   knownMerchant?: (merchant: string) => KnownMerchant | null;
+  /**
+   * Decision 0063: a rule's amounts are in the user's main currency, and a
+   * pattern's in its account's (the main currency when it is on any account).
+   * With both of these set, an amount is only compared in that currency, so a
+   * band of 100 to 500 rupees never takes a 300 dollar payment.
+   */
+  homeCurrency?: string;
+  currencyOf?: (accountId: string) => string | null;
 }
 
 export interface CategoryDecision {
@@ -54,7 +63,9 @@ export function categorise(input: CategoriseInput, ctx: CategoriserContext): Cat
   const rules = active
     .filter((rule): rule is Rule & { match: RuleMatch } => rule.match.kind === 'rule')
     .sort((a, b) => compareRules(a.match, b.match));
-  const rule = rules.find((r) => ruleMatches(r.match, input));
+  const homeMoney = !ctx.homeCurrency || !ctx.currencyOf || (ctx.currencyOf(input.accountId) ?? ctx.homeCurrency) === ctx.homeCurrency;
+  const hasBand = (m: RuleMatch) => m.minAmount !== undefined || m.maxAmount !== undefined;
+  const rule = rules.find((r) => (homeMoney || !hasBand(r.match)) && ruleMatches(r.match, input));
   if (rule) {
     return { categoryId: rule.categoryId, reason: 'rule', ruleId: rule.id, confidence: RULE_CONFIDENCE, autoConfirm: rule.autoConfirm, note: rule.note ?? null };
   }
@@ -63,7 +74,7 @@ export function categorise(input: CategoriseInput, ctx: CategoriserContext): Cat
     .filter((r): r is Rule & { match: PatternMatch } => r.match.kind === 'pattern')
     // The narrower amount band is the better guess when two patterns overlap.
     .sort((a, b) => a.match.maxAmount - a.match.minAmount - (b.match.maxAmount - b.match.minAmount));
-  const pattern = patterns.find((p) => patternMatches(p.match, input));
+  const pattern = patterns.find((p) => (homeMoney || p.match.accountId !== null) && patternMatches(p.match, input));
   if (pattern) {
     return {
       categoryId: pattern.categoryId,
@@ -104,9 +115,9 @@ function dictionaryKey(input: CategoriseInput, ctx: CategoriserContext): KnownMe
  * merchant"). Prefers the merchant name; falls back to the UPI ID when the
  * entry has no name. Null when the entry has neither.
  */
-export function ruleFromEntry(entry: { counterparty: string | null; vpa: string | null; direction: 'debit' | 'credit' }): RuleMatch | null {
+export function ruleFromEntry(entry: { counterparty: string | null; vpa: string | null; direction: 'debit' | 'credit'; payeeKind?: PayeeKind }): RuleMatch | null {
   if (entry.counterparty && !entry.counterparty.includes('@')) {
-    return { kind: 'rule', merchant: normaliseMerchant(entry.counterparty), direction: entry.direction };
+    return { kind: 'rule', merchant: normaliseMerchant(entry.counterparty), direction: entry.direction, ...(entry.payeeKind ? { payeeKind: entry.payeeKind } : {}) };
   }
   const vpa = entry.vpa ?? (entry.counterparty?.includes('@') ? entry.counterparty : null);
   return vpa ? { kind: 'rule', vpa: vpa.toLowerCase(), direction: entry.direction } : null;

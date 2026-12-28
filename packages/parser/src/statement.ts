@@ -1,5 +1,5 @@
 import { paise, type Paise } from '@money-plant/core';
-import { cleanCounterparty, extractCardBill } from './extract';
+import { cleanCounterparty, extractCardBill, isRefund } from './extract';
 import type { BankId, CardBill, Channel, Direction } from './types';
 
 /** A row as the statement reader returns it: the remarks lines and decimal-string amounts. */
@@ -27,6 +27,8 @@ export interface ParsedStatementRow {
   channel: Channel;
   /** The row pays a credit card bill, "BIL/INFT/…/CC BillPay-7002/Self" (decision 0023). Missing means no. */
   cardBill?: CardBill;
+  /** A credit the remarks call a refund or reversal (LED-5, decision 0063). Missing means no. */
+  refund?: boolean;
 }
 
 const toPaise = (text: string | null): Paise | null => {
@@ -79,7 +81,8 @@ export function parseStatementRow(bank: BankId | null, row: StatementRowInput): 
   if (isStacked(row.lines)) {
     const cardBill = extractCardBill(row.lines.join(' '), direction, 'account');
     // A UPI ID printed here is often the holder's own, so none is taken.
-    return { bank, date: row.date, direction, amount, vpa: null, balance: toPaise(row.balance), ...parseStacked(row.lines), ...(cardBill ? { cardBill } : {}) };
+    const refund = isRefund(row.lines.join(' '), direction);
+    return { bank, date: row.date, direction, amount, vpa: null, balance: toPaise(row.balance), ...parseStacked(row.lines), ...(cardBill ? { cardBill } : {}), ...(refund ? { refund } : {}) };
   }
   // A first line like "UPI/DR/…" is already remarks, not a payee line.
   const hasTitle = row.lines.length > 1 && !/^[A-Z]{2,5}\//i.test(row.lines[0] ?? '');
@@ -97,6 +100,7 @@ export function parseStatementRow(bank: BankId | null, row: StatementRowInput): 
   const counterparty = cleanCounterparty(payee || title || remarks);
   // Remarks wrap mid-word, so the joined remarks come first; the spaced lines catch a phrase split between title and remarks.
   const cardBill = extractCardBill(remarks, direction, 'account') ?? extractCardBill(row.lines.join(' '), direction, 'account');
+  const refund = isRefund(row.lines.join(' '), direction);
   return {
     bank,
     date: row.date,
@@ -108,5 +112,6 @@ export function parseStatementRow(bank: BankId | null, row: StatementRowInput): 
     balance: toPaise(row.balance),
     channel,
     ...(cardBill ? { cardBill } : {}),
+    ...(refund ? { refund } : {}),
   };
 }
