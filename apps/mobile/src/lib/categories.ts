@@ -21,6 +21,7 @@ import {
   decisionReview,
   looksLikePerson,
   noteFor,
+  sourcePayee,
   type CategoriseRequest,
   type LedgerTransaction,
   type SystemAccountKey,
@@ -337,9 +338,9 @@ export function entryFeatures(tx: LedgerTransaction, ownedIds: ReadonlySet<strin
   const ownIndex = tx.postings.findIndex((p) => ownedIds.has(p.accountId));
   if (ownIndex === -1) return null;
   const own = tx.postings[ownIndex]!;
-  const sms = tx.sources.find((s) => s.kind === 'sms')?.parsedFields as Partial<ParsedTransaction> | undefined;
-  const vpa = sms?.vpa ?? null;
-  const person = looksLikePerson({ channel: sms?.channel ?? 'upi', counterparty: tx.counterparty, vpa });
+  // Decision 0063: an entry from a statement keeps its UPI ID and channel too.
+  const { vpa, channel } = sourcePayee(tx);
+  const person = looksLikePerson({ channel: channel ?? 'upi', counterparty: tx.counterparty, vpa });
   return {
     direction: own.amount < 0 ? 'debit' : 'credit',
     amount: paise(Math.abs(own.amount)),

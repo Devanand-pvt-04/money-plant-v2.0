@@ -111,3 +111,18 @@ export function looksLikePerson(parsed: Pick<ParsedTransaction, 'channel' | 'cou
   const words = name.trim().split(/\s+/);
   return words.length >= 2 && words.length <= 4 && words.every((word) => /^[a-z.]+$/i.test(word));
 }
+
+/**
+ * The UPI ID and channel an entry's sources gave, for categorising it again,
+ * recurring matching and the person check: an SMS first, then a statement
+ * row (decision 0063: entries imported from a statement keep theirs too).
+ */
+export function sourcePayee(tx: { sources: readonly { kind: string; parsedFields: Record<string, unknown> }[] }): { vpa: string | null; channel: ParsedTransaction['channel'] | null } {
+  const fields = (kind: string) => tx.sources.find((s) => s.kind === kind)?.parsedFields as { vpa?: unknown; channel?: unknown } | undefined;
+  const sms = fields('sms');
+  const statement = fields('statement');
+  const vpa = [sms?.vpa, statement?.vpa].find((v): v is string => typeof v === 'string' && v.length > 0) ?? null;
+  const channel = [sms?.channel, statement?.channel].find((c): c is ParsedTransaction['channel'] => typeof c === 'string') ?? null;
+  return { vpa, channel };
+}
+

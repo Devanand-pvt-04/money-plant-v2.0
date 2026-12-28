@@ -16,7 +16,7 @@ import {
   parseMoney,
   type Cadence,
 } from '@money-plant/core';
-import type { RecurringPayment } from '@money-plant/matcher';
+import { sourcePayee, type RecurringPayment } from '@money-plant/matcher';
 import { FormScroll } from '@/components/keyboard';
 import { CategoryPicker } from '@/components/category-picker';
 import { DateField } from '@/components/date-field';
@@ -133,8 +133,7 @@ export default function RecurringDetail() {
           setAccountId(own.accountId);
         }
         setCategoryId(row.category?.id ?? null);
-        const vpa = row.tx.sources.find((s) => s.kind === 'sms')?.parsedFields.vpa;
-        setPayee(typeof vpa === 'string' ? vpa : (row.tx.counterparty ?? ''));
+        setPayee(sourcePayee(row.tx).vpa ?? row.tx.counterparty ?? '');
         let due = nextOccurrence(dateOf(row.tx.occurredAt), 'monthly');
         while (daysBetween(today(), due) < 0) due = nextOccurrence(due, 'monthly');
         setNextDue(due);
