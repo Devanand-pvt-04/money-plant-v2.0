@@ -67,13 +67,45 @@ describe('settleRecurring (REC-4)', () => {
     expect(settleRecurring(first.item, debits).paid).toHaveLength(0);
   });
 
-  it('ignores debits outside 3 days or 10% of the amount, or to another payee', () => {
+  it('ignores debits too early, too late, at a far-off amount, or to another payee', () => {
     const debits = [
       debit('2026-10-20', 649, { merchant: 'netflix' }),
-      debit('2026-10-25', 799, { merchant: 'netflix' }),
+      debit('2026-11-06', 649, { merchant: 'netflix' }),
+      debit('2026-10-25', 2000, { merchant: 'netflix' }),
       debit('2026-10-25', 649, { merchant: 'hotstar' }),
     ];
     expect(settleRecurring(netflix, debits).paid).toHaveLength(0);
+  });
+
+  it('counts a payee match up to 10 days late (decision 0063)', () => {
+    const late = debit('2026-11-03', 649, { merchant: 'netflix' });
+    const { item, paid } = settleRecurring(netflix, [late]);
+    expect(paid).toEqual([late]);
+    expect(item.nextDue).toBe('2026-11-25');
+    // Weekly payments keep the 3-day window: 5 days late is next week's payment, paid early.
+    const maid = { ...netflix, cadence: 'weekly' as const, anchorDay: null, vpa: 'maid@ybl', merchant: null, amount: paise(50000) };
+    expect(settleRecurring(maid, [debit('2026-10-30', 500, { vpa: 'maid@ybl' })]).item.nextDue).toBe('2026-11-08');
+  });
+
+  it('takes a new price from the one payee match, and keeps the old price when a close one fits (decision 0063)', () => {
+    const rise = debit('2026-10-25', 799, { merchant: 'netflix' });
+    const { item, paid } = settleRecurring(netflix, [rise]);
+    expect(paid).toEqual([rise]);
+    expect(item.amount).toBe(paise(79900));
+    const close = debit('2026-10-26', 650, { merchant: 'netflix' });
+    const both = settleRecurring(netflix, [debit('2026-10-24', 799, { merchant: 'netflix' }), close]);
+    expect(both.paid).toEqual([close]);
+    expect(both.item.amount).toBe(netflix.amount);
+    // Two charges from the same shop at other prices: neither is taken.
+    const play = { ...netflix, merchant: 'google play', amount: paise(14900) };
+    expect(settleRecurring(play, [debit('2026-10-24', 99, { merchant: 'google play' }), debit('2026-10-25', 199, { merchant: 'google play' })]).paid).toHaveLength(0);
+  });
+
+  it('moves on past a missed month to the occurrence a later payment paid (decision 0063)', () => {
+    const december = debit('2026-12-26', 649, { merchant: 'netflix' });
+    const { item, paid } = settleRecurring(netflix, [december]);
+    expect(paid).toEqual([december]);
+    expect(item.nextDue).toBe('2027-01-25');
   });
 
   it('matches when one payee name holds the other, spaces ignored, but never by a near spelling', () => {

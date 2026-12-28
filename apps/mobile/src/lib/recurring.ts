@@ -541,6 +541,8 @@ async function liabilityIds(balances: readonly AccountBalance[]): Promise<Set<st
 async function upcomingOf(items: readonly RecurringPayment[], balances: readonly AccountBalance[], on: DateKey): Promise<UpcomingPayment[]> {
   const byId = new Map(balances.map((b) => [b.account.id, b]));
   const liabilities = await liabilityIds(balances);
+  // Decision 0063: an overdue payment may never come (cancelled, paid elsewhere), so it doesn't add to "may be short".
+  const ahead = items.filter((item) => !dueState(item, on).overdue);
   return items
     .filter((item) => item.status === 'active')
     .map((item) => {
@@ -549,7 +551,7 @@ async function upcomingOf(items: readonly RecurringPayment[], balances: readonly
         item,
         ...dueState(item, on),
         accountName: account?.account.name ?? null,
-        short: shortfall(item, items, account && { balance: account.balance, liability: liabilities.has(account.account.id) }),
+        short: shortfall(item, ahead, account && { balance: account.balance, liability: liabilities.has(account.account.id) }),
       };
     })
     .sort((a, b) => a.days - b.days);
