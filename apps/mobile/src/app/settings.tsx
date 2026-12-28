@@ -19,6 +19,7 @@ import { setWidgetAmountsShown, widgetAmountsShown } from '@/lib/widget-settings
 import { refreshWidgets } from '@/widgets';
 import { canPostEntryNotifications } from '../../modules/sms-reader';
 import { setEntryNotifySettings, useEntryNotifySettings, type NotifyMode } from '@/lib/entry-notify-settings';
+import { paydayPlanOn, setPaydayPlanOn } from '@/lib/payday';
 import { requestNotificationPermission } from '@/lib/notifications';
 
 const NOTIFY_MODES: { key: NotifyMode; label: string }[] = [
@@ -209,6 +210,7 @@ export default function Settings() {
           <Card style={styles.card}>
             <Link icon="message-square" title="Bank SMS" href="/capture" first />
             {canPostEntryNotifications && <EntryNotifyRows />}
+            <PaydayRow />
           </Card>
         </>
       )}
@@ -243,6 +245,34 @@ const CHECK_TEXT: Record<UpdateCheck | 'checking', string> = {
 };
 
 /** What version is running and when it was last updated, and a check for a newer update on tap. */
+/** BUD-7 (decision 0064): the payday plan notification, on this phone. */
+function PaydayRow() {
+  const colors = useColors();
+  const styles = useStyles();
+  const [on, setOn] = useState<boolean | null>(null);
+  useEffect(() => {
+    void paydayPlanOn().then(setOn);
+  }, []);
+  return (
+    <View style={[styles.row, styles.divided]}>
+      <Feather name="sunrise" size={18} color={colors.muted} />
+      <View style={styles.grow}>
+        <Text style={styles.name}>Payday plan</Text>
+        <Text style={styles.meta}>When your usual income arrives: what's booked, what to set aside for goals, and what's safe to spend.</Text>
+      </View>
+      <Switch
+        accessibilityLabel="Payday plan"
+        value={on === true}
+        disabled={on === null}
+        onValueChange={(next) => {
+          setOn(next);
+          void setPaydayPlanOn(next);
+        }}
+      />
+    </View>
+  );
+}
+
 /** CAP-13 (decision 0059): which new entries notify, and whether amounts show on the lock screen. */
 function EntryNotifyRows() {
   const colors = useColors();

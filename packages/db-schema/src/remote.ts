@@ -12,6 +12,8 @@ import type {
   LocalHolding,
   LocalSipConfirmation,
   LocalDispute,
+  LocalGoal,
+  LocalGoalAside,
   DisputeState,
   HoldingKind,
   LocalRule,
@@ -1023,6 +1025,91 @@ export function fromRemoteDispute(row: RemoteDispute): LocalDispute {
     bankRef: row.bank_ref,
     cyberRef: row.cyber_ref,
     state: row.state === 'money_back' || row.state === 'closed' ? row.state : 'open',
+    createdAt: iso(row.created_at),
+    updatedAt: row.updated_at,
+    deletedAt: row.deleted_at,
+    dirty: 0,
+    rev: 0,
+  };
+}
+
+/** BUD-7 (decision 0064): a row of public.goals. */
+export interface RemoteGoal {
+  id: string;
+  user_id: string;
+  name: string;
+  kind: 'goal' | 'yearly';
+  target_paise: number;
+  currency: string;
+  due_on: string | null;
+  due_month: number | null;
+  due_day: number | null;
+  account_id: string | null;
+  paused: boolean;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+}
+
+export function toRemoteGoal(row: LocalGoal): Omit<RemoteGoal, 'user_id' | 'updated_at'> {
+  return {
+    id: row.id,
+    name: row.name,
+    kind: row.kind,
+    target_paise: row.targetPaise,
+    currency: row.currency,
+    due_on: row.dueOn,
+    due_month: row.dueMonth,
+    due_day: row.dueDay,
+    account_id: row.accountId,
+    paused: row.paused === 1,
+    created_at: row.createdAt,
+    deleted_at: row.deletedAt,
+  };
+}
+
+export function fromRemoteGoal(row: RemoteGoal): LocalGoal {
+  return {
+    id: row.id,
+    name: row.name,
+    kind: row.kind === 'yearly' ? 'yearly' : 'goal',
+    targetPaise: Number(row.target_paise),
+    currency: row.currency ?? 'INR',
+    dueOn: row.due_on,
+    dueMonth: row.due_month === null ? null : Number(row.due_month),
+    dueDay: row.due_day === null ? null : Number(row.due_day),
+    accountId: row.account_id,
+    paused: row.paused === true ? 1 : 0,
+    createdAt: iso(row.created_at),
+    updatedAt: row.updated_at,
+    deletedAt: row.deleted_at,
+    dirty: 0,
+    rev: 0,
+  };
+}
+
+/** BUD-7: a row of public.goal_asides. */
+export interface RemoteGoalAside {
+  id: string;
+  user_id: string;
+  goal_id: string;
+  month: string;
+  amount_paise: number;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+}
+
+export function toRemoteGoalAside(row: LocalGoalAside): Omit<RemoteGoalAside, 'user_id' | 'updated_at'> {
+  return { id: row.id, goal_id: row.goalId, month: row.month, amount_paise: row.amountPaise, created_at: row.createdAt, deleted_at: row.deletedAt };
+}
+
+export function fromRemoteGoalAside(row: RemoteGoalAside): LocalGoalAside {
+  return {
+    id: row.id,
+    goalId: row.goal_id,
+    month: row.month,
+    amountPaise: Number(row.amount_paise),
     createdAt: iso(row.created_at),
     updatedAt: row.updated_at,
     deletedAt: row.deleted_at,

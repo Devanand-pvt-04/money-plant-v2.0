@@ -30,6 +30,7 @@ import {
 } from '@money-plant/core';
 import { postings, transactions } from '@money-plant/db-schema';
 import { cardBillsDue } from './cards';
+import { setAsideTotal } from './goals';
 import { getDb } from './db';
 import { homeCurrency } from './home-currency';
 import { homeConverter } from './home-money';
@@ -71,6 +72,8 @@ export interface SafeToSpend {
   currency: CurrencyCode;
   /** True when an account in another currency was converted at today's rate. */
   estimate: boolean;
+  /** BUD-7: money set aside for goals, taken off the money now. */
+  setAside: Paise;
 }
 
 /** Credits into the spending accounts over the last months, for spotting a salary. */
@@ -119,7 +122,9 @@ export async function loadSafeToSpend(settings: SafeSettings = safeSettings()): 
   const spending = balances.filter((b) => (chosen ? chosen.has(b.account.id) : isDefaultSpending(b)) && !b.liability);
   const counted = spending.filter((b) => b.homeValue !== null);
   const unconverted = spending.filter((b) => b.homeValue === null);
-  const start = paise(counted.reduce((s, b) => s + (b.homeValue ?? 0), 0));
+  // BUD-7: money set aside for goals stays in these accounts but is spoken for.
+  const setAside = await setAsideTotal().catch(() => paise(0));
+  const start = paise(Math.max(0, counted.reduce((s, b) => s + (b.homeValue ?? 0), 0) - setAside));
   const estimate = counted.some((b) => b.account.currency !== currency);
 
   // The next income day: the user's own, else a detected salary, else month end.
@@ -180,6 +185,7 @@ export async function loadSafeToSpend(settings: SafeSettings = safeSettings()): 
     input: { ...input, items },
     currency,
     estimate,
+    setAside,
   };
 }
 

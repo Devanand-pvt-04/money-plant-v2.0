@@ -20,6 +20,8 @@ import { applyCardStatement } from './cards';
 import { readInbox, type CaptureTaskData } from '../../modules/sms-reader';
 import { categoriseWithAi } from './ai-categorise';
 import { checkPaceAlerts } from './budgets';
+import { notifyPayday } from './payday';
+import { applySafeSettings } from './safe-settings';
 import { answerEntry, notifyCaptured, updateWithAi } from './entry-notify';
 import { applyEntryNotifySettings } from './entry-notify-settings';
 import { pipelineCategoriser } from './categories';
@@ -498,6 +500,8 @@ export async function runCaptureTask(data: CaptureTaskData): Promise<void> {
   if (!session.session) return;
   // CAP-13's settings ride in the user's metadata; a closed app hasn't read them yet.
   applyEntryNotifySettings(session.session.user.user_metadata);
+  // BUD-7's payday plan reads HOME-6's settings.
+  applySafeSettings(session.session.user.user_metadata);
   try {
     await ensureBalanceRefs();
     if (data.kind === 'answer') {
@@ -517,6 +521,8 @@ export async function runCaptureTask(data: CaptureTaskData): Promise<void> {
     }
     notifyLedgerChange();
     const asked = await notifyCaptured(result).catch(() => null);
+    // BUD-7: a salary-like credit plans payday.
+    await notifyPayday(result).catch(quietly);
     await checkPaceAlerts().catch(quietly);
     await refreshRecurring().catch(quietly);
     await reconcileItems().catch(quietly);

@@ -12,7 +12,8 @@ import { ReviewTimingSheet } from '@/components/review-timing';
 import { LeakNote } from '@/components/leak-notes';
 import { loadLeaks, type LeakData } from '@/lib/leaks';
 import { monthLeaks } from '@money-plant/core';
-import { ProgressBar, SectionTitle, radius, useColors, makeStyles, MoneyCard } from '@/components/ui';
+import { Card, ProgressBar, SectionTitle, radius, useColors, makeStyles, MoneyCard } from '@/components/ui';
+import { behindLine, listGoals, type GoalView } from '@/lib/goals';
 import { aiReviewFor, type AiReview } from '@/lib/ai-review';
 import { aiEnabled } from '@/lib/ai-settings';
 import { requestNotificationPermission } from '@/lib/notifications';
@@ -203,6 +204,8 @@ function Body({ review, ai, onEdit, onIgnored }: { review: MonthReview; ai: AiRe
           </Pressable>
         </>
       )}
+
+      <GoalsBehind />
 
       {review.suggestions.length > 0 && (
         <>
@@ -1034,6 +1037,31 @@ function MonthLeaks({ month }: { month: MonthKey }) {
       {shown.map((leak) => (
         <LeakNote key={leak.key} leak={leak} data={data} />
       ))}
+    </>
+  );
+}
+
+/** BUD-7 (decision 0064): goals behind plan, in fixed words with the phone's numbers (no AI needed). */
+function GoalsBehind() {
+  const styles = useStyles();
+  const { data } = useLedger<GoalView[]>(listGoals, [], 'review-goals');
+  const lines = data.flatMap((v) => {
+    const line = behindLine(v, rupees, (d) => formatDate(`${d}T12:00:00`));
+    return line ? [line] : [];
+  });
+  if (lines.length === 0) return null;
+  return (
+    <>
+      <SectionTitle>Goals</SectionTitle>
+      <Pressable accessibilityRole="button" onPress={() => router.push('/goals')}>
+        <Card style={{ padding: 16, gap: 8 }}>
+          {lines.map((line) => (
+            <Text key={line} style={styles.meta}>
+              {line}
+            </Text>
+          ))}
+        </Card>
+      </Pressable>
     </>
   );
 }

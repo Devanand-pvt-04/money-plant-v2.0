@@ -25,6 +25,10 @@ import {
   fromRemoteSipConfirmation,
   fromRemoteDispute,
   disputes,
+  fromRemoteGoal,
+  fromRemoteGoalAside,
+  goals,
+  goalAsides,
   fromRemoteTransaction,
   holdings,
   itemLinks,
@@ -51,6 +55,8 @@ import {
   toRemoteSharedItem,
   toRemoteSipConfirmation,
   toRemoteDispute,
+  toRemoteGoal,
+  toRemoteGoalAside,
   toTransactionPush,
   transactions,
   type RemoteAccount,
@@ -67,6 +73,8 @@ import {
   type RemoteSharedItem,
   type RemoteSipConfirmation,
   type RemoteDispute,
+  type RemoteGoal,
+  type RemoteGoalAside,
   type RemoteTransaction,
 } from '@money-plant/db-schema';
 import { ensureDefaultCategories } from './categories';
@@ -92,6 +100,8 @@ const DEPOSITS_CURSOR = 'sync.deposits.cursor';
 const HOLDINGS_CURSOR = 'sync.holdings.cursor';
 const SIP_CONFIRMATIONS_CURSOR = 'sync.sip_confirmations.cursor';
 const DISPUTES_CURSOR = 'sync.disputes.cursor';
+const GOALS_CURSOR = 'sync.goals.cursor';
+const GOAL_ASIDES_CURSOR = 'sync.goal_asides.cursor';
 const PERSON_IDENTIFIERS_CURSOR = 'sync.person_identifiers.cursor';
 const SHARED_ITEMS_CURSOR = 'sync.shared_items.cursor';
 const ITEM_LINKS_CURSOR = 'sync.item_links.cursor';
@@ -494,6 +504,46 @@ async function pullDisputes(): Promise<number> {
   });
 }
 
+/** BUD-7 (decision 0064): goals point at accounts, set-asides at goals, so they go in that order. */
+async function pushGoals(): Promise<number> {
+  const db = await getDb();
+  const rows = db.select().from(goals).where(eq(goals.dirty, 1)).all();
+  return pushSimple('goals', rows, toRemoteGoal, (row) => db.update(goals).set({ dirty: 0 }).where(and(eq(goals.id, row.id), eq(goals.rev, row.rev))).run());
+}
+
+async function pushGoalAsides(): Promise<number> {
+  const db = await getDb();
+  const waiting = new Set(db.select({ id: goals.id }).from(goals).where(eq(goals.dirty, 1)).all().map((row) => row.id));
+  const rows = db.select().from(goalAsides).where(eq(goalAsides.dirty, 1)).all().filter((row) => !waiting.has(row.goalId));
+  return pushSimple('goal_asides', rows, toRemoteGoalAside, (row) =>
+    db.update(goalAsides).set({ dirty: 0 }).where(and(eq(goalAsides.id, row.id), eq(goalAsides.rev, row.rev))).run(),
+  );
+}
+
+async function pullGoals(): Promise<number> {
+  const db = await getDb();
+  return pullTable<RemoteGoal>('goals', '*', GOALS_CURSOR, (rows) => {
+    for (const row of rows) {
+      const local = db.select({ dirty: goals.dirty }).from(goals).where(eq(goals.id, row.id)).get();
+      if (local?.dirty === 1) continue;
+      const incoming = fromRemoteGoal(row);
+      db.insert(goals).values(incoming).onConflictDoUpdate({ target: goals.id, set: incoming }).run();
+    }
+  });
+}
+
+async function pullGoalAsides(): Promise<number> {
+  const db = await getDb();
+  return pullTable<RemoteGoalAside>('goal_asides', '*', GOAL_ASIDES_CURSOR, (rows) => {
+    for (const row of rows) {
+      const local = db.select({ dirty: goalAsides.dirty }).from(goalAsides).where(eq(goalAsides.id, row.id)).get();
+      if (local?.dirty === 1) continue;
+      const incoming = fromRemoteGoalAside(row);
+      db.insert(goalAsides).values(incoming).onConflictDoUpdate({ target: goalAsides.id, set: incoming }).run();
+    }
+  });
+}
+
 async function pullDeposits(): Promise<number> {
   const db = await getDb();
   return pullTable<RemoteDeposit>('deposits', '*', DEPOSITS_CURSOR, (rows) => {
@@ -649,7 +699,9 @@ export async function countWaiting(): Promise<number> {
     dirtyIn(deposits, eq(deposits.dirty, 1)) +
     dirtyIn(holdings, eq(holdings.dirty, 1)) +
     dirtyIn(sipConfirmations, eq(sipConfirmations.dirty, 1)) +
-    dirtyIn(disputes, eq(disputes.dirty, 1))
+    dirtyIn(disputes, eq(disputes.dirty, 1)) +
+    dirtyIn(goals, eq(goals.dirty, 1)) +
+    dirtyIn(goalAsides, eq(goalAsides.dirty, 1))
   );
 }
 
@@ -700,7 +752,7 @@ async function wipeIfClearedElsewhere(clearedAt: unknown): Promise<void> {
 /**
  * Pushes this phone's changes, then pulls everyone else's (ACC-3). Account
  * types, accounts, category rules, entries, balance checks, budgets,
- * recurring payments, deposits, holdings, SIP confirmations, disputes, people's identifiers, shared items
+ * recurring payments, deposits, holdings, SIP confirmations, disputes, goals and set-asides, people's identifiers, shared items
  * and item links for now; the other tables join in reference order as they move over from v1.
  * Concurrent calls share one run. A failure still reaches the caller;
  * offline, a retry is also scheduled.
@@ -730,6 +782,8 @@ export function syncNow(): Promise<SyncResult> {
         (await pushHoldings()) +
         (await pushSipConfirmations()) +
         (await pushDisputes()) +
+        (await pushGoals()) +
+        (await pushGoalAsides()) +
         (await pushPersonIdentifiers()) +
         (await pushSharedItems(me)) +
         (await pushItemLinks());
@@ -746,6 +800,8 @@ export function syncNow(): Promise<SyncResult> {
         (await pullHoldings()) +
         (await pullSipConfirmations()) +
         (await pullDisputes()) +
+        (await pullGoals()) +
+        (await pullGoalAsides()) +
         (await pullPersonIdentifiers()) +
         (await pullSharedItems()) +
         (await dropHiddenItems(me)) +
