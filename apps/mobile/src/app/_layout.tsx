@@ -192,6 +192,7 @@ export default function RootLayout() {
           <Stack.Screen name="holding-cost" options={{ ...headed('What you paid'), presentation: 'modal' }} />
           <Stack.Screen name="deposit" options={{ ...headed('Deposit terms'), presentation: 'modal' }} />
           <Stack.Screen name="budget/[id]" options={headed('Budget')} />
+          <Stack.Screen name="budget-defaults" options={headed('Every-month budgets')} />
           <Stack.Screen name="month-review" options={headed('Month review')} />
           <Stack.Screen name="safe-to-spend" options={headed('Safe to spend')} />
           <Stack.Screen name="worth-a-look" options={headed('Worth a look')} />
