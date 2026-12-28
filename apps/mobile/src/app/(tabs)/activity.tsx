@@ -18,6 +18,7 @@ import {
   type CurrencyCode,
   type DateKey,
   type MonthKey,
+  DEFAULT_CURRENCY,
 } from '@money-plant/core';
 import { AnswerCard, SearchAskBox } from '@/components/ask-card';
 import { FilterSheet, NO_FILTERS, activeChips, passes, type ActivityFilters, type FilterContext } from '@/components/activity-filters';
@@ -30,6 +31,7 @@ import { useAiWaiting } from '@/lib/ai-categorise';
 import { askMoney, type Asked } from '@/lib/ask-money';
 import { affordParams, readAffordQuestion } from '@/lib/afford-question';
 import { isAffordQuestion } from '@money-plant/core';
+import { countedCategories } from '@/lib/budgets';
 import { flatten, listCategories, type CategoryNode } from '@/lib/categories';
 import { homeConverter } from '@/lib/home-money';
 import { listAccountBalances, listTransactions, type AccountBalance, type TransactionRow } from '@/lib/ledger';
@@ -64,23 +66,29 @@ const sameRange = (a: Range, b: Range) => a.from === b.from && a.to === b.to;
 /**
  * The range's entries, each category's parent, each entry's amount in the
  * home currency at its own day's rate (decision 0017; null while the rate
- * isn't known), and the categories that aren't spending (BUD-1).
+ * isn't known), what it counts as spent or earned, and the categories that
+ * aren't spending (BUD-1).
  */
 async function load(range: Range) {
   const [rows, tree] = await Promise.all([listTransactions(range), listCategories()]);
-  const converter = await homeConverter(rows.flatMap((r) => r.legs.slice(0, 1).map((leg) => ({ currency: leg.currency, occurredAt: r.tx.occurredAt }))));
+  const all = flatten(tree);
+  const { spending, income } = countedCategories(all);
+  const converter = await homeConverter(
+    rows.flatMap((r) => [...r.legs.slice(0, 1), ...r.tx.postings.filter((p) => spending.has(p.accountId) || income.has(p.accountId))].map((p) => ({ currency: p.currency ?? DEFAULT_CURRENCY, occurredAt: r.tx.occurredAt }))),
+  );
   const homes = new Map<string, number | null>();
   const sizes = new Map<string, number | null>();
+  const counts = new Map<string, Counted>();
   for (const row of rows) {
     const leg = row.legs[0];
     const home = leg ? converter.toHome(leg.amount, leg.currency, row.tx.occurredAt) : 0;
     homes.set(row.tx.id, home);
     sizes.set(row.tx.id, home === null ? null : Math.abs(home));
+    counts.set(row.tx.id, countedOf(row, spending, income, (amount, currency) => converter.toHome(amount, currency, row.tx.occurredAt)));
   }
-  const all = flatten(tree);
   const context: FilterContext = { parents: new Map(all.map((c) => [c.id, c.parentId])), sizes };
   const notSpending = new Set(all.filter((c) => c.flow === 'moved').map((c) => c.id));
-  return { rows, range, tree, context, homes, notSpending };
+  return { rows, range: range as Range | null, tree, context, homes, counts, notSpending };
 }
 
 type Loaded = Awaited<ReturnType<typeof load>>;
@@ -107,29 +115,55 @@ function matchesQuery(row: TransactionRow, query: string): boolean {
   return [transactionTitle(row), row.category?.name ?? '', row.tx.note ?? '', ...amounts].join(' ').toLowerCase().includes(query);
 }
 
+/** What an entry counts as spent and earned, home minor units; null parts while a rate isn't known. */
+interface Counted {
+  /** Spending-category postings: positive spent, a refund negative. */
+  out: number | null;
+  /** Income-category postings: positive earned. */
+  in: number | null;
+}
+
 /**
- * Money spent and money in, in the home currency: spends and income only,
- * never transfers, loans or money moved to investments or cash (BUD-1). A
- * refund on a spend counts against it. `unpriced` counts entries left out
- * while their rate is unknown.
+ * Decision 0063: an entry counts what landed on its categories, as Budgets
+ * and Home count it: the user's share of a split, a share someone else paid,
+ * and a refund taken off spending.
  */
-function flows(rows: readonly TransactionRow[], data: Pick<Loaded, 'homes' | 'notSpending'>) {
+function countedOf(row: TransactionRow, spending: ReadonlySet<string>, income: ReadonlySet<string>, toHome: (amount: number, currency: CurrencyCode) => number | null): Counted {
+  let out: number | null = 0;
+  let earned: number | null = 0;
+  for (const p of row.tx.postings) {
+    const isOut = spending.has(p.accountId);
+    if (!isOut && !income.has(p.accountId)) continue;
+    const home = toHome(p.amount, p.currency ?? DEFAULT_CURRENCY);
+    if (isOut) out = out === null || home === null ? null : out + home;
+    // Income categories are credited, so their postings are negative.
+    else earned = earned === null || home === null ? null : earned - home;
+  }
+  return { out, in: earned };
+}
+
+/**
+ * Money spent and money in, in the home currency, counted from categories
+ * the way Budgets and Home count them (decision 0063): never transfers, loans
+ * or money moved to investments or cash (BUD-1), a split's share only, and a
+ * refund lowering spending. `unpriced` counts entries left out while their
+ * rate is unknown.
+ */
+function flows(rows: readonly TransactionRow[], data: Pick<Loaded, 'counts'>) {
   let moneyIn = 0;
   let moneyOut = 0;
   let unpriced = 0;
   for (const row of rows) {
-    const { kind, id } = row.tx;
-    if (kind !== 'income' && kind !== 'expense') continue;
     // Not counted until it's known the payment went through (decision 0063).
     if (row.tx.reviewReason === 'payment_unconfirmed') continue;
-    if (row.category && data.notSpending.has(row.category.id)) continue;
-    const home = data.homes.get(id) ?? null;
-    if (home === null) {
+    const counted = data.counts.get(row.tx.id);
+    if (!counted) continue;
+    if (counted.out === null || counted.in === null) {
       unpriced += 1;
       continue;
     }
-    if (kind === 'income' && home > 0) moneyIn += home;
-    else if (kind === 'expense') moneyOut -= home;
+    moneyOut += counted.out;
+    moneyIn += counted.in;
   }
   return { moneyIn, moneyOut, unpriced };
 }
@@ -142,7 +176,7 @@ function daysSoFar(month: MonthKey, thisMonth: MonthKey): number {
 }
 
 /** Groups entries, already newest first, by their day, with each day's money spent and in. */
-function byDay(rows: readonly TransactionRow[], data: Pick<Loaded, 'homes' | 'notSpending'>) {
+function byDay(rows: readonly TransactionRow[], data: Pick<Loaded, 'counts'>) {
   const sections: { title: string; data: TransactionRow[] }[] = [];
   for (const row of rows) {
     const title = formatDay(row.tx.occurredAt);
@@ -160,9 +194,14 @@ function askLoadRange(query: AskQuery, today: DateKey): Range {
 }
 
 /** An entry as a question's answer reads it, in the home currency (AI-2). */
-function askItem(row: TransactionRow, data: Pick<Loaded, 'homes' | 'notSpending' | 'context'>): AskItem {
+function askItem(row: TransactionRow, data: Pick<Loaded, 'homes' | 'counts' | 'notSpending' | 'context'>): AskItem {
   const categoryId = row.category?.id ?? null;
+  const counted = data.counts.get(row.tx.id);
+  // An entry counts in the flow its categories say (decision 0063); a refund lowers spending.
+  const flow = !counted ? null : counted.out !== 0 ? 'out' : counted.in !== 0 ? 'in' : null;
   return {
+    flow,
+    counted: !counted || flow === null ? null : flow === 'out' ? counted.out : counted.in,
     id: row.tx.id,
     day: dateKey(new Date(row.tx.occurredAt)),
     kind: row.tx.kind,
@@ -218,6 +257,7 @@ export default function Activity() {
       tree: [] as CategoryNode[],
       context: { parents: new Map(), sizes: new Map() } as FilterContext,
       homes: new Map<string, number | null>(),
+      counts: new Map<string, Counted>(),
       notSpending: new Set<string>(),
     },
     'activity',

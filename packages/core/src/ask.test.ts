@@ -93,11 +93,21 @@ describe('askRange', () => {
   });
 });
 
-const item = (over: Partial<AskItem>): AskItem => ({
+const item = (over: Partial<AskItem>): AskItem => {
+  const base = { kind: 'expense', home: -10000, spending: true, ...over };
+  // As the app reads them: a spend or refund counts out, income in, the rest nowhere.
+  const flow = over.flow !== undefined ? over.flow : base.kind === 'expense' && base.spending ? 'out' : base.kind === 'income' && base.spending ? 'in' : null;
+  const counted = over.counted !== undefined ? over.counted : base.home === null || flow === null ? null : flow === 'out' ? -base.home : base.home;
+  return baseItem({ ...over, flow, counted });
+};
+
+const baseItem = (over: Partial<AskItem>): AskItem => ({
   id: 'x',
   day: '2026-12-10',
   kind: 'expense',
   home: -10000,
+  flow: 'out',
+  counted: 10000,
   categoryId: 'lunch',
   categoryParentId: 'food',
   categoryName: 'Food › Lunch',
@@ -170,5 +180,18 @@ describe('answerAsk (AI-2)', () => {
   it('matches dates inclusively', () => {
     expect(askMatches(items[0]!, ask({ from: '2026-12-10', to: '2026-12-10' }), today)).toBe(true);
     expect(askMatches(items[0]!, ask({ from: '2026-12-11' }), today)).toBe(false);
+  });
+
+  it("counts the user's share and nets refunds, as Budgets does (decision 0063)", () => {
+    const counted = [
+      // A dinner split with a friend: 1,000 left the account, 500 was the user's.
+      item({ id: 's1', home: -100000, counted: 50000 }),
+      // A share someone else paid: nothing left the account, 300 was spent.
+      item({ id: 's2', home: 0, counted: 30000 }),
+      // A refund on a spending category reads as money in on the account, but lowers spending.
+      item({ id: 's3', kind: 'income', home: 20000, flow: 'out', counted: -20000 }),
+    ];
+    expect(answerAsk(counted, ask({}), today).value).toBe(60000);
+    expect(answerAsk(counted, ask({ flow: 'in' }), today).value).toBe(0);
   });
 });
