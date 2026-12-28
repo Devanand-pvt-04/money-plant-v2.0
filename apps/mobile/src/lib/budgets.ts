@@ -170,6 +170,11 @@ async function spendingTree() {
   return { tree, all, moved, ids: new Set(all.map((c) => c.id)), parents: new Map(all.map((c) => [c.id, c.parentId])) };
 }
 
+/** The spending categories, sub-categories included: what "spent" counts (investments and cash moves are not). */
+export async function spendingCategoryIds(): Promise<Set<string>> {
+  return (await spendingTree()).ids;
+}
+
 /** What left the user's accounts this month as investments or cash, per top-level category. */
 async function movedThisMonth(month: MonthKey, moved: CategoryNode[]): Promise<{ category: CategoryNode; amount: Paise }[]> {
   const all = flatten(moved);

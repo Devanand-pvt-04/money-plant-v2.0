@@ -4,6 +4,7 @@ import {
   buildForecast,
   detectIncome,
   isAffordQuestion,
+  incomeDue,
   nextIncomeDay,
   nextMonthStart,
   occurrencesBetween,
@@ -45,6 +46,30 @@ describe('detectIncome', () => {
       today,
     );
     expect(guess?.amount).toBe(p(85000));
+  });
+});
+
+describe('incomeDue', () => {
+  const salary = (date: string, rupees: number): IncomeCredit => ({ date, amount: p(rupees), payer: 'ACME' });
+
+  it('waits for a salary that is a few days late', () => {
+    expect(incomeDue('2027-01-03', 1, p(85000), [salary('2026-12-01', 85000)])).toEqual({ date: '2027-01-06', late: true });
+  });
+
+  it('goes to next month once the salary has come', () => {
+    expect(incomeDue('2027-01-03', 1, p(85000), [salary('2027-01-02', 85000)])).toEqual({ date: '2027-02-01', late: false });
+  });
+
+  it('skips to the next one when the salary came early', () => {
+    expect(incomeDue('2026-12-30', 1, p(85000), [salary('2026-12-30', 84000)])).toEqual({ date: '2027-02-01', late: false });
+  });
+
+  it('gives up waiting after the usual spread', () => {
+    expect(incomeDue('2027-01-08', 1, p(85000), [])).toEqual({ date: '2027-02-01', late: false });
+  });
+
+  it('uses the calendar day without a usual amount', () => {
+    expect(incomeDue('2027-01-03', 1, null, [])).toEqual({ date: '2027-02-01', late: false });
   });
 });
 
