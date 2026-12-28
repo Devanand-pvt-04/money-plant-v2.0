@@ -30,5 +30,8 @@ describe('accounts', () => {
     expect(looksLikePerson({ channel: 'upi', counterparty: 'RAVI KUMAR', vpa: null })).toBe(true);
     expect(looksLikePerson({ channel: 'upi', counterparty: 'SWIGGY LIMITED', vpa: null })).toBe(false);
     expect(looksLikePerson({ channel: 'card', counterparty: 'RAVI KUMAR', vpa: null })).toBe(false);
+    // Names the merchant dictionary knows, or ticket sellers, are businesses.
+    expect(looksLikePerson({ channel: 'upi', counterparty: 'IRCTC Ticketing', vpa: null })).toBe(false);
+    expect(looksLikePerson({ channel: 'upi', counterparty: 'Redbus Tickets', vpa: null })).toBe(false);
   });
 });

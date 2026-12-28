@@ -1,3 +1,4 @@
+import { lookupBuiltin } from '@money-plant/categoriser';
 import { BANK_NAMES, type BankId, type ParsedTransaction } from '@money-plant/parser';
 import type { LedgerAccount, NewLedgerAccount } from './types';
 
@@ -96,18 +97,19 @@ export function resolveAccount(parsed: ParsedTransaction, accounts: readonly Led
 }
 
 const BUSINESS_WORDS =
-  /\b(?:pvt|private|ltd|limited|llp|inc|corp|co|company|store|stores|mart|shop|foods?|restaurant|cafe|hotel|services?|solutions|technologies|tech|india|bank|pay|payments|recharge|enterprises?|traders?|agency|retail|online|digital|ventures|industries|medical|pharma(?:cy)?|hospital|clinic|petrol|fuel|station|motors|travels?|tours|insurance|finance|fintech|securities|broking|mutual|fund|electricity|gas|water|broadband|telecom|jio|airtel|vodafone|swiggy|zomato|amazon|flipkart|uber|ola|rapido|netflix|spotify|google|apple|neft|imps|rtgs|upi|salary|interest|transfer|cash)\b/i;
+  /\b(?:pvt|private|ltd|limited|llp|inc|corp|co|company|store|stores|mart|shop|foods?|restaurant|cafe|hotel|services?|solutions|technologies|tech|india|bank|pay|payments|recharge|enterprises?|traders?|agency|retail|online|digital|ventures|industries|medical|pharma(?:cy)?|hospital|clinic|petrol|fuel|station|motors|travels?|tours|tickets?|ticketing|insurance|finance|fintech|securities|broking|mutual|fund|electricity|gas|water|broadband|telecom|jio|airtel|vodafone|swiggy|zomato|amazon|flipkart|uber|ola|rapido|netflix|spotify|google|apple|neft|imps|rtgs|upi|salary|interest|transfer|cash)\b/i;
 
 /**
  * Payments to people need the user's input (CAT-4), so they go to review.
  * A phone-number VPA, or a 2 to 4 word name with no business words, counts as a person.
+ * A name the built-in merchant dictionary knows ("IRCTC Ticketing") is a business.
  */
 export function looksLikePerson(parsed: Pick<ParsedTransaction, 'channel' | 'counterparty' | 'vpa'>): boolean {
   if (parsed.channel !== 'upi') return false;
   if (parsed.vpa && /^\d{10}(?:-\d)?@/.test(parsed.vpa)) return true;
   const name = parsed.counterparty;
   if (!name || name.includes('@') || /\d/.test(name)) return false;
-  if (BUSINESS_WORDS.test(name)) return false;
+  if (BUSINESS_WORDS.test(name) || lookupBuiltin(name, null)) return false;
   const words = name.trim().split(/\s+/);
   return words.length >= 2 && words.length <= 4 && words.every((word) => /^[a-z.]+$/i.test(word));
 }

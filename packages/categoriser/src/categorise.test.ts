@@ -80,6 +80,28 @@ describe('categorise (CAT-2 order)', () => {
     expect(categorise(base, { rules, categories })?.ruleId).toBe('vpa');
   });
 
+  it('lets a merchant rule cover longer business names that start with it, never people', () => {
+    const irctc = rule({ match: { kind: 'rule', merchant: 'irctc', direction: 'debit' }, categoryId: 'cat:transport' });
+    const ctx = { categories, rules: [irctc] };
+    const ticketing = { ...base, counterparty: 'IRCTC Ticketing', vpa: null };
+    expect(categorise(ticketing, ctx)).toMatchObject({ categoryId: 'cat:transport', reason: 'rule', ruleId: 'r1' });
+    expect(categorise({ ...ticketing, counterparty: 'IRC TC' }, ctx)).toMatchObject({ reason: 'rule' });
+    // Whole words only, and spelling is never guessed.
+    expect(categorise({ ...ticketing, counterparty: 'IRCTCX Tours' }, { categories, rules: [irctc] })?.reason).not.toBe('rule');
+    expect(categorise({ ...ticketing, counterparty: 'IRTC' }, ctx)?.reason).not.toBe('rule');
+    const ravi = rule({ match: { kind: 'rule', merchant: 'ravi' }, categoryId: 'cat:food' });
+    expect(categorise({ ...base, counterparty: 'Ravi Kumar', vpa: null, payeeKind: 'person' }, { categories, rules: [ravi] })).toBeNull();
+    expect(categorise({ ...base, counterparty: 'Ravi', vpa: null, payeeKind: 'person' }, { categories, rules: [ravi] })).toMatchObject({ reason: 'rule' });
+  });
+
+  it('prefers the rule with the longer merchant name when both match', () => {
+    const short = rule({ id: 'short', match: { kind: 'rule', merchant: 'irctc' }, categoryId: 'cat:transport' });
+    const long = rule({ id: 'long', match: { kind: 'rule', merchant: 'irctc ticketing' }, categoryId: 'cat:food' });
+    const input = { ...base, counterparty: 'IRCTC Ticketing', vpa: null };
+    expect(categorise(input, { categories, rules: [short, long] })?.ruleId).toBe('long');
+    expect(categorise(input, { categories, rules: [long, short] })?.ruleId).toBe('long');
+  });
+
   it('ignores paused rules and rules whose category was deleted', () => {
     const rules = [
       rule({ id: 'paused', status: 'paused', match: { kind: 'rule', merchant: 'swiggy' }, categoryId: 'cat:food.lunch' }),

@@ -3,7 +3,7 @@ import { lookupBuiltin, normaliseMerchant } from './dictionary';
 import {
   patternMatches,
   ruleMatches,
-  ruleSpecificity,
+  compareRules,
   type CategoriseInput,
   type CategoryReason,
   type PatternMatch,
@@ -53,7 +53,7 @@ export function categorise(input: CategoriseInput, ctx: CategoriserContext): Cat
 
   const rules = active
     .filter((rule): rule is Rule & { match: RuleMatch } => rule.match.kind === 'rule')
-    .sort((a, b) => ruleSpecificity(b.match) - ruleSpecificity(a.match));
+    .sort((a, b) => compareRules(a.match, b.match));
   const rule = rules.find((r) => ruleMatches(r.match, input));
   if (rule) {
     return { categoryId: rule.categoryId, reason: 'rule', ruleId: rule.id, confidence: RULE_CONFIDENCE, autoConfirm: rule.autoConfirm, note: rule.note ?? null };

@@ -303,6 +303,17 @@ export default function Budgets() {
           accessibilityRole="button"
           onPress={() => {
             setSorting(false);
+            router.push('/budget-defaults');
+          }}
+          style={({ pressed }) => [styles.sortOption, styles.sheetDivided, pressed && styles.pressed]}
+        >
+          <Text style={styles.sortOptionText}>Every-month budgets</Text>
+          <Feather name="chevron-right" size={18} color={colors.muted} />
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => {
+            setSorting(false);
             router.push('/categories');
           }}
           style={({ pressed }) => [styles.sortOption, styles.sheetDivided, pressed && styles.pressed]}
@@ -344,7 +355,12 @@ function Overall({ line, outside, month, elapsed }: { line: BudgetLine; outside:
         </View>
         <View style={styles.big}>
           <Text style={[styles.bigAmount, status === 'over' && { color: colors.heroDanger }]}>{rupees(line.spent)}</Text>
-          {budgeted && <Text style={styles.heroMuted}>of {rupees(line.limit!)}</Text>}
+          {budgeted && (
+            // Decision 0062: the total opens every category's every-month budget.
+            <Pressable accessibilityRole="link" accessibilityLabel={`Budget ${rupees(line.limit!)}, see every-month budgets`} hitSlop={8} onPress={() => router.push('/budget-defaults')}>
+              <Text style={[styles.heroMuted, styles.heroLink]}>of {rupees(line.limit!)}</Text>
+            </Pressable>
+          )}
         </View>
         {budgeted && <ProgressBar value={line.spent / line.limit!} status={status} marker={elapsed} onHero />}
         {budgeted && (
@@ -603,6 +619,7 @@ const useStyles = makeStyles((colors) => ({
   big: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
   bigAmount: { fontSize: 32, fontWeight: '700', color: colors.heroText, letterSpacing: -0.5, ...figures },
   heroMuted: { fontSize: 13, color: colors.heroMuted, lineHeight: 19, ...figures },
+  heroLink: { textDecorationLine: 'underline' },
   heroDaily: { fontSize: 13, fontWeight: '600', color: colors.heroText, ...figures },
   pill: { fontSize: 12, fontWeight: '600', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, overflow: 'hidden' },
   pillOk: { color: colors.heroAccent, backgroundColor: colors.heroPill },

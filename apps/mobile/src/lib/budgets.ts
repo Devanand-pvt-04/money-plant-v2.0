@@ -1,6 +1,7 @@
 import { and, eq, gte, inArray, isNull, lt, sql } from 'drizzle-orm';
 import {
   addMonths,
+  averageSpend,
   breakdown,
   budgetPace,
   budgetSettings,
@@ -722,6 +723,95 @@ export async function setBudget(month: MonthKey | null, categoryId: string, limi
     }
   });
   notifyLedgerChange();
+}
+
+/**
+ * Decision 0062: changes an every-month budget, from next month (decision
+ * 0058) or, with `now`, from the month in progress too. Starting now also
+ * replaces any amount this month had of its own, since the user asked for
+ * the new amount this month.
+ */
+export async function setEveryMonthBudget(categoryId: string, limit: Paise | null, now: boolean): Promise<void> {
+  if (!now) return setBudget(null, categoryId, limit);
+  const month = currentMonth();
+  await setBudget(null, categoryId, limit, month);
+  const db = await getDb();
+  const own = db
+    .select()
+    .from(budgets)
+    .where(and(isNull(budgets.deletedAt), eq(budgets.categoryAccountId, categoryId), eq(budgets.month, month)))
+    .all();
+  if (own.length > 0) await setBudget(month, categoryId, null);
+}
+
+/** Decision 0062: one category on the every-month budgets page. */
+export interface EveryMonthRow {
+  category: CategoryNode;
+  /** The top-level category it sits under, for a sub-category. */
+  parent: CategoryNode | null;
+  /** The every-month budget, or null. */
+  amount: Paise | null;
+  /** This month's own amount, when it differs from the every-month one. */
+  thisMonth: Paise | null;
+  /** Average spend a month over the last 3 full months, sub-categories included. */
+  usual: Paise;
+  /** The first month a change applies to unless the user picks "Now" (decision 0058). */
+  changesFrom: MonthKey;
+}
+
+export interface EveryMonthBudgets {
+  month: MonthKey;
+  /** Top-level categories with a budget, each followed by its sub-categories with one. */
+  budgeted: EveryMonthRow[];
+  /** Categories with no budget to set one on: top-level ones, and sub-categories of a category budgeted through them. */
+  unbudgeted: EveryMonthRow[];
+  /** Every-month budgets added up, each part of a category counted once (BUD-1). */
+  total: Paise;
+  /** This month's budgets added up, own amounts in place of every-month ones, before carries. */
+  thisMonthTotal: Paise;
+  /** Categories with their own amount this month. */
+  ownThisMonth: string[];
+}
+
+/** Decision 0062: every category's every-month budget, their total and what each usually spends. */
+export async function everyMonthBudgets(): Promise<EveryMonthBudgets> {
+  const db = await getDb();
+  const month = currentMonth();
+  const { tree, ids, parents } = await spendingTree();
+  const rows = db.select().from(budgets).where(isNull(budgets.deletedAt)).all();
+  const defaults = new Map(rows.filter((r) => r.month === null && r.limitPaise !== null && r.categoryAccountId !== null).map((r) => [r.categoryAccountId!, r]));
+  const settings = budgetSettings(budgetRows(db), month);
+  const totals = await Promise.all([1, 2, 3].map(async (n) => rollUp(await spendByCategory(addMonths(month, -n), ids), parents)));
+  const row = (category: CategoryNode, parent: CategoryNode | null): EveryMonthRow => {
+    const saved = defaults.get(category.id);
+    const amount = saved ? paise(saved.limitPaise!) : null;
+    const limit = settings.get(category.id)?.limit ?? null;
+    return {
+      category,
+      parent,
+      amount,
+      thisMonth: limit !== amount ? limit : null,
+      usual: averageSpend(totals.map((t) => t.get(category.id) ?? paise(0))),
+      changesFrom: saved ? defaultStartsFrom(new Date(saved.createdAt)) : month,
+    };
+  };
+  const budgeted: EveryMonthRow[] = [];
+  const unbudgeted: EveryMonthRow[] = [];
+  for (const top of tree) {
+    const subs = top.children.map((c) => row(c, top));
+    const own = row(top, null);
+    if (own.amount !== null || own.thisMonth !== null) budgeted.push(own);
+    else if (subs.some((s) => s.amount !== null || s.thisMonth !== null)) {
+      budgeted.push(own, ...subs.filter((s) => s.amount !== null || s.thisMonth !== null));
+      unbudgeted.push(...subs.filter((s) => s.amount === null && s.thisMonth === null && !s.category.system));
+    } else if (!top.system) unbudgeted.push(own);
+  }
+  const sum = (limits: Map<string, Paise>) => paise([...countedBudgets(limits, parents).values()].reduce((total, v) => total + v, 0));
+  const spendingOnly = <T,>(entries: [string, T][]) => entries.filter(([id]) => ids.has(id));
+  const total = sum(new Map(spendingOnly([...defaults].map(([id, r]) => [id, paise(r.limitPaise!)]))));
+  const now = new Map(spendingOnly([...settings].flatMap(([id, s]) => (s.limit === null ? [] : [[id, s.limit] as [string, Paise]]))));
+  const ownThisMonth = budgeted.filter((r) => r.thisMonth !== null).map((r) => r.category.name);
+  return { month, budgeted, unbudgeted, total, thisMonthTotal: sum(now), ownThisMonth };
 }
 
 /** First-run budgets: per top-level category, the average of the last 3 full months rounded up to 500 of the home currency. */
