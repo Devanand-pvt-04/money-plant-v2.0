@@ -17,7 +17,8 @@ import { formatAmount, formatDay, formatTime } from '@/components/format';
 import { displayAmount, transactionTitle } from '@/components/transaction-item';
 import { useCategoryChange } from '@/components/use-category-change';
 import { whyLabel } from '@/components/why';
-import { confirmEntry, editEntry } from '@/lib/entries';
+import { confirmEntry, editEntry, notATransfer } from '@/lib/entries';
+import { toError } from '@/lib/errors';
 import { listCategories, type CategoryNode } from '@/lib/categories';
 import { homeCurrency } from '@/lib/home-currency';
 import { deleteTransaction, getTransaction, listAccountBalances, type AccountBalance, type TransactionRow } from '@/lib/ledger';
@@ -331,6 +332,17 @@ export default function TransactionDetail() {
         </ScrollView>
       </Sheet>
       <Sheet visible={more} onClose={() => setMore(false)}>
+        {isTransfer && (
+          <MenuItem
+            icon="git-branch"
+            title="Not a transfer"
+            onPress={() => {
+              setMore(false);
+              // Decision 0063: back to its own payments; this one keeps the money-out side.
+              void notATransfer(tx.id).catch((e) => Alert.alert("Couldn't split it", toError(e).message));
+            }}
+          />
+        )}
         <MenuItem icon="trash-2" title="Remove entry" danger onPress={remove} />
       </Sheet>
     </ScrollView>
