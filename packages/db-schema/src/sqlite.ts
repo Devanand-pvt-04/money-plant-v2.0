@@ -402,6 +402,35 @@ export const sipConfirmations = sqliteTable(
 );
 
 /**
+ * HOME-7 (decision 0064): a debit the user says they didn't make. One row per
+ * entry; the id is derived from the entry's. The entry itself stays in the
+ * ledger with its category; this row tracks getting the money back.
+ */
+export const disputes = sqliteTable(
+  'disputes',
+  {
+    id: text('id').primaryKey(),
+    transactionId: text('transaction_id').notNull(),
+    /** When the user started the rescue (ISO). */
+    reportedAt: text('reported_at').notNull(),
+    /** The steps done, a JSON object of step name to ISO time: {"block": ..., "call1930": ..., "portal": ..., "bank": ...}. */
+    steps: text('steps').notNull().default('{}'),
+    /** The bank's complaint number, and the 1930 call or cybercrime portal acknowledgement number. */
+    bankRef: text('bank_ref'),
+    cyberRef: text('cyber_ref'),
+    state: text('state').$type<DisputeState>().notNull().default('open'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at'),
+    deletedAt: text('deleted_at'),
+    dirty: integer('dirty').notNull().default(1),
+    rev: integer('rev').notNull().default(0),
+  },
+  (table) => [index('disputes_transaction_idx').on(table.transactionId), index('disputes_dirty_idx').on(table.dirty)],
+);
+
+export type DisputeState = 'open' | 'money_back' | 'closed';
+
+/**
  * BUD-7 (decision 0064): a goal ("Goa trip ₹40,000 by March") or a yearly
  * cost ("Car insurance ₹18,000 every August"). Progress is a linked
  * account's balance, or the sum of its set-aside rows.
@@ -657,6 +686,7 @@ export type LocalBudgetCarry = typeof budgetCarries.$inferSelect;
 export type LocalSipConfirmation = typeof sipConfirmations.$inferSelect;
 export type LocalGoal = typeof goals.$inferSelect;
 export type LocalGoalAside = typeof goalAsides.$inferSelect;
+export type LocalDispute = typeof disputes.$inferSelect;
 export type LocalTransaction = typeof transactions.$inferSelect;
 export type LocalPosting = typeof postings.$inferSelect;
 export type LocalSource = typeof sources.$inferSelect;
@@ -1137,6 +1167,23 @@ export const LOCAL_MIGRATIONS: readonly string[] = [
   CREATE INDEX sip_confirmations_dirty_idx ON sip_confirmations (dirty);`,
   // Decision 0057: entries the user said didn't pay a recurring payment.
   `ALTER TABLE recurring ADD COLUMN not_paid_by TEXT NOT NULL DEFAULT '[]';`,
+  // HOME-7 (decision 0064): debits the user didn't make, and getting the money back.
+  `CREATE TABLE disputes (
+    id TEXT PRIMARY KEY NOT NULL,
+    transaction_id TEXT NOT NULL,
+    reported_at TEXT NOT NULL,
+    steps TEXT NOT NULL DEFAULT '{}',
+    bank_ref TEXT,
+    cyber_ref TEXT,
+    state TEXT NOT NULL DEFAULT 'open',
+    created_at TEXT NOT NULL,
+    updated_at TEXT,
+    deleted_at TEXT,
+    dirty INTEGER NOT NULL DEFAULT 1,
+    rev INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX disputes_transaction_idx ON disputes (transaction_id);
+  CREATE INDEX disputes_dirty_idx ON disputes (dirty);`,
   // BUD-7 (decision 0064): goals and yearly costs, and money set aside for them.
   `CREATE TABLE goals (
     id TEXT PRIMARY KEY NOT NULL,

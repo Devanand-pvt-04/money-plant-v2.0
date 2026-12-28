@@ -11,8 +11,10 @@ import type {
   LocalDeposit,
   LocalHolding,
   LocalSipConfirmation,
+  LocalDispute,
   LocalGoal,
   LocalGoalAside,
+  DisputeState,
   HoldingKind,
   LocalRule,
   LocalSharedItem,
@@ -967,6 +969,62 @@ export function fromRemoteSipConfirmation(row: RemoteSipConfirmation): LocalSipC
     accountId: row.account_id,
     navDate: row.nav_date,
     unitsE4: row.units_e4 === null ? null : Number(row.units_e4),
+    createdAt: iso(row.created_at),
+    updatedAt: row.updated_at,
+    deletedAt: row.deleted_at,
+    dirty: 0,
+    rev: 0,
+  };
+}
+
+/** HOME-7 (decision 0064): a row of public.disputes. */
+export interface RemoteDispute {
+  id: string;
+  user_id: string;
+  transaction_id: string;
+  reported_at: string;
+  steps: Record<string, string>;
+  bank_ref: string | null;
+  cyber_ref: string | null;
+  state: DisputeState;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+}
+
+function parseSteps(text: string): Record<string, string> {
+  try {
+    const value = JSON.parse(text) as unknown;
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+    return Object.fromEntries(Object.entries(value).filter((e): e is [string, string] => typeof e[1] === 'string'));
+  } catch {
+    return {};
+  }
+}
+
+export function toRemoteDispute(row: LocalDispute): Omit<RemoteDispute, 'user_id' | 'updated_at'> {
+  return {
+    id: row.id,
+    transaction_id: row.transactionId,
+    reported_at: row.reportedAt,
+    steps: parseSteps(row.steps),
+    bank_ref: row.bankRef,
+    cyber_ref: row.cyberRef,
+    state: row.state,
+    created_at: row.createdAt,
+    deleted_at: row.deletedAt,
+  };
+}
+
+export function fromRemoteDispute(row: RemoteDispute): LocalDispute {
+  return {
+    id: row.id,
+    transactionId: row.transaction_id,
+    reportedAt: iso(row.reported_at),
+    steps: JSON.stringify(row.steps && typeof row.steps === 'object' ? row.steps : {}),
+    bankRef: row.bank_ref,
+    cyberRef: row.cyber_ref,
+    state: row.state === 'money_back' || row.state === 'closed' ? row.state : 'open',
     createdAt: iso(row.created_at),
     updatedAt: row.updated_at,
     deletedAt: row.deleted_at,

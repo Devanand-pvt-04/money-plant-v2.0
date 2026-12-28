@@ -357,8 +357,10 @@ function ReviewRow({
   // Decision 0063: a wrong pairing goes back to its own payments.
   const unpair = () => notATransfer(tx.id).catch((e) => onError(errorText(e)));
   const confirmRemove = () =>
-    Alert.alert('Remove this entry?', 'Use this for messages that were not a real payment.', [
+    Alert.alert('Remove this entry?', 'Use this for messages that were not a real payment. If money left and you didn’t make the payment, get help instead.', [
       { text: 'Cancel', style: 'cancel' },
+      // HOME-7: a debit the user didn't make stays on the books and opens the rescue.
+      ...(legs.length === 1 && legs[0]!.amount < 0 ? [{ text: 'I didn’t make it', onPress: () => router.push(`/rescue/${tx.id}`) }] : []),
       { text: 'Remove', style: 'destructive', onPress: () => void deleteTransaction(tx.id).catch((e) => onError(errorText(e))) },
     ]);
   // A payment to or from a person: what it was with them (IOU-1, SPL-1).

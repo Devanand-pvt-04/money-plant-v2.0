@@ -1,6 +1,6 @@
 import { and, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm';
 import { likeliestCategories, localTime, type PickedEntry } from '@money-plant/categoriser';
-import { dateKey, DEFAULT_CURRENCY } from '@money-plant/core';
+import { dateKey, DEFAULT_CURRENCY, suspectReasonText } from '@money-plant/core';
 import { transactions } from '@money-plant/db-schema';
 import type { IngestResult, LedgerTransaction } from '@money-plant/matcher';
 import { canPostEntryNotifications, postEntryNotification, postEntrySummary, type EntryAnswer } from '../../modules/sms-reader';
@@ -12,7 +12,8 @@ import { entryFeatures, flatten, listCategories, ownedAccountIds, systemIds } fr
 import { getDb } from './db';
 import { confirmEntry, setCategoryForEntries } from './entries';
 import { entryNotifySettings } from './entry-notify-settings';
-import { entryQuestion, type EntryFacts } from './entry-question';
+import { entryQuestion, removedQuestion, wasThisYouQuestion, type EntryFacts } from './entry-question';
+import { answeredMine, suspectFor, takeSuspectSlot } from './suspect';
 import { kvGet, kvSet } from './kv';
 import { countPending, deleteTransaction, getTransaction } from './ledger';
 import { loadTransactions } from './ledger-store';
@@ -152,8 +153,16 @@ export async function notifyCaptured(result: IngestResult | null): Promise<Asked
   const found = await factsOf(result.transactionId);
   if (!found) return null;
   const { facts, tx } = found;
-  if (mode === 'needed' && tx.status !== 'pending') return null;
   if (facts.kind === 'transfer') return null;
+  // HOME-7: a debit that looks odd asks "Was this you?", in either mode, up to three a day.
+  if (facts.direction === 'debit') {
+    const reasons = await suspectFor(facts.id).catch(() => []);
+    if (reasons.length > 0 && (await takeSuspectSlot())) {
+      const question = wasThisYouQuestion(facts, suspectReasonText(reasons));
+      if (postEntryNotification({ entryId: facts.id, ...question, showOnLockScreen: entryNotifySettings().lockScreenAmounts })) return null;
+    }
+  }
+  if (mode === 'needed' && tx.status !== 'pending') return null;
   if (!(await takeDailySlot())) {
     const waiting = await countPending();
     if (waiting > 0) postEntrySummary(`${waiting} ${waiting === 1 ? 'entry' : 'entries'} to check`, 'Open Review to answer them.', widgetUri('/review'));
@@ -191,6 +200,13 @@ export async function answerEntry(entryId: string, answer: EntryAnswer, category
   const row = await getTransaction(entryId);
   if (!row) return;
   if (answer === 'confirm') await confirmEntry(entryId);
-  else if (answer === 'remove') await deleteTransaction(entryId);
-  else if (answer === 'category' && categoryId) await setCategoryForEntries([entryId], categoryId);
+  else if (answer === 'mine') await answeredMine(entryId);
+  else if (answer === 'remove') {
+    const found = await factsOf(entryId);
+    await deleteTransaction(entryId);
+    // HOME-7: in case the money really left, a way to the rescue (which brings the entry back).
+    if (found?.facts.direction === 'debit' && canPostEntryNotifications) {
+      postEntryNotification({ entryId, ...removedQuestion(found.facts), showOnLockScreen: entryNotifySettings().lockScreenAmounts });
+    }
+  } else if (answer === 'category' && categoryId) await setCategoryForEntries([entryId], categoryId);
 }

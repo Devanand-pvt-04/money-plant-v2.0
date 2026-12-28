@@ -5,7 +5,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(75);
+select plan(78);
 
 -- ---- Structure ----
 
@@ -113,6 +113,9 @@ insert into budget_carries (id, month, category_account_id, amount_paise) values
 -- A SIP order she confirmed (decision 0054): the NAV day and units of her entry.
 insert into sip_confirmations (id, transaction_id, account_id, nav_date, units_e4) values
   ('a6000000-0000-4000-8000-000000000018', 'a1000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', current_date, 123410);
+-- A debit she didn't make (decision 0064): her dispute on her entry.
+insert into disputes (id, transaction_id, reported_at, bank_ref) values
+  ('a6000000-0000-4000-8000-000000000019', 'a1000000-0000-4000-8000-000000000001', now(), 'CMP123');
 -- A goal and a set-aside (decision 0064): Goa trip, with this month's 4,000 set aside.
 insert into goals (id, name, kind, target_paise, due_on) values
   ('a6000000-0000-4000-8000-000000000020', 'Goa trip', 'goal', 4000000, current_date + 90);
@@ -206,6 +209,12 @@ select throws_ok(
   $$insert into sip_confirmations (id, transaction_id, account_id, nav_date, units_e4) values
     ('b6000000-0000-4000-8000-000000000018', 'a1000000-0000-4000-8000-000000000001', 'b0000000-0000-4000-8000-000000000016', current_date, 1)$$,
   '42501', null, 'Bala cannot confirm a SIP order on Asha''s entry');
+select is((select count(*)::int from disputes), 0, 'Bala reads none of Asha''s disputes');
+update disputes set bank_ref = 'planted' where id = 'a6000000-0000-4000-8000-000000000019';
+select throws_ok(
+  $$insert into disputes (id, transaction_id, reported_at) values
+    ('b6000000-0000-4000-8000-000000000019', 'a1000000-0000-4000-8000-000000000001', now())$$,
+  '42501', null, 'Bala cannot dispute Asha''s entry');
 select is((select count(*)::int from goals) + (select count(*)::int from goal_asides), 0, 'Bala reads none of Asha''s goals or set-asides');
 update goals set target_paise = 1 where id = 'a6000000-0000-4000-8000-000000000020';
 select throws_ok(
@@ -300,6 +309,7 @@ select is((select sum(amount_paise)::bigint from postings where transaction_id =
 select is((select amount_paise from ious where id = 'a4000000-0000-4000-8000-000000000001'), 50000::bigint, 'Bala could not change the IOU amount');
 select is((select amount_paise from budget_carries where id = 'a6000000-0000-4000-8000-000000000016'), 80000::bigint, 'Bala could not change Asha''s carry');
 select is((select units_e4 from sip_confirmations where id = 'a6000000-0000-4000-8000-000000000018'), 123410::bigint, 'Bala could not change Asha''s SIP confirmation');
+select is((select bank_ref from disputes where id = 'a6000000-0000-4000-8000-000000000019'), 'CMP123', 'Bala could not change Asha''s dispute');
 select is((select target_paise from goals where id = 'a6000000-0000-4000-8000-000000000020'), 4000000::bigint, 'Bala could not change Asha''s goal');
 select isnt((select confirmed_at from ious where id = 'a4000000-0000-4000-8000-000000000001'), null, 'Bala''s confirmation was recorded');
 select is((select count(*)::int from accounts where user_id = 'aaaaaaaa-0000-4000-8000-000000000001'), 3, 'Chitra clearing her data left Asha''s accounts');
