@@ -100,12 +100,24 @@ const BUSINESS_WORDS =
   /\b(?:pvt|private|ltd|limited|llp|inc|corp|co|company|store|stores|mart|shop|foods?|restaurant|cafe|hotel|services?|solutions|technologies|tech|india|bank|pay|payments|recharge|enterprises?|traders?|agency|retail|online|digital|ventures|industries|medical|pharma(?:cy)?|hospital|clinic|petrol|fuel|station|motors|travels?|tours|tickets?|ticketing|insurance|finance|fintech|securities|broking|mutual|fund|electricity|gas|water|broadband|telecom|jio|airtel|vodafone|swiggy|zomato|amazon|flipkart|uber|ola|rapido|netflix|spotify|google|apple|neft|imps|rtgs|upi|salary|interest|transfer|cash)\b/i;
 
 /**
+ * Decision 0063: UPI IDs that only shops get: QR and point-of-sale handles
+ * (paytmqr…, bharatpe…, PhonePe's Q-numbers, gpay-…, paytm-…), payment
+ * gateways (….rzp@, razorpay, cashfree, billdesk, pinelabs) and business
+ * handles (@okbizaxis, @okbizicici, @ptys).
+ */
+const SHOP_VPA = /^(?:paytmqr|bharatpe|q\d{6,}@ybl|gpay-\d|paytm-\d|razorpay|cashfree|billdesk|pinelabs|payu)|\.rzp@|@(?:okbiz\w*|ptys|razorpay|cashfree)$/i;
+
+/** Whether a UPI ID is one only a shop gets. */
+export const isShopVpa = (vpa: string | null): boolean => vpa !== null && SHOP_VPA.test(vpa.trim());
+
+/**
  * Payments to people need the user's input (CAT-4), so they go to review.
  * A phone-number VPA, or a 2 to 4 word name with no business words, counts as a person.
- * A name the built-in merchant dictionary knows ("IRCTC Ticketing") is a business.
+ * A name the built-in merchant dictionary knows ("IRCTC Ticketing") or a shop's UPI ID is a business.
  */
 export function looksLikePerson(parsed: Pick<ParsedTransaction, 'channel' | 'counterparty' | 'vpa'>): boolean {
   if (parsed.channel !== 'upi') return false;
+  if (isShopVpa(parsed.vpa)) return false;
   if (parsed.vpa && /^\d{10}(?:-\d)?@/.test(parsed.vpa)) return true;
   const name = parsed.counterparty;
   if (!name || name.includes('@') || /\d/.test(name)) return false;

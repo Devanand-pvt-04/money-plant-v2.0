@@ -109,6 +109,12 @@ describe('ingestSms', () => {
     expect(store.live()).toHaveLength(2);
   });
 
+  it("asks about a payment to one of the user's people, whatever the name looks like (decision 0063)", async () => {
+    const { store, sms } = setup({ isPerson: (payee) => payee.name === 'SWIGGY' });
+    await sms('VM-HDFCBK', HDFC_SENT('450.00', 'SWIGGY', '629412345678'), '2026-10-21T10:00:00.000Z');
+    expect(store.live()[0]).toMatchObject({ status: 'pending', reviewReason: 'person' });
+  });
+
   it('sends payments to people to review', async () => {
     const { store, sms } = setup();
     await sms('VM-HDFCBK', HDFC_SENT('2000.00', 'RAVI KUMAR', '629412345601'), '2026-10-01T10:00:00.000Z');

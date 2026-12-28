@@ -34,4 +34,12 @@ describe('accounts', () => {
     expect(looksLikePerson({ channel: 'upi', counterparty: 'IRCTC Ticketing', vpa: null })).toBe(false);
     expect(looksLikePerson({ channel: 'upi', counterparty: 'Redbus Tickets', vpa: null })).toBe(false);
   });
+
+  it("treats a shop's UPI ID as a business, whatever the name (decision 0063)", () => {
+    for (const vpa of ['paytmqr281005050101abcd@paytm', 'bharatpe.9000012345@fbpe', 'Q123456789@ybl', 'gpay-11234567890@okbizaxis', 'chaikings.rzp@icici', 'chaikings@okbizicici']) {
+      expect(looksLikePerson({ channel: 'upi', counterparty: 'Chai Kings', vpa })).toBe(false);
+    }
+    expect(looksLikePerson({ channel: 'upi', counterparty: 'Chai Kings', vpa: 'ravi.k@okicici' })).toBe(true);
+    expect(looksLikePerson({ channel: 'upi', counterparty: 'Ravi Kumar', vpa: 'qwerty@ybl' })).toBe(true);
+  });
 });

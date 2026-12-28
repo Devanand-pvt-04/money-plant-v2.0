@@ -6,6 +6,7 @@ import {
   compareRules,
   type CategoriseInput,
   type CategoryReason,
+  type PayeeKind,
   type PatternMatch,
   type Rule,
   type RuleMatch,
@@ -104,9 +105,9 @@ function dictionaryKey(input: CategoriseInput, ctx: CategoriserContext): KnownMe
  * merchant"). Prefers the merchant name; falls back to the UPI ID when the
  * entry has no name. Null when the entry has neither.
  */
-export function ruleFromEntry(entry: { counterparty: string | null; vpa: string | null; direction: 'debit' | 'credit' }): RuleMatch | null {
+export function ruleFromEntry(entry: { counterparty: string | null; vpa: string | null; direction: 'debit' | 'credit'; payeeKind?: PayeeKind }): RuleMatch | null {
   if (entry.counterparty && !entry.counterparty.includes('@')) {
-    return { kind: 'rule', merchant: normaliseMerchant(entry.counterparty), direction: entry.direction };
+    return { kind: 'rule', merchant: normaliseMerchant(entry.counterparty), direction: entry.direction, ...(entry.payeeKind ? { payeeKind: entry.payeeKind } : {}) };
   }
   const vpa = entry.vpa ?? (entry.counterparty?.includes('@') ? entry.counterparty : null);
   return vpa ? { kind: 'rule', vpa: vpa.toLowerCase(), direction: entry.direction } : null;

@@ -94,6 +94,15 @@ describe('categorise (CAT-2 order)', () => {
     expect(categorise({ ...base, counterparty: 'Ravi', vpa: null, payeeKind: 'person' }, { categories, rules: [ravi] })).toMatchObject({ reason: 'rule' });
   });
 
+  it('goes by what the rule was made for, when it says (decision 0063)', () => {
+    // Made from a shop the name check read as a person: still a business rule.
+    const shop = rule({ match: { kind: 'rule', merchant: 'chai kings', payeeKind: 'business' }, categoryId: 'cat:food' });
+    expect(categorise({ ...base, counterparty: 'Chai Kings Velachery', vpa: null, payeeKind: 'person' }, { categories, rules: [shop] })).toMatchObject({ reason: 'rule' });
+    // Made for a person: a longer name is someone else, however it is read.
+    const person = rule({ match: { kind: 'rule', merchant: 'lakshmi', payeeKind: 'person' }, categoryId: 'cat:food' });
+    expect(categorise({ ...base, counterparty: 'Lakshmi Stores', vpa: null, payeeKind: 'business' }, { categories, rules: [person] })?.reason).not.toBe('rule');
+  });
+
   it('prefers the rule with the longer merchant name when both match', () => {
     const short = rule({ id: 'short', match: { kind: 'rule', merchant: 'irctc' }, categoryId: 'cat:transport' });
     const long = rule({ id: 'long', match: { kind: 'rule', merchant: 'irctc ticketing' }, categoryId: 'cat:food' });

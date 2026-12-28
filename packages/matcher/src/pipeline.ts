@@ -47,6 +47,18 @@ export interface PipelineContext {
    * own UPI IDs or accounts). Such a payment is never asked about as a person.
    */
   isSelf?: (payee: { vpa: string | null; name: string | null }) => boolean;
+  /**
+   * Decision 0063: whether the other side is one of the user's people, by a
+   * UPI ID, number or payee name the user linked to them. Such a payment is
+   * asked about as a person, whatever its name looks like.
+   */
+  isPerson?: (payee: { vpa: string | null; name: string | null }) => boolean;
+}
+
+/** Whether a payment's other side is a person: never the user themselves; one of their people, or a name that reads as one. */
+function isPersonPayee(ctx: PipelineContext, payee: { vpa: string | null; name: string | null }, channel: ParsedTransaction['channel']): boolean {
+  if (ctx.isSelf?.(payee)) return false;
+  return Boolean(ctx.isPerson?.(payee)) || looksLikePerson({ channel, counterparty: payee.name, vpa: payee.vpa });
 }
 
 export interface SmsCapture {
@@ -222,7 +234,7 @@ export async function ingestSms(ctx: PipelineContext, capture: SmsCapture): Prom
       await store.saveTransaction(transaction);
       result = { outcome: 'created', transactionId: transaction.id };
     } else {
-      const person = !ctx.isSelf?.({ vpa: parsed.vpa, name: transaction.counterparty }) && looksLikePerson({ channel: parsed.channel, counterparty: transaction.counterparty, vpa: parsed.vpa });
+      const person = isPersonPayee(ctx, { vpa: parsed.vpa, name: transaction.counterparty }, parsed.channel);
       const decision = await ctx.categorise?.({
         direction: parsed.direction,
         amount: parsed.amount,
@@ -426,7 +438,7 @@ export async function ingestStatementRow(ctx: PipelineContext, capture: Statemen
     await store.saveTransaction(transaction);
     return { outcome: 'created', transactionId: transaction.id };
   }
-  const person = !ctx.isSelf?.({ vpa: parsed.vpa, name: parsed.counterparty }) && looksLikePerson({ channel: parsed.channel, counterparty: parsed.counterparty, vpa: parsed.vpa });
+  const person = isPersonPayee(ctx, { vpa: parsed.vpa, name: parsed.counterparty }, parsed.channel);
   const decision = await ctx.categorise?.({
     direction: parsed.direction,
     amount: parsed.amount,
@@ -550,7 +562,7 @@ async function recategorise(ctx: PipelineContext, tx: LedgerTransaction, account
   const own = tx.postings[0]!;
   if (!OWNED.has(accountsById.get(own.accountId)?.type ?? 'category')) return;
   const { vpa, channel } = sourcePayee(tx);
-  const person = !ctx.isSelf?.({ vpa, name: tx.counterparty }) && looksLikePerson({ channel: channel ?? 'upi', counterparty: tx.counterparty, vpa });
+  const person = isPersonPayee(ctx, { vpa, name: tx.counterparty }, channel ?? 'upi');
   const decision = await ctx.categorise({
     direction: own.amount < 0 ? 'debit' : 'credit',
     amount: Math.abs(own.amount) as Paise,
