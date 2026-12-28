@@ -166,7 +166,7 @@ The app never moves money. It hands the payment to the user's own UPI app and lo
 | ID | Requirement | Priority |
 | --- | --- | --- |
 | PAY-1 | Pay first, details after: scan a UPI QR in a square viewfinder (with torch and scan from gallery) or type a UPI ID, enter the amount and an optional note on one screen, then open the UPI app through Android's own app chooser. After the payment, a sheet suggests the category and offers a split; skipping leaves the entry in Review | Should |
-| PAY-2 | Log the hand-off as an entry with an app payment source. Confirm it from the UPI app's response, or ask the user when there is none. A later bank SMS merges into it | Should |
+| PAY-2 | Log the hand-off as an entry with an app payment source. Confirm it from the UPI app's response, or ask the user when there is none. A later bank SMS merges into it. Until it is known to have gone through, it isn't counted in budgets or Activity's totals (decision 0063) | Should |
 
 ### Home, navigation and activity
 

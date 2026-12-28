@@ -120,6 +120,8 @@ function flows(rows: readonly TransactionRow[], data: Pick<Loaded, 'homes' | 'no
   for (const row of rows) {
     const { kind, id } = row.tx;
     if (kind !== 'income' && kind !== 'expense') continue;
+    // Not counted until it's known the payment went through (decision 0063).
+    if (row.tx.reviewReason === 'payment_unconfirmed') continue;
     if (row.category && data.notSpending.has(row.category.id)) continue;
     const home = data.homes.get(id) ?? null;
     if (home === null) {

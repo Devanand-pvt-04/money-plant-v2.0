@@ -85,7 +85,8 @@ async function spendByCategory(month: MonthKey, spending: ReadonlySet<string>, m
     .select({ accountId: postings.accountId, amount: postings.amountPaise, currency: postings.currency, occurredAt: transactions.occurredAt })
     .from(postings)
     .innerJoin(transactions, eq(transactions.id, postings.transactionId))
-    .where(and(isNull(transactions.deletedAt), gte(transactions.occurredAt, start), lt(transactions.occurredAt, end)))
+    // A UPI payment nobody knows went through isn't spent yet (decision 0063).
+    .where(and(isNull(transactions.deletedAt), gte(transactions.occurredAt, start), lt(transactions.occurredAt, end), sql`coalesce(${transactions.reviewReason}, '') <> 'payment_unconfirmed'`))
     .all()
     .filter((row) => spending.has(row.accountId));
   const converter = await homeConverter(rows);
