@@ -103,6 +103,46 @@ export function nextIncomeDay(today: DateKey, day: number): DateKey {
   return addMonthsToDate(today, 1);
 }
 
+/** The date on `day` of the month `add` months from `today`'s (the month's last day when shorter). */
+function onDay(today: DateKey, day: number, add: number): DateKey {
+  const start = startOfDate(today);
+  const year = start.getFullYear();
+  const month = start.getMonth() + add;
+  const last = new Date(year, month + 1, 0).getDate();
+  const on = new Date(year, month, Math.min(day, last));
+  return `${on.getFullYear()}-${String(on.getMonth() + 1).padStart(2, '0')}-${String(on.getDate()).padStart(2, '0')}`;
+}
+
+export interface IncomeDue {
+  /** The day the forecast runs to. */
+  date: DateKey;
+  /** The usual day has passed and the income hasn't come yet. */
+  late: boolean;
+}
+
+/**
+ * HOME-6 (decision 0063): when the next income arrives. A salary paid a few
+ * days early already sits in the balance, so the forecast runs to the
+ * income after it; one that is a few days late is still to come, so the
+ * forecast runs to the end of its usual spread instead of a whole month.
+ * Without a usual amount there is nothing to recognise it by, and the
+ * calendar day is used as before.
+ */
+export function incomeDue(today: DateKey, day: number, amount: Paise | null, credits: readonly IncomeCredit[]): IncomeDue {
+  const next = nextIncomeDay(today, day);
+  if (amount === null || amount <= 0) return { date: next, late: false };
+  const looksLike = (from: DateKey, to: DateKey) => credits.some((c) => c.date >= from && c.date <= to && c.amount >= amount * (1 - INCOME_AMOUNT_SPREAD));
+  const previous = onDay(next, day, -1);
+  const pastDue = daysBetween(previous, today);
+  if (pastDue >= 0 && pastDue <= INCOME_DAY_SPREAD && !looksLike(addDays(previous, -INCOME_DAY_SPREAD), today)) {
+    const end = addDays(previous, INCOME_DAY_SPREAD);
+    return { date: end > today ? end : addDays(today, 1), late: true };
+  }
+  // Paid early: the next income is already in, so count to the one after it.
+  if (daysBetween(today, next) <= INCOME_DAY_SPREAD && looksLike(addDays(next, -INCOME_DAY_SPREAD), today)) return { date: onDay(next, day, 1), late: false };
+  return { date: next, late: false };
+}
+
 /** The first day of the month after `today`'s. */
 export function nextMonthStart(today: DateKey): DateKey {
   const start = startOfDate(today);
