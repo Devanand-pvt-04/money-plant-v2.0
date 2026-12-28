@@ -401,6 +401,60 @@ export const sipConfirmations = sqliteTable(
   (table) => [index('sip_confirmations_account_idx').on(table.accountId), index('sip_confirmations_dirty_idx').on(table.dirty)],
 );
 
+/**
+ * BUD-7 (decision 0064): a goal ("Goa trip ₹40,000 by March") or a yearly
+ * cost ("Car insurance ₹18,000 every August"). Progress is a linked
+ * account's balance, or the sum of its set-aside rows.
+ */
+export const goals = sqliteTable(
+  'goals',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    kind: text('kind').$type<'goal' | 'yearly'>().notNull(),
+    /** Minor units of `currency`. */
+    targetPaise: integer('target_paise').notNull(),
+    currency: text('currency').notNull().default('INR'),
+    /** A goal's date, "2027-03-15". */
+    dueOn: text('due_on'),
+    /** A yearly cost's month (1 to 12) and day. */
+    dueMonth: integer('due_month'),
+    dueDay: integer('due_day'),
+    /** The account its money sits in, when linked; null when set-asides track it. */
+    accountId: text('account_id'),
+    paused: integer('paused').notNull().default(0),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at'),
+    deletedAt: text('deleted_at'),
+    dirty: integer('dirty').notNull().default(1),
+    rev: integer('rev').notNull().default(0),
+  },
+  (table) => [index('goals_dirty_idx').on(table.dirty)],
+);
+
+/**
+ * BUD-7: money set aside for a goal in a month, a label only (nothing moves).
+ * A month's plan row has an id derived from the goal and month; a negative
+ * row records money used ("Paid the car insurance").
+ */
+export const goalAsides = sqliteTable(
+  'goal_asides',
+  {
+    id: text('id').primaryKey(),
+    goalId: text('goal_id').notNull(),
+    /** First day of the month, "2026-12-01". */
+    month: text('month').notNull(),
+    /** Minor units of the goal's currency; negative for money used. */
+    amountPaise: integer('amount_paise').notNull(),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at'),
+    deletedAt: text('deleted_at'),
+    dirty: integer('dirty').notNull().default(1),
+    rev: integer('rev').notNull().default(0),
+  },
+  (table) => [index('goal_asides_goal_idx').on(table.goalId), index('goal_asides_dirty_idx').on(table.dirty)],
+);
+
 /** Local only, never synced: the latest AMFI NAV per scheme code, fetched once a day. */
 export const navs = sqliteTable('navs', {
   amfiCode: text('amfi_code').primaryKey(),
@@ -601,6 +655,8 @@ export type LocalRule = typeof rules.$inferSelect;
 export type LocalBudget = typeof budgets.$inferSelect;
 export type LocalBudgetCarry = typeof budgetCarries.$inferSelect;
 export type LocalSipConfirmation = typeof sipConfirmations.$inferSelect;
+export type LocalGoal = typeof goals.$inferSelect;
+export type LocalGoalAside = typeof goalAsides.$inferSelect;
 export type LocalTransaction = typeof transactions.$inferSelect;
 export type LocalPosting = typeof postings.$inferSelect;
 export type LocalSource = typeof sources.$inferSelect;
@@ -1081,4 +1137,36 @@ export const LOCAL_MIGRATIONS: readonly string[] = [
   CREATE INDEX sip_confirmations_dirty_idx ON sip_confirmations (dirty);`,
   // Decision 0057: entries the user said didn't pay a recurring payment.
   `ALTER TABLE recurring ADD COLUMN not_paid_by TEXT NOT NULL DEFAULT '[]';`,
+  // BUD-7 (decision 0064): goals and yearly costs, and money set aside for them.
+  `CREATE TABLE goals (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    target_paise INTEGER NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'INR',
+    due_on TEXT,
+    due_month INTEGER,
+    due_day INTEGER,
+    account_id TEXT,
+    paused INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT,
+    deleted_at TEXT,
+    dirty INTEGER NOT NULL DEFAULT 1,
+    rev INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX goals_dirty_idx ON goals (dirty);
+  CREATE TABLE goal_asides (
+    id TEXT PRIMARY KEY NOT NULL,
+    goal_id TEXT NOT NULL,
+    month TEXT NOT NULL,
+    amount_paise INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT,
+    deleted_at TEXT,
+    dirty INTEGER NOT NULL DEFAULT 1,
+    rev INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX goal_asides_goal_idx ON goal_asides (goal_id);
+  CREATE INDEX goal_asides_dirty_idx ON goal_asides (dirty);`,
 ];

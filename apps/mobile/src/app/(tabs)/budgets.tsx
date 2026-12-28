@@ -314,6 +314,17 @@ export default function Budgets() {
           accessibilityRole="button"
           onPress={() => {
             setSorting(false);
+            router.push('/goals');
+          }}
+          style={({ pressed }) => [styles.sortOption, styles.sheetDivided, pressed && styles.pressed]}
+        >
+          <Text style={styles.sortOptionText}>Goals and yearly costs</Text>
+          <Feather name="chevron-right" size={18} color={colors.muted} />
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => {
+            setSorting(false);
             router.push('/categories');
           }}
           style={({ pressed }) => [styles.sortOption, styles.sheetDivided, pressed && styles.pressed]}

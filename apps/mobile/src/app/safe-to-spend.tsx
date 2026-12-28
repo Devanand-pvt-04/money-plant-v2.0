@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { Text, TextInput } from '@/components/text';
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
 import { isDateKey, parseMoney, paise, type DateKey, type Forecast } from '@money-plant/core';
 import { DateField } from '@/components/date-field';
@@ -92,7 +92,8 @@ export default function SafeToSpendScreen() {
       <View style={styles.section}>
         <SectionTitle>How it's worked out</SectionTitle>
         <Card>
-          <Line label={`Money now in ${safe.accounts.length === 1 ? safe.accounts[0]!.account.name : `${safe.accounts.length} accounts`}`} value={formatSummary(safe.input.start)} first />
+          <Line label={`Money now in ${safe.accounts.length === 1 ? safe.accounts[0]!.account.name : `${safe.accounts.length} accounts`}`} value={formatSummary(safe.input.start + safe.setAside)} first />
+          {safe.setAside > 0 && <Line label="Set aside for goals" value={`− ${formatSummary(safe.setAside)}`} />}
           {f.days.flatMap((d) => d.items).map((item, i) => (
             <Line
               key={`${item.title}-${i}`}
@@ -119,6 +120,7 @@ export default function SafeToSpendScreen() {
         <Card>
           <LinkRow icon="calendar" title="Income day" meta={incomeSummary(safe, settings)} first onPress={() => setSheet('income')} />
           <LinkRow icon="credit-card" title="Money to spend from" meta={spendingSummary(balances, settings.accounts)} onPress={() => setSheet('accounts')} />
+          <LinkRow icon="target" title="Goals and yearly costs" meta="Set money aside for them on payday" onPress={() => router.push('/goals')} />
         </Card>
       </View>
 

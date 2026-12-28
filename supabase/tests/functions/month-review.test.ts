@@ -128,3 +128,11 @@ describe('the month review job', () => {
     expect(parseFacts(old).currency).toBe('INR');
   });
 });
+
+describe('goals in the write-up (BUD-7, decision 0064)', () => {
+  it('lets an idea quote a goal’s monthly set-aside, and still drops made-up figures', () => {
+    const facts = { ...SAMPLE_FACTS, goals: [{ name: 'Goa trip', target: 40_000, saved: 10_000, behind: 4_000, monthly: 7_500, due: '2027-03-15' }] };
+    const tryNext = ['Setting aside ₹7,500 a month gets Goa trip back on track by March.', 'Set aside ₹12,345 for Goa.'];
+    expect(checkReview({ ...good, tryNext }, facts).tryNext).toEqual([tryNext[0]]);
+  });
+});

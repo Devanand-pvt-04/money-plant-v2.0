@@ -7,6 +7,10 @@ import {
   fromRemoteHolding,
   toRemoteHolding,
   toRemoteSipConfirmation,
+  toRemoteGoal,
+  fromRemoteGoal,
+  toRemoteGoalAside,
+  fromRemoteGoalAside,
   fromRemoteSipConfirmation,
   toRemoteDeposit,
   toRemoteRecurring,
@@ -435,5 +439,20 @@ describe('SIP confirmation mapping (decision 0054)', () => {
     const back = fromRemoteSipConfirmation({ ...remote, user_id: 'u', updated_at: '2026-12-16T10:00:01+00:00', units_e4: '123410' as unknown as number, created_at: '2026-12-16T10:00:00+00:00' });
     expect(back).toEqual({ ...local, updatedAt: '2026-12-16T10:00:01+00:00', dirty: 0, rev: 0 });
     expect(fromRemoteSipConfirmation({ ...remote, units_e4: null, user_id: 'u', updated_at: 'x' }).unitsE4).toBeNull();
+  });
+});
+
+describe('goal mapping (BUD-7, decision 0064)', () => {
+  it('round-trips a yearly cost and a set-aside', () => {
+    const goal = {
+      id: 'g-1', name: 'Car insurance', kind: 'yearly' as const, targetPaise: 1_800_000, currency: 'INR', dueOn: null, dueMonth: 8, dueDay: 10,
+      accountId: null, paused: 0, createdAt: '2026-12-28T10:00:00.000Z', updatedAt: null, deletedAt: null, dirty: 1, rev: 1,
+    };
+    const remote = toRemoteGoal(goal);
+    expect(remote).toMatchObject({ kind: 'yearly', target_paise: 1_800_000, due_month: 8, paused: false });
+    expect(fromRemoteGoal({ ...remote, user_id: 'u', updated_at: 'x', target_paise: '1800000' as unknown as number })).toEqual({ ...goal, updatedAt: 'x', dirty: 0, rev: 0 });
+    const aside = { id: 'a-1', goalId: 'g-1', month: '2026-12-01', amountPaise: -150_000, createdAt: '2026-12-28T10:00:00.000Z', updatedAt: null, deletedAt: null, dirty: 1, rev: 1 };
+    const back = fromRemoteGoalAside({ ...toRemoteGoalAside(aside), user_id: 'u', updated_at: 'x' });
+    expect(back).toEqual({ ...aside, updatedAt: 'x', dirty: 0, rev: 0 });
   });
 });

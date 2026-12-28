@@ -2,6 +2,7 @@ import * as Crypto from 'expo-crypto';
 import { wholeUnits, type CurrencyCode, type MonthKey, type MonthReviewFacts, type MonthReviewWriteUp, type Paise } from '@money-plant/core';
 import { formatMonth } from '@/components/format';
 import { aiEnabled } from './ai-settings';
+import { goalFacts } from './goals';
 import { currentMonth } from './budgets';
 import { homeCurrency } from './home-currency';
 import { kvGet, kvSet } from './kv';
@@ -50,7 +51,7 @@ function localDate(iso: string): string {
  * units of the home currency, which budgets and the review are kept in
  * (decision 0017). Display figures only; nothing is written back.
  */
-export function reviewFacts(review: MonthReview, currency: CurrencyCode): MonthReviewFacts {
+export function reviewFacts(review: MonthReview, currency: CurrencyCode, goals: MonthReviewFacts['goals'] = undefined): MonthReviewFacts {
   const whole = (amount: Paise) => wholeUnits(amount, currency);
   const h = review.habits;
   return {
@@ -108,6 +109,7 @@ export function reviewFacts(review: MonthReview, currency: CurrencyCode): MonthR
         .sort((a, b) => Math.abs(b.change) - Math.abs(a.change))
         .slice(0, VS_USUAL),
     },
+    ...(goals && goals.length > 0 ? { goals } : {}),
   };
 }
 
@@ -163,7 +165,7 @@ export async function aiReviewFor(review: MonthReview): Promise<AiReview> {
   if (empty || !(await aiEnabled())) return { status: 'off' };
   // Decision 0043: this month only once the user has closed it early with "I'm done".
   if (month >= currentMonth() && !(month === currentMonth() && (await closedAt(month)))) return { status: 'off' };
-  const facts = JSON.stringify(reviewFacts(review, homeCurrency()));
+  const facts = JSON.stringify(reviewFacts(review, homeCurrency(), await goalFacts(month, homeCurrency())));
   const stored = await readStored(month);
   if (!stored) return queue(month, facts);
 

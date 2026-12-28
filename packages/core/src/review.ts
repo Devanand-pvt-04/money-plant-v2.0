@@ -349,6 +349,12 @@ export interface MonthReviewFacts {
     /** Top-level categories that moved most against their usual. */
     vsUsual: { category: string; spent: number; usual: number; change: number; percent: number }[];
   };
+  /**
+   * BUD-7 (decision 0064): goals and yearly costs, in whole units of `currency`:
+   * what is saved, how far behind an even path, and the monthly set-aside that
+   * gets it back on track. Missing from phones before it.
+   */
+  goals?: { name: string; target: number; saved: number; behind: number; monthly: number; due: string }[];
 }
 
 /** The AI's write-up for a month review: checked by the worker against the facts it was given. */

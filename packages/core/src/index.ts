@@ -23,3 +23,4 @@ export * from './quick-line';
 export * from './ask';
 export * from './forecast';
 export * from './leaks';
+export * from './goals';
