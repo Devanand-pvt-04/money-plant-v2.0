@@ -154,6 +154,8 @@ function flows(rows: readonly TransactionRow[], data: Pick<Loaded, 'counts'>) {
   let moneyOut = 0;
   let unpriced = 0;
   for (const row of rows) {
+    // Not counted until it's known the payment went through (decision 0063).
+    if (row.tx.reviewReason === 'payment_unconfirmed') continue;
     const counted = data.counts.get(row.tx.id);
     if (!counted) continue;
     if (counted.out === null || counted.in === null) {

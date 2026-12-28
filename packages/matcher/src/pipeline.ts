@@ -1,7 +1,7 @@
 import { validatePostings, type AccountType, type Paise } from '@money-plant/core';
 import type { CategoryDecision, PayeeKind } from '@money-plant/categoriser';
 import type { CardBill, Direction, ParsedNotification, ParsedStatementRow, ParsedTransaction } from '@money-plant/parser';
-import { digitsMatch, looksLikePerson, resolveAccount } from './accounts';
+import { digitsMatch, looksLikePerson, resolveAccount, sourcePayee } from './accounts';
 import { findRefunded, REFUND_WINDOW_DAYS } from './refunds';
 import type {
   LedgerAccount,
@@ -47,6 +47,18 @@ export interface PipelineContext {
    * own UPI IDs or accounts). Such a payment is never asked about as a person.
    */
   isSelf?: (payee: { vpa: string | null; name: string | null }) => boolean;
+  /**
+   * Decision 0063: whether the other side is one of the user's people, by a
+   * UPI ID, number or payee name the user linked to them. Such a payment is
+   * asked about as a person, whatever its name looks like.
+   */
+  isPerson?: (payee: { vpa: string | null; name: string | null }) => boolean;
+}
+
+/** Whether a payment's other side is a person: never the user themselves; one of their people, or a name that reads as one. */
+function isPersonPayee(ctx: PipelineContext, payee: { vpa: string | null; name: string | null }, channel: ParsedTransaction['channel']): boolean {
+  if (ctx.isSelf?.(payee)) return false;
+  return Boolean(ctx.isPerson?.(payee)) || looksLikePerson({ channel, counterparty: payee.name, vpa: payee.vpa });
 }
 
 export interface SmsCapture {
@@ -125,7 +137,7 @@ export async function ingestSms(ctx: PipelineContext, capture: SmsCapture): Prom
   const duplicate =
     findDuplicate(recent, { accountId: account.id, amount, at, reference: parsed.reference, sender: capture.sender }) ??
     findPaidCardLeg(recent, { account, amount, at });
-  const transfer = duplicate ? null : findTransferLeg(recent, accountsById, { account, amount, at, reference: parsed.reference });
+  const transfer = duplicate ? null : findTransferLeg(recent, accountsById, { account, amount, at, reference: parsed.reference, currency: parsed.currency ?? null });
   // Decision 0023: a debit that pays a credit card bill goes to that card.
   const card = parsed.direction === 'debit' ? paidCard(accounts, account, parsed.cardBill) : null;
 
@@ -139,6 +151,8 @@ export async function ingestSms(ctx: PipelineContext, capture: SmsCapture): Prom
       // The card's own SMS confirms a bill payment the bank's debit was sent to (decision 0023).
       ...(duplicate.kind === 'transfer' && duplicate.reviewReason === 'possible_transfer' && account.type === 'credit_card' ? { reviewReason: null, status: 'confirmed' as const } : {}),
     });
+    // Decision 0063: a payee name this message brought lets the rules file it, as a notification's does.
+    if (merged.counterparty !== duplicate.counterparty) await recategorise(ctx, merged, accountsById);
     await store.saveTransaction((card && toCardPayment(merged, accountsById, card)) || merged);
     result = { outcome: 'attached', transactionId: duplicate.id };
   } else if (handOff) {
@@ -220,7 +234,7 @@ export async function ingestSms(ctx: PipelineContext, capture: SmsCapture): Prom
       await store.saveTransaction(transaction);
       result = { outcome: 'created', transactionId: transaction.id };
     } else {
-      const person = !ctx.isSelf?.({ vpa: parsed.vpa, name: transaction.counterparty }) && looksLikePerson({ channel: parsed.channel, counterparty: transaction.counterparty, vpa: parsed.vpa });
+      const person = isPersonPayee(ctx, { vpa: parsed.vpa, name: transaction.counterparty }, parsed.channel);
       const decision = await ctx.categorise?.({
         direction: parsed.direction,
         amount: parsed.amount,
@@ -340,6 +354,7 @@ export async function ingestStatementRow(ctx: PipelineContext, capture: Statemen
   if (duplicate) {
     claimed.add(duplicate.id);
     const merged = withExtraSource(duplicate, source, { counterparty: duplicate.counterparty ?? parsed.counterparty });
+    if (merged.counterparty !== duplicate.counterparty) await recategorise(ctx, merged, accountsById);
     await store.saveTransaction((card && toCardPayment(merged, accountsById, card)) || merged);
     return { outcome: 'attached', transactionId: duplicate.id };
   }
@@ -413,7 +428,17 @@ export async function ingestStatementRow(ctx: PipelineContext, capture: Statemen
     ],
     sources: [source],
   };
-  const person = !ctx.isSelf?.({ vpa: parsed.vpa, name: parsed.counterparty }) && looksLikePerson({ channel: parsed.channel, counterparty: parsed.counterparty, vpa: parsed.vpa });
+  // LED-5 (decision 0063): a refund on a statement takes the category of the payment it gives money back for, as one from SMS does.
+  const refunded = parsed.refund ? await refundedPayment(store, account.id, parsed.amount, transaction) : null;
+  if (refunded) {
+    transaction.postings[1]!.accountId = refunded.categoryId;
+    transaction.categoryReason = 'refund';
+    transaction.categoryRuleId = refunded.tx.id;
+    transaction.counterparty ??= refunded.tx.counterparty;
+    await store.saveTransaction(transaction);
+    return { outcome: 'created', transactionId: transaction.id };
+  }
+  const person = isPersonPayee(ctx, { vpa: parsed.vpa, name: parsed.counterparty }, parsed.channel);
   const decision = await ctx.categorise?.({
     direction: parsed.direction,
     amount: parsed.amount,
@@ -536,9 +561,8 @@ async function recategorise(ctx: PipelineContext, tx: LedgerTransaction, account
   if ((tx.kind !== 'expense' && tx.kind !== 'income') || tx.postings.length !== 2) return;
   const own = tx.postings[0]!;
   if (!OWNED.has(accountsById.get(own.accountId)?.type ?? 'category')) return;
-  const sms = tx.sources.find((s) => s.kind === 'sms')?.parsedFields as Partial<ParsedTransaction> | undefined;
-  const vpa = sms?.vpa ?? null;
-  const person = !ctx.isSelf?.({ vpa, name: tx.counterparty }) && looksLikePerson({ channel: sms?.channel ?? 'upi', counterparty: tx.counterparty, vpa });
+  const { vpa, channel } = sourcePayee(tx);
+  const person = isPersonPayee(ctx, { vpa, name: tx.counterparty }, channel ?? 'upi');
   const decision = await ctx.categorise({
     direction: own.amount < 0 ? 'debit' : 'credit',
     amount: Math.abs(own.amount) as Paise,
@@ -642,7 +666,7 @@ function findAppPayment(
 function findTransferLeg(
   recent: readonly LedgerTransaction[],
   accountsById: ReadonlyMap<string, LedgerAccount>,
-  c: { account: LedgerAccount; amount: Paise; at: number; reference: string | null },
+  c: { account: LedgerAccount; amount: Paise; at: number; reference: string | null; currency?: string | null },
 ): { transaction: LedgerTransaction; refsMatch: boolean } | null {
   const candidates: { transaction: LedgerTransaction; refsMatch: boolean }[] = [];
   for (const tx of recent) {
@@ -655,6 +679,8 @@ function findTransferLeg(
     if (owned.length !== 1 || tx.postings.length !== 2) continue;
     const leg = owned[0]!;
     if (leg.accountId === c.account.id || leg.amount !== -c.amount) continue;
+    // The same number in two currencies is not the same money (decision 0063). INR when left out.
+    if (c.currency && (leg.currency ?? 'INR') !== c.currency) continue;
     const legAccount = accountsById.get(leg.accountId)!;
     const window = legAccount.type === 'credit_card' || c.account.type === 'credit_card' ? CARD_PAYMENT_WINDOW : TRANSFER_WINDOW;
     if (Math.abs(Date.parse(tx.occurredAt) - c.at) > window) continue;

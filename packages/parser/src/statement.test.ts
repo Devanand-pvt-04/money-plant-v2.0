@@ -24,3 +24,13 @@ for (const bank of readdirSync(root, { withFileTypes: true }).filter((entry) => 
     });
   }
 }
+
+describe('statement refunds (LED-5, decision 0063)', () => {
+  it('marks a credit the remarks call a refund or reversal', () => {
+    const row = (lines: string[], credit: string | null, debit: string | null = null): StatementRowInput => ({ date: '2026-10-25', lines, debit, credit, balance: null });
+    expect(parseStatementRow('hdfc', row(['UPI/REFUND/629412345678/SWIGGY/YBL'], '450.00'))).toMatchObject({ direction: 'credit', refund: true });
+    expect(parseStatementRow('hdfc', row(['Reversal of POS txn AMAZON'], '450.00'))).toMatchObject({ refund: true });
+    expect(parseStatementRow('hdfc', row(['UPI/629412345678/RAVI KUMAR'], '450.00'))?.refund).toBeUndefined();
+    expect(parseStatementRow('hdfc', row(['UPI/REFUND/629412345678/SWIGGY'], null, '450.00'))?.refund).toBeUndefined();
+  });
+});

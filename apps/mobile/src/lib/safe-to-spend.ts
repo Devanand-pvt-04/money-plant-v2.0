@@ -12,6 +12,7 @@ import {
   detectIncome,
   monthElapsed,
   monthOf,
+  incomeDue,
   nextIncomeDay,
   nextMonthStart,
   nextStatementDate,
@@ -34,7 +35,7 @@ import { homeCurrency } from './home-currency';
 import { homeConverter } from './home-money';
 import { listAccountBalances, type AccountBalance } from './ledger';
 import { listRecurring } from './recurring';
-import { currentMonth, monthOverview, spendingInMonth } from './budgets';
+import { currentMonth, monthOverview, spendingCategoryIds, spendingInMonth } from './budgets';
 import { safeSettings, type SafeSettings } from './safe-settings';
 
 /**
@@ -56,7 +57,7 @@ export interface SafeToSpend {
   today: DateKey;
   until: DateKey;
   /** Where the income day came from. */
-  income: { from: 'set' | 'detected' | 'month-end'; guess: IncomeGuess | null; amount: Paise | null };
+  income: { from: 'set' | 'detected' | 'month-end'; guess: IncomeGuess | null; amount: Paise | null; late: boolean };
   /** The spending accounts counted, and their money now. */
   accounts: AccountBalance[];
   /** Accounts left out because no rate is known yet for their currency. */
@@ -106,7 +107,13 @@ const MONTHLY_FACTOR: Record<string, number> = { weekly: 52 / 12, monthly: 1, qu
 export async function loadSafeToSpend(settings: SafeSettings = safeSettings()): Promise<SafeToSpend> {
   const today = dateKey(new Date());
   const currency = homeCurrency();
-  const [balances, recurring, overview, cards] = await Promise.all([listAccountBalances(), listRecurring(), monthOverview(currentMonth()), cardBillsDue(today).catch(() => [])]);
+  const [balances, recurring, overview, cards, spendingIds0] = await Promise.all([
+    listAccountBalances(),
+    listRecurring(),
+    monthOverview(currentMonth()),
+    cardBillsDue(today).catch(() => []),
+    spendingCategoryIds(),
+  ]);
 
   const chosen = settings.accounts ? new Set(settings.accounts) : null;
   const spending = balances.filter((b) => (chosen ? chosen.has(b.account.id) : isDefaultSpending(b)) && !b.liability);
@@ -116,11 +123,14 @@ export async function loadSafeToSpend(settings: SafeSettings = safeSettings()): 
   const estimate = counted.some((b) => b.account.currency !== currency);
 
   // The next income day: the user's own, else a detected salary, else month end.
-  const guess = detectIncome(await recentCredits(spending.map((b) => b.account.id), today), today);
+  const credits = await recentCredits(spending.map((b) => b.account.id), today);
+  const guess = detectIncome(credits, today);
   const monthEnd = nextMonthStart(today);
   const day = settings.irregular ? null : (settings.day ?? guess?.day ?? null);
-  const until = day === null ? monthEnd : nextIncomeDay(today, day);
   const incomeAmount = settings.irregular ? null : settings.amount !== null ? paise(settings.amount) : settings.day === null || settings.day === guess?.day ? (guess?.amount ?? null) : null;
+  // Decision 0063: a salary a few days late is still to come; one paid early is already in.
+  const due = day === null ? { date: monthEnd, late: false } : incomeDue(today, day, incomeAmount, credits);
+  const until = due.date;
   const from: SafeToSpend['income']['from'] = settings.irregular || day === null ? 'month-end' : settings.day !== null ? 'set' : 'detected';
 
   // Bills: recurring payments paid from spending money (a card's land on its bill), and card bills.
@@ -129,6 +139,7 @@ export async function loadSafeToSpend(settings: SafeSettings = safeSettings()): 
   const spendingIds = new Set(spending.map((b) => b.account.id));
   const budgeted = new Set(overview.lines.filter((l) => l.category && (l.limit !== null || l.inParentBudget)).map((l) => l.category!.id));
   const converter = await homeConverter(recurring.map((r) => ({ currency: r.currency ?? DEFAULT_CURRENCY, occurredAt: new Date().toISOString() })));
+  const spendingCategories = spendingIds0;
   const items: ForecastItem[] = [];
   let inBudget = 0;
   let recurringMonthly = 0;
@@ -138,7 +149,8 @@ export async function loadSafeToSpend(settings: SafeSettings = safeSettings()): 
     if (r.accountId && (liabilities.has(r.accountId) || (own.has(r.accountId) && !spendingIds.has(r.accountId)))) continue;
     const amount = converter.toHome(r.amount, r.currency ?? DEFAULT_CURRENCY, new Date().toISOString());
     if (amount === null) continue;
-    if (r.categoryId) recurringMonthly += amount * (MONTHLY_FACTOR[r.cadence] ?? 1);
+    // Only spending bills come out of usual spending: a SIP was never in it (decision 0063).
+    if (r.categoryId && spendingCategories.has(r.categoryId)) recurringMonthly += amount * (MONTHLY_FACTOR[r.cadence] ?? 1);
     for (const date of occurrencesBetween(r, today, horizon)) {
       items.push({ date, amount: paise(amount), title: r.name, kind: 'bill' });
       if (date < monthEnd && r.categoryId && budgeted.has(r.categoryId)) inBudget += amount;
@@ -160,7 +172,7 @@ export async function loadSafeToSpend(settings: SafeSettings = safeSettings()): 
     forecast: buildForecast(input),
     today,
     until,
-    income: { from, guess, amount: incomeAmount },
+    income: { from, guess, amount: incomeAmount, late: due.late },
     accounts: counted,
     unconverted,
     dailySpend,

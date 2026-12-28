@@ -77,6 +77,7 @@ export default function SafeToSpendScreen() {
           {f.shortOn
             ? `Your money runs short from ${day(f.shortOn)}, by up to ${formatSummary(-f.lowest.balance)}.`
             : `About ${formatSummary(f.perDay)} a day for ${daysUntil(safe)} ${daysUntil(safe) === 1 ? 'day' : 'days'}. This is a forecast, not a promise.`}
+          {safe.income.late ? ` Your income hasn't come yet, so this expects it by ${day(safe.until)}.` : ''}
         </Text>
         <Chart forecast={f} after={result?.after ?? null} />
       </MoneyCard>

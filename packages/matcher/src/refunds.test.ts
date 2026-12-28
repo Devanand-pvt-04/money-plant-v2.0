@@ -44,6 +44,23 @@ describe('findRefunded (LED-5)', () => {
     expect(findRefunded(refund, [payment('p', '2026-10-20T10:00:00.000Z', 30_000, 'SWIGGY')])).toBeNull();
     expect(findRefunded(refund, [payment('p', '2026-10-26T10:00:00.000Z', 45_000, 'SWIGGY')])).toBeNull();
   });
+
+  it('never matches the same amount to a payment another shop named, nor refunds a payment twice (decision 0063)', () => {
+    expect(findRefunded(refund, [payment('p', '2026-10-20T10:00:00.000Z', 45_000, 'ZOMATO')])).toBeNull();
+    expect(findRefunded(refund, [payment('p', '2026-10-20T10:00:00.000Z', 45_000, null)])?.id).toBe('p');
+    const paid = payment('p', '2026-10-20T10:00:00.000Z', 45_000, 'SWIGGY');
+    const earlier: LedgerTransaction = {
+      ...payment('r', '2026-10-22T10:00:00.000Z', 45_000, 'SWIGGY'),
+      kind: 'income',
+      categoryReason: 'refund',
+      categoryRuleId: 'p',
+      postings: [
+        { id: 'r-a', accountId: 'bank', amount: paise(45_000) },
+        { id: 'r-b', accountId: 'food', amount: paise(-45_000) },
+      ],
+    };
+    expect(findRefunded(refund, [paid, earlier])).toBeNull();
+  });
 });
 
 describe('refunds in the pipeline', () => {

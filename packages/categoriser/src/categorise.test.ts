@@ -56,6 +56,42 @@ describe('merchant dictionary', () => {
     expect(lookupBuiltin(null, 'netflix.upi@hdfcbank')?.key).toBe('entertainment.subscriptions');
     expect(lookupBuiltin('RAVI KUMAR', 'ravi.k@okaxis')).toBeNull();
   });
+
+  it("doesn't read common words as merchants (decision 0063)", () => {
+    expect(lookupBuiltin('VI JAYAN', null)).toBeNull();
+    expect(lookupBuiltin('BRIGHT IDEA STUDIO', null)).toBeNull();
+    expect(lookupBuiltin('RENT A BIKE GOA', null)).toBeNull();
+    expect(lookupBuiltin('SEA SHELL CAFE', null)).toBeNull();
+    expect(lookupBuiltin('DISTRICT COURT FEES', null)).toBeNull();
+    expect(lookupBuiltin('APOLLO TYRES', null)).toBeNull();
+    expect(lookupBuiltin('VODAFONE IDEA LTD', null)?.key).toBe('bills.recharge');
+    expect(lookupBuiltin('SHELL INDIA MARKETS', null)?.key).toBe('transport.fuel');
+    expect(lookupBuiltin('APOLLO PHARMACY', null)?.key).toBe('health.medicines');
+    expect(lookupBuiltin('APOLLO HOSPITALS', null)?.key).toBe('health.doctor');
+    expect(lookupBuiltin('RENTOK', null)?.key).toBe('housing.rent');
+  });
+
+  it('files Jio Cinema and Amazon Prime as streaming', () => {
+    expect(lookupBuiltin('JIO CINEMA', null)?.key).toBe('entertainment.subscriptions');
+    expect(lookupBuiltin('AMAZON PRIME', null)?.key).toBe('entertainment.subscriptions');
+    expect(lookupBuiltin('RELIANCE JIO', null)?.key).toBe('bills.recharge');
+    expect(lookupBuiltin('AMAZON', null)?.key).toBe('shopping.online');
+  });
+});
+
+describe('amounts and currency (decision 0063)', () => {
+  const band = rule({ match: { kind: 'rule', merchant: 'swiggy', minAmount: paise(10000), maxAmount: paise(50000) }, categoryId: 'cat:food.eating_out' });
+  const ctx = (currency: string) => ({ rules: [band], categories, homeCurrency: 'INR', currencyOf: () => currency });
+
+  it('compares a rule amount only in the main currency', () => {
+    expect(categorise(base, ctx('INR'))?.reason).toBe('rule');
+    expect(categorise(base, ctx('USD'))?.reason).not.toBe('rule');
+  });
+
+  it('keeps a rule without amounts for every currency', () => {
+    const plain = rule({ match: { kind: 'rule', merchant: 'swiggy' }, categoryId: 'cat:food.eating_out' });
+    expect(categorise(base, { rules: [plain], categories, homeCurrency: 'INR', currencyOf: () => 'USD' })?.reason).toBe('rule');
+  });
 });
 
 describe('categorise (CAT-2 order)', () => {
@@ -92,6 +128,15 @@ describe('categorise (CAT-2 order)', () => {
     const ravi = rule({ match: { kind: 'rule', merchant: 'ravi' }, categoryId: 'cat:food' });
     expect(categorise({ ...base, counterparty: 'Ravi Kumar', vpa: null, payeeKind: 'person' }, { categories, rules: [ravi] })).toBeNull();
     expect(categorise({ ...base, counterparty: 'Ravi', vpa: null, payeeKind: 'person' }, { categories, rules: [ravi] })).toMatchObject({ reason: 'rule' });
+  });
+
+  it('goes by what the rule was made for, when it says (decision 0063)', () => {
+    // Made from a shop the name check read as a person: still a business rule.
+    const shop = rule({ match: { kind: 'rule', merchant: 'chai kings', payeeKind: 'business' }, categoryId: 'cat:food' });
+    expect(categorise({ ...base, counterparty: 'Chai Kings Velachery', vpa: null, payeeKind: 'person' }, { categories, rules: [shop] })).toMatchObject({ reason: 'rule' });
+    // Made for a person: a longer name is someone else, however it is read.
+    const person = rule({ match: { kind: 'rule', merchant: 'lakshmi', payeeKind: 'person' }, categoryId: 'cat:food' });
+    expect(categorise({ ...base, counterparty: 'Lakshmi Stores', vpa: null, payeeKind: 'business' }, { categories, rules: [person] })?.reason).not.toBe('rule');
   });
 
   it('prefers the rule with the longer merchant name when both match', () => {

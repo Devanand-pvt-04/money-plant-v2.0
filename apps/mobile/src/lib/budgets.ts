@@ -85,7 +85,8 @@ async function spendByCategory(month: MonthKey, spending: ReadonlySet<string>, m
     .select({ accountId: postings.accountId, amount: postings.amountPaise, currency: postings.currency, occurredAt: transactions.occurredAt })
     .from(postings)
     .innerJoin(transactions, eq(transactions.id, postings.transactionId))
-    .where(and(isNull(transactions.deletedAt), gte(transactions.occurredAt, start), lt(transactions.occurredAt, end)))
+    // A UPI payment nobody knows went through isn't spent yet (decision 0063).
+    .where(and(isNull(transactions.deletedAt), gte(transactions.occurredAt, start), lt(transactions.occurredAt, end), sql`coalesce(${transactions.reviewReason}, '') <> 'payment_unconfirmed'`))
     .all()
     .filter((row) => spending.has(row.accountId));
   const converter = await homeConverter(rows);
@@ -180,6 +181,11 @@ async function spendingTree() {
   const all = flatten(tree);
   const moved = expense.filter((c) => !isSpending(c));
   return { tree, all, moved, ids: new Set(all.map((c) => c.id)), parents: new Map(all.map((c) => [c.id, c.parentId])) };
+}
+
+/** The spending categories, sub-categories included: what "spent" counts (investments and cash moves are not). */
+export async function spendingCategoryIds(): Promise<Set<string>> {
+  return (await spendingTree()).ids;
 }
 
 /** What left the user's accounts this month as investments or cash, per top-level category. */

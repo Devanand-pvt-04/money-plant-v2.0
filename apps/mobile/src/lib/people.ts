@@ -2,7 +2,8 @@ import * as Crypto from 'expo-crypto';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { DEFAULT_CURRENCY, isVpa, paise, type CurrencyCode, type Paise } from '@money-plant/core';
 import { accounts, itemLinks, personContacts, postings, sharedItems, transactions, type LocalAccount, type LocalPersonIdentifier } from '@money-plant/db-schema';
-import { findDuplicatePeople, findPerson, identifierClashes, mobileDigits, normaliseIdentifier, pairKey, type DuplicatePair, type Identifier } from '@money-plant/matcher';
+import { findDuplicatePeople, findPerson, identifierClashes, mobileDigits, normaliseIdentifier, pairKey, sourcePayee, type DuplicatePair, type Identifier } from '@money-plant/matcher';
+import { loadTransactions, systemAccountId, writeTransaction } from './ledger-store';
 import { getDb } from './db';
 import { homeConverter } from './home-money';
 import { kvGet, kvSet } from './kv';
@@ -330,6 +331,25 @@ export async function rememberPayee(personId: string, payee: { name: string | nu
       db.update(accounts).set({ vpa, dirty: 1, rev: sql`${accounts.rev} + 1` }).where(eq(accounts.id, personId)).run();
     }
   }
+}
+
+/**
+ * Decision 0063 (IOU-1): the user says an entry's payee is this person. Their
+ * UPI ID, the number in it and the payee name are saved on the person, so
+ * later payments are recognised and "Paid me back" knows who. An entry still
+ * uncategorised and not set by hand waits in Review with the person's
+ * question (I lent this, Paid me back, Split).
+ */
+export async function linkEntryToPerson(personId: string, transactionId: string): Promise<void> {
+  const db = await getDb();
+  const [tx] = loadTransactions(db, db.select().from(transactions).where(eq(transactions.id, transactionId)).all());
+  if (!tx) throw new Error('This entry was removed');
+  if (!tx.counterparty && !sourcePayee(tx).vpa) throw new Error('This entry has no payee to link');
+  await rememberPayee(personId, { name: tx.counterparty, vpa: sourcePayee(tx).vpa });
+  const uncategorised = new Set([await systemAccountId('uncategorised_expense'), await systemAccountId('uncategorised_income')]);
+  const open = (tx.kind === 'expense' || tx.kind === 'income') && !tx.userSetFields.includes('category') && tx.postings.some((p) => uncategorised.has(p.accountId));
+  if (open && tx.reviewReason !== 'person') writeTransaction(db, { ...tx, status: 'pending', reviewReason: 'person' });
+  notifyLedgerChange();
 }
 
 /** Items with this person that still count: not removed, and not a share declined. */

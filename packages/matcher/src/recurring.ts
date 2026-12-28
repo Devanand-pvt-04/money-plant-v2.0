@@ -13,6 +13,7 @@ import {
 import { normaliseMerchant } from '@money-plant/categoriser';
 import type { ParsedPreDebit, ParsedTransaction } from '@money-plant/parser';
 import { GENERIC_PAYEE } from '@money-plant/parser';
+import { sourcePayee } from './accounts';
 import type { LedgerPosting, LedgerTransaction } from './types';
 
 /** A recurring payment the user tracks: an autopay, EMI, rent or subscription (REC-1 to REC-4). */
@@ -90,8 +91,7 @@ export function debitOf(
     own = tx.postings.find((p) => p.amount < 0 && p !== other);
   } else return null;
   if (!own || !other || own.amount >= 0) return null;
-  const sms = tx.sources.find((s) => s.kind === 'sms')?.parsedFields as Partial<ParsedTransaction> | undefined;
-  const vpa = sms?.vpa ?? null;
+  const { vpa } = sourcePayee(tx);
   return {
     transactionId: tx.id,
     occurredAt: tx.occurredAt,
