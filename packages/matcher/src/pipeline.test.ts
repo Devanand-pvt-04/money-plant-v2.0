@@ -279,6 +279,39 @@ describe('ingestStatementRow (CAP-5)', () => {
     const added = store.live().find((tx) => tx.sources.every((s) => s.kind === 'statement'))!;
     expect(added).toMatchObject({ kind: 'expense', counterparty: 'IDLI CORNER', occurredAt: '2026-10-21T12:00:00.000Z' });
   });
+
+  it('files an entry once a row brings the payee name its SMS lacked (decision 0063)', async () => {
+    const asked: (string | null)[] = [];
+    const { store, ctx, sms, accountNamed } = setup({
+      categorise: async (r) => {
+        asked.push(r.counterparty);
+        return r.counterparty === 'IRCTC' ? { categoryId: 'travel', reason: 'rule', ruleId: 'r1', confidence: 0.95, autoConfirm: true } : null;
+      },
+    });
+    await sms('VM-HDFCBK', HDFC_SENT('1200.00', 'IRCTC', '629400000020'), '2026-10-21T08:00:00.000Z');
+    const [entry] = store.live();
+    // As if the SMS had named no payee.
+    await store.saveTransaction({ ...entry!, counterparty: null, categoryReason: null, categoryRuleId: null, postings: [entry!.postings[0]!, { ...entry!.postings[1]!, accountId: (await store.systemAccount('uncategorised_expense')).id }] });
+    const account = accountNamed('HDFC Bank ••1234');
+    expect((await ingest(ctx, account.id, row('2026-10-21', 'IRCTC', '629400000020', '1200.00'), new Set())).outcome).toBe('attached');
+    const [filed] = store.live();
+    expect(filed).toMatchObject({ counterparty: 'IRCTC', categoryReason: 'rule' });
+    expect(filed!.postings.some((p) => p.accountId === 'travel')).toBe(true);
+  });
+
+  it('gives a statement refund the category of the payment it reverses (LED-5, decision 0063)', async () => {
+    const { store, ctx, sms, accountNamed } = setup({
+      categorise: async (r) => (r.counterparty === 'SWIGGY' ? { categoryId: 'food', reason: 'dictionary', ruleId: null, confidence: 0.9, autoConfirm: true } : null),
+    });
+    await store.createAccount({ id: 'food', type: 'category', name: 'Food', institution: null, last4: null });
+    await sms('VM-HDFCBK', HDFC_SENT('450.00', 'SWIGGY', '629412345678'), '2026-10-21T10:00:00.000Z');
+    const account = accountNamed('HDFC Bank ••1234');
+    const refund = parseStatementRow('hdfc', { date: '2026-10-24', lines: ['UPI/REFUND/629499999999/SWIGGY'], debit: null, credit: '450.00', balance: null })!;
+    expect((await ingest(ctx, account.id, refund, new Set())).outcome).toBe('created');
+    const back = store.live().find((tx) => tx.kind === 'income')!;
+    expect(back).toMatchObject({ categoryReason: 'refund' });
+    expect(back.postings.find((p) => p.accountId !== account.id)!.accountId).toBe('food');
+  });
 });
 
 describe('foreign spends with an estimated rupee amount (CAP-10)', () => {

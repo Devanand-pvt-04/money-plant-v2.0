@@ -5,7 +5,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Feather from '@expo/vector-icons/Feather';
 import { atTimeOf, dateKey, dateOf, isVpa, paise, type CurrencyCode, type DateKey, type Paise } from '@money-plant/core';
-import type { LedgerTransaction } from '@money-plant/matcher';
+import { sourcePayee, type LedgerTransaction } from '@money-plant/matcher';
 import { accountLabel } from '@/components/account-picker';
 import { CategoryPicker } from '@/components/category-picker';
 import { pickDate } from '@/components/date-fields';
@@ -120,8 +120,8 @@ export default function NewItem() {
       setText(fromMinor(Math.abs(own.amount), own.currency));
       setOccurredOn(dateOf(row.tx.occurredAt));
       if (!params.person && row.tx.counterparty) {
-        const smsVpa = row.tx.sources.find((s) => s.kind === 'sms')?.parsedFields.vpa;
-        const payee = { name: row.tx.counterparty, vpa: typeof smsVpa === 'string' && isVpa(smsVpa) ? smsVpa : null };
+        const vpa = sourcePayee(row.tx).vpa;
+        const payee = { name: row.tx.counterparty, vpa: vpa && isVpa(vpa) ? vpa : null };
         const found = await findPersonForPayee(payee);
         if (found) setPersonId(found);
         else {

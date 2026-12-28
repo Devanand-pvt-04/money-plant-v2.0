@@ -1,7 +1,7 @@
 import { validatePostings, type AccountType, type Paise } from '@money-plant/core';
 import type { CategoryDecision, PayeeKind } from '@money-plant/categoriser';
 import type { CardBill, Direction, ParsedNotification, ParsedStatementRow, ParsedTransaction } from '@money-plant/parser';
-import { digitsMatch, looksLikePerson, resolveAccount } from './accounts';
+import { digitsMatch, looksLikePerson, resolveAccount, sourcePayee } from './accounts';
 import { findRefunded, REFUND_WINDOW_DAYS } from './refunds';
 import type {
   LedgerAccount,
@@ -139,6 +139,8 @@ export async function ingestSms(ctx: PipelineContext, capture: SmsCapture): Prom
       // The card's own SMS confirms a bill payment the bank's debit was sent to (decision 0023).
       ...(duplicate.kind === 'transfer' && duplicate.reviewReason === 'possible_transfer' && account.type === 'credit_card' ? { reviewReason: null, status: 'confirmed' as const } : {}),
     });
+    // Decision 0063: a payee name this message brought lets the rules file it, as a notification's does.
+    if (merged.counterparty !== duplicate.counterparty) await recategorise(ctx, merged, accountsById);
     await store.saveTransaction((card && toCardPayment(merged, accountsById, card)) || merged);
     result = { outcome: 'attached', transactionId: duplicate.id };
   } else if (handOff) {
@@ -340,6 +342,7 @@ export async function ingestStatementRow(ctx: PipelineContext, capture: Statemen
   if (duplicate) {
     claimed.add(duplicate.id);
     const merged = withExtraSource(duplicate, source, { counterparty: duplicate.counterparty ?? parsed.counterparty });
+    if (merged.counterparty !== duplicate.counterparty) await recategorise(ctx, merged, accountsById);
     await store.saveTransaction((card && toCardPayment(merged, accountsById, card)) || merged);
     return { outcome: 'attached', transactionId: duplicate.id };
   }
@@ -413,6 +416,16 @@ export async function ingestStatementRow(ctx: PipelineContext, capture: Statemen
     ],
     sources: [source],
   };
+  // LED-5 (decision 0063): a refund on a statement takes the category of the payment it gives money back for, as one from SMS does.
+  const refunded = parsed.refund ? await refundedPayment(store, account.id, parsed.amount, transaction) : null;
+  if (refunded) {
+    transaction.postings[1]!.accountId = refunded.categoryId;
+    transaction.categoryReason = 'refund';
+    transaction.categoryRuleId = refunded.tx.id;
+    transaction.counterparty ??= refunded.tx.counterparty;
+    await store.saveTransaction(transaction);
+    return { outcome: 'created', transactionId: transaction.id };
+  }
   const person = !ctx.isSelf?.({ vpa: parsed.vpa, name: parsed.counterparty }) && looksLikePerson({ channel: parsed.channel, counterparty: parsed.counterparty, vpa: parsed.vpa });
   const decision = await ctx.categorise?.({
     direction: parsed.direction,
@@ -536,9 +549,8 @@ async function recategorise(ctx: PipelineContext, tx: LedgerTransaction, account
   if ((tx.kind !== 'expense' && tx.kind !== 'income') || tx.postings.length !== 2) return;
   const own = tx.postings[0]!;
   if (!OWNED.has(accountsById.get(own.accountId)?.type ?? 'category')) return;
-  const sms = tx.sources.find((s) => s.kind === 'sms')?.parsedFields as Partial<ParsedTransaction> | undefined;
-  const vpa = sms?.vpa ?? null;
-  const person = !ctx.isSelf?.({ vpa, name: tx.counterparty }) && looksLikePerson({ channel: sms?.channel ?? 'upi', counterparty: tx.counterparty, vpa });
+  const { vpa, channel } = sourcePayee(tx);
+  const person = !ctx.isSelf?.({ vpa, name: tx.counterparty }) && looksLikePerson({ channel: channel ?? 'upi', counterparty: tx.counterparty, vpa });
   const decision = await ctx.categorise({
     direction: own.amount < 0 ? 'debit' : 'credit',
     amount: Math.abs(own.amount) as Paise,
