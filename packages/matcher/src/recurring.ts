@@ -46,7 +46,11 @@ export interface RecurringPayment {
   notPaidBy?: readonly string[];
 }
 
-/** Matching rule "Recurring match": within 3 days of the due date and 10% of the amount. */
+/**
+ * Matching rule "Recurring match": within 3 days of the due date and 10% of
+ * the amount. Decision 0063 widens it for a debit whose payee matches (see
+ * LATE_DAYS and PRICE_CHANGE_RANGE).
+ */
 export const DUE_WINDOW_DAYS = 3;
 export const AMOUNT_TOLERANCE = 0.1;
 
@@ -134,6 +138,32 @@ export interface Settlement {
 export const EXACT_AMOUNT_TOLERANCE = 100;
 
 /**
+ * Decision 0063: a debit whose payee matches may come this many days after
+ * the due date (rent paid on the 6th for the 1st). Weekly payments keep the
+ * 3-day window, since a week later is the next payment.
+ */
+export const LATE_DAYS = 10;
+
+/**
+ * Decision 0063: a debit whose payee matches pays the payment at a new price
+ * when it is between half and twice the expected amount (Netflix from ₹499
+ * to ₹649), as long as no debit near the old amount fits.
+ */
+export const PRICE_CHANGE_RANGE = { min: 0.5, max: 2 } as const;
+
+/** Whether a debit on `date` falls in the window of the occurrence due on `due`. */
+function inWindow(item: Pick<RecurringPayment, 'cadence'>, due: DateKey, date: DateKey, payeeMatched: boolean): boolean {
+  const late = daysBetween(due, date);
+  const lateLimit = payeeMatched && item.cadence !== 'weekly' ? LATE_DAYS : DUE_WINDOW_DAYS;
+  return late >= -DUE_WINDOW_DAYS && late <= lateLimit;
+}
+
+/** Whether an amount is a plausible new price for the payment. */
+export function priceChangeFits(expected: Paise, actual: Paise): boolean {
+  return actual >= expected * PRICE_CHANGE_RANGE.min && actual <= expected * PRICE_CHANGE_RANGE.max;
+}
+
+/**
  * REC-4: marks occurrences paid from matching debits and moves the due date
  * forward, as many times as debits allow (an import may cover several months).
  * A debit matches by payee, or, when no debit's payee matches, as the only
@@ -141,6 +171,11 @@ export const EXACT_AMOUNT_TOLERANCE = 100;
  * the due window: banks often print an autopay's payee differently on the
  * notice and on the debit. Debits in `taken` (paid another payment already)
  * are skipped, and the ones used here are added to it.
+ *
+ * Decision 0063: a payee match may also be up to LATE_DAYS late, or at a new
+ * price (the payment then takes the new amount). When an occurrence was
+ * missed (skipped, or paid outside the app), a payee match near a later
+ * occurrence pays that one, so the payment never stays stuck on an old date.
  * Idempotent: a debit at or before the last paid one is never used again.
  */
 export function settleRecurring(item: RecurringPayment, debits: readonly Debit[], taken: Set<string> = new Set()): Settlement {
@@ -153,27 +188,52 @@ export function settleRecurring(item: RecurringPayment, debits: readonly Debit[]
         !taken.has(d.transactionId) &&
         !next.notPaidBy?.includes(d.transactionId) &&
         d.transactionId !== next.lastTransactionId &&
-        (next.lastPaidAt === null || Date.parse(d.occurredAt) > Date.parse(next.lastPaidAt)) &&
-        Math.abs(daysBetween(next.nextDue, dateOf(d.occurredAt))) <= DUE_WINDOW_DAYS,
+        (next.lastPaidAt === null || Date.parse(d.occurredAt) > Date.parse(next.lastPaidAt)),
     );
-    let candidates = open.filter((d) => amountClose(next.amount, d.amount) && payeeMatches(next, d));
+    const byPayee = open.filter((d) => payeeMatches(next, d));
+    const near = (due: DateKey) => byPayee.filter((d) => inWindow(next, due, dateOf(d.occurredAt), true));
+    const priced = (list: readonly Debit[]) => {
+      const close = list.filter((d) => amountClose(next.amount, d.amount));
+      if (close.length > 0) return close;
+      // A new price only when it is the one payee match there: a shop's other charges stay out.
+      const changed = list.filter((d) => priceChangeFits(next.amount, d.amount));
+      return changed.length === 1 && list.length === 1 ? changed : [];
+    };
+    let due = next.nextDue;
+    let candidates = priced(near(due));
     // Decision 0057: amount alone is trusted only where the payee can't be: a bank's autopay notice
     // (which often names the payee differently from the debit) or a payment with no payee set.
     if (candidates.length === 0 && next.accountId !== null && amountAloneCounts(next)) {
-      const same = open.filter((d) => d.accountId === next.accountId && Math.abs(d.amount - next.amount) <= EXACT_AMOUNT_TOLERANCE);
+      const same = open.filter(
+        (d) => d.accountId === next.accountId && inWindow(next, due, dateOf(d.occurredAt), false) && Math.abs(d.amount - next.amount) <= EXACT_AMOUNT_TOLERANCE,
+      );
       if (same.length === 1) candidates = same;
+    }
+    // Decision 0063: an occurrence was missed; the earliest payee match near a later one pays that one.
+    if (candidates.length === 0) {
+      const later = byPayee
+        .map((d) => ({ d, occurrence: occurrenceNear(next, dateOf(d.occurredAt)) }))
+        .filter(({ d, occurrence }) => occurrence > next.nextDue && inWindow(next, occurrence, dateOf(d.occurredAt), true))
+        .sort((a, b) => a.occurrence.localeCompare(b.occurrence) || Date.parse(a.d.occurredAt) - Date.parse(b.d.occurredAt));
+      const first = later[0];
+      if (first) {
+        due = first.occurrence;
+        candidates = priced(near(due));
+      }
     }
     if (candidates.length === 0) return { item: next, paid };
     // From the payment's own account first, then nearest the due date.
-    const distance = (d: Debit) => (next.accountId !== null && d.accountId !== next.accountId ? 1000 : 0) + Math.abs(daysBetween(next.nextDue, dateOf(d.occurredAt)));
+    const distance = (d: Debit) => (next.accountId !== null && d.accountId !== next.accountId ? 1000 : 0) + Math.abs(daysBetween(due, dateOf(d.occurredAt)));
     const best = candidates.reduce((a, b) => (distance(b) < distance(a) ? b : a));
     taken.add(best.transactionId);
     paid.push(best);
     next = {
       ...next,
-      nextDue: nextOccurrence(next.nextDue, next.cadence, next.anchorDay),
+      nextDue: nextOccurrence(due, next.cadence, next.anchorDay),
       lastPaidAt: best.occurredAt,
       lastTransactionId: best.transactionId,
+      // Decision 0063: a payee match at another price is the payment's new price.
+      ...(amountClose(next.amount, best.amount) ? {} : { amount: best.amount }),
       // Decision 0042: a payment an older notice saved as "Autopay" takes the debit's payee.
       ...(isGenericName(next) && best.merchant && !GENERIC_PAYEE.test(best.merchant) ? { name: best.label ?? best.merchant, merchant: best.merchant } : {}),
     };
