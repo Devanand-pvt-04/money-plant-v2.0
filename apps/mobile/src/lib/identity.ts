@@ -265,6 +265,20 @@ export async function selfCheck(): Promise<(payee: Payee) => boolean> {
   return (payee) => mine.length > 0 && isSelfPayee(mine, payee);
 }
 
+/**
+ * Decision 0063: whether a payee is one of the user's people, by an
+ * identifier the user linked or the app learned (a UPI ID, a number in one,
+ * a payee name). A name alone that only looks the same doesn't count.
+ */
+export async function personCheck(): Promise<(payee: Payee) => boolean> {
+  const people = await identifiedPeople().catch(() => []);
+  return (payee) => {
+    if (people.length === 0) return false;
+    const match = matchPayee(people, payee);
+    return match !== null && match.strength !== 'suggested';
+  };
+}
+
 /** Needs the network: adds one identifier to the user's own profile. */
 export async function addMyIdentifier(userId: string, kind: IdentifierKind, raw: string, label?: string | null, shared = true): Promise<void> {
   const parsed = normaliseIdentifier(kind, raw, label);

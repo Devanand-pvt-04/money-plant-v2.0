@@ -5,7 +5,7 @@ import { balanceAnchors } from '@money-plant/db-schema';
 import { digitsMatch, ingestStatementRow, institutionBank, rebaseOpening, type IngestResult } from '@money-plant/matcher';
 import { BANKS, parseStatementRow, type BankId, type ParsedStatementRow, type StatementRowInput } from '@money-plant/parser';
 import { categoriseWithAi } from './ai-categorise';
-import { selfCheck } from './identity';
+import { personCheck, selfCheck } from './identity';
 import { pipelineCategoriser } from './categories';
 import { getDb } from './db';
 import { notifyLedgerChange } from './events';
@@ -117,7 +117,7 @@ export async function importStatement(rows: readonly ParsedStatementRow[], accou
   const store = await SqliteLedgerStore.open();
   const account = (await store.listAccounts()).find((a) => a.id === accountId);
   if (!account) throw new Error('That account is no longer on this phone.');
-  const ctx = { store, newId: () => Crypto.randomUUID(), categorise: await pipelineCategoriser(), isSelf: await selfCheck() };
+  const ctx = { store, newId: () => Crypto.randomUUID(), categorise: await pipelineCategoriser(), isSelf: await selfCheck(), isPerson: await personCheck() };
   const claimed = new Set<string>();
   const seen = new Map<string, number>();
   const result: StatementImportResult = { matched: 0, transfers: 0, added: 0, skipped: 0, anchored: false };

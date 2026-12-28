@@ -32,6 +32,13 @@ export interface RuleMatch {
   minAmount?: Paise;
   maxAmount?: Paise;
   direction?: Direction;
+  /**
+   * Decision 0063: whether the rule was made for a business or a person, as
+   * the entry it was made from was read. A business name may go on after the
+   * rule's words; a person's must match whole. Older rules without it go by
+   * how each entry is read.
+   */
+  payeeKind?: PayeeKind;
 }
 
 /** A learned pattern (CAT-8): time of day, weekdays, amount band, account and payee kind. */
@@ -93,7 +100,7 @@ export function ruleMatches(match: RuleMatch, input: CategoriseInput): boolean {
   if (!match.merchant && !match.vpa && !match.keyword) return false;
   const label = input.counterparty ? normaliseMerchant(input.counterparty) : null;
   if (match.vpa && input.vpa?.toLowerCase() !== match.vpa) return false;
-  if (match.merchant && !merchantMatches(match.merchant, label, input.payeeKind)) return false;
+  if (match.merchant && !merchantMatches(match.merchant, label, match.payeeKind ?? input.payeeKind)) return false;
   if (match.keyword && !label?.includes(match.keyword)) return false;
   return true;
 }

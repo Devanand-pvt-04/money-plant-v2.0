@@ -17,6 +17,7 @@ import { useCategoryChange } from '@/components/use-category-change';
 import { QuestionsPanel, questionCount, type PauseOffer, type Proposal } from '@/components/review-rows';
 import { cardsInCredit, gapIsDue, type CardInCredit } from '@/lib/cards';
 import { categoryNames } from '@/lib/categories';
+import { LinkContactSheet } from '@/components/link-contact';
 import { askedAtRight, confirmEntries, confirmEntry, keptAtMisses } from '@/lib/entries';
 import { useReviewTimer } from '@/lib/health';
 import { homeCurrency } from '@/lib/home-currency';
@@ -168,6 +169,7 @@ export default function Review() {
   const { picker, change } = useCategoryChange();
   const [filter, setFilter] = useState<Filter>('all');
   const [error, setError] = useState<string | null>(null);
+  const [linking, setLinking] = useState<string | null>(null);
   const aiOn = useAiOn();
 
   const questions = questionCount(data);
@@ -303,11 +305,13 @@ export default function Review() {
               guess={data.guesses.get(item.row.tx.id) ?? null}
               aiOn={aiOn}
               onChangeCategory={change}
+              onLinkContact={setLinking}
               onError={setError}
             />
           )
         }
       />
+      <LinkContactSheet transactionId={linking} onClose={() => setLinking(null)} onError={setError} />
       {showBar && (
         <View style={[styles.bar, { paddingBottom: insets.bottom + 16 }]}>
           <Button title={`Confirm the ${ready.length} with a category`} onPress={confirmReady} />
@@ -325,6 +329,7 @@ function ReviewRow({
   guess,
   aiOn,
   onChangeCategory,
+  onLinkContact,
   onError,
 }: {
   row: TransactionRow;
@@ -335,6 +340,8 @@ function ReviewRow({
   /** AI-3: offer "What is this?" only while AI is on. */
   aiOn: boolean;
   onChangeCategory: (id: string, flow: 'expense' | 'income', merchant: string | null) => void;
+  /** Decision 0063: the payee is a person; pick who. */
+  onLinkContact: (id: string) => void;
   onError: (message: string) => void;
 }) {
   const colors = useColors();
@@ -394,6 +401,10 @@ function ReviewRow({
             {aiOn && !isTransfer && !row.category && !person && tx.reviewReason !== 'person' && tx.counterparty && (
               // AI-3: opens the entry and asks straight away.
               <Chip label="What is this?" tone="primary" onPress={() => router.push(`/transaction/${tx.id}?explain=1`)} />
+            )}
+            {!isTransfer && !row.category && !person && tx.reviewReason !== 'person' && tx.counterparty && (
+              // Decision 0063: a payee read as a shop may be someone the user knows.
+              <Chip label="A person?" onPress={() => onLinkContact(tx.id)} />
             )}
             {person && (
               <>
