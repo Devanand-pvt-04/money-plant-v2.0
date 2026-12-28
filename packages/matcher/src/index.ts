@@ -8,3 +8,4 @@ export * from './contacts';
 export * from './people';
 export * from './identity';
 export * from './shared-items';
+export * from './transfers';

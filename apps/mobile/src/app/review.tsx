@@ -18,7 +18,7 @@ import { QuestionsPanel, questionCount, type PauseOffer, type Proposal } from '@
 import { cardsInCredit, gapIsDue, type CardInCredit } from '@/lib/cards';
 import { categoryNames } from '@/lib/categories';
 import { LinkContactSheet } from '@/components/link-contact';
-import { askedAtRight, confirmEntries, confirmEntry, keptAtMisses } from '@/lib/entries';
+import { askedAtRight, confirmEntries, confirmEntry, keptAtMisses, notATransfer } from '@/lib/entries';
 import { useReviewTimer } from '@/lib/health';
 import { homeCurrency } from '@/lib/home-currency';
 import { homeConverter } from '@/lib/home-money';
@@ -354,6 +354,8 @@ function ReviewRow({
   const title = transactionTitle(row);
   const change = () => onChangeCategory(tx.id, tx.kind === 'income' ? 'income' : 'expense', tx.counterparty);
   const accept = () => confirmEntry(tx.id).catch((e) => onError(errorText(e)));
+  // Decision 0063: a wrong pairing goes back to its own payments.
+  const unpair = () => notATransfer(tx.id).catch((e) => onError(errorText(e)));
   const confirmRemove = () =>
     Alert.alert('Remove this entry?', 'Use this for messages that were not a real payment.', [
       { text: 'Cancel', style: 'cancel' },
@@ -367,9 +369,9 @@ function ReviewRow({
       <SwipeRow
         acceptLabel={isTransfer ? 'Transfer' : 'Looks right'}
         onAccept={() => void accept()}
-        otherLabel={isTransfer ? undefined : 'Remove'}
-        onOther={isTransfer ? undefined : confirmRemove}
-        otherDestructive
+        otherLabel={isTransfer ? 'Not a transfer' : 'Remove'}
+        onOther={isTransfer ? () => void unpair() : confirmRemove}
+        otherDestructive={!isTransfer}
       >
         <View style={[styles.row, !first && styles.divided]}>
           <Pressable
@@ -393,7 +395,9 @@ function ReviewRow({
             </View>
           </Pressable>
           <View style={styles.chips}>
-            {isTransfer ? null : row.category ? (
+            {isTransfer ? (
+              <Chip label="Not a transfer" onPress={() => void unpair()} />
+            ) : row.category ? (
               <Chip label={row.category.name} caret onPress={change} />
             ) : (
               <Chip label="Pick category" caret tone="warning" onPress={change} />

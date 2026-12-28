@@ -81,7 +81,7 @@ The MVP has 73 requirements across 11 areas. "Must" items block the first releas
 | LED-1 | Double-entry ledger: every entry moves money between two accounts | Must |
 | LED-2 | Every entry stores its sources and a confidence score, and the user can see them | Must |
 | LED-3 | Merge duplicates of the same payment from different sources | Must |
-| LED-4 | Detect transfers between the user's own accounts and card bill payments | Must |
+| LED-4 | Detect transfers between the user's own accounts and card bill payments; the user can undo a wrong pairing ("Not a transfer"), which is never made again (decision 0063) | Must |
 | LED-5 | Match refunds and reversals to the original debit: a credit whose SMS says refund, refunded, reversed or chargeback links to an expense from the same account in the 60 days before, of at least that amount (after earlier refunds for it) and to the same payee or, when one side names no payee, for the exact amount, and takes its category (decisions 0013, 0063). Statement rows that say so count too | Should |
 | LED-6 | Review inbox for low-confidence entries, new merchants and payments to people. Entries can be reviewed a payee at a time ("category for all", "all look right"), entries older than 30 days confirmed together, and a single entry accepted with a swipe right or removed with a swipe left (after a confirm). Questions (balance gaps, new senders, patterns) are one-line rows that open their choices in a sheet, and entries that already have a category can be confirmed together (decision 0028) | Must |
 | LED-7 | Compare the ledger balance with balances in SMS and statements, and flag gaps | Must |
@@ -133,7 +133,7 @@ The MVP has 73 requirements across 11 areas. "Must" items block the first releas
 | REC-1 | Detect recurring payments from history and from pre-debit SMS | Must |
 | REC-2 | Let the user add a recurring payment manually (EMI, rent, subscription) | Must |
 | REC-3 | Reminders 3 days and 1 day before, with a warning if the linked account looks short | Must |
-| REC-4 | Mark a recurring payment paid automatically when the matching debit arrives | Must |
+| REC-4 | Mark a recurring payment paid automatically when the matching debit arrives, including a late payment, a new price, or after a missed month (decision 0063) | Must |
 | REC-5 | A recurring payment says what it goes into: a spending category, or an RD, PPF-type scheme or fund it pays into, linked by itself from the payee and amount and changeable by the user. Payments into an investment count as money moved, not spending (decision 0042) | Must |
 | REC-6 | The user decides which entry paid a recurring payment: pick it, or unlink a wrong match so it is never taken again; the due date follows the picked entry, and the entry takes the payment's category. Amount alone matches only autopay-notice payments or ones with no payee (decision 0057) | Must |
 

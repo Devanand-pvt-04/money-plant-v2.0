@@ -18,7 +18,8 @@ import { displayAmount, transactionTitle } from '@/components/transaction-item';
 import { useCategoryChange } from '@/components/use-category-change';
 import { whyLabel } from '@/components/why';
 import { LinkContactSheet } from '@/components/link-contact';
-import { confirmEntry, editEntry } from '@/lib/entries';
+import { confirmEntry, editEntry, notATransfer } from '@/lib/entries';
+import { toError } from '@/lib/errors';
 import { listCategories, type CategoryNode } from '@/lib/categories';
 import { homeCurrency } from '@/lib/home-currency';
 import { deleteTransaction, getTransaction, listAccountBalances, type AccountBalance, type TransactionRow } from '@/lib/ledger';
@@ -333,6 +334,17 @@ export default function TransactionDetail() {
         </ScrollView>
       </Sheet>
       <Sheet visible={more} onClose={() => setMore(false)}>
+        {isTransfer && (
+          <MenuItem
+            icon="git-branch"
+            title="Not a transfer"
+            onPress={() => {
+              setMore(false);
+              // Decision 0063: back to its own payments; this one keeps the money-out side.
+              void notATransfer(tx.id).catch((e) => Alert.alert("Couldn't split it", toError(e).message));
+            }}
+          />
+        )}
         {!isTransfer && (tx.kind === 'expense' || tx.kind === 'income') && tx.counterparty && (
           <MenuItem
             icon="user-plus"
