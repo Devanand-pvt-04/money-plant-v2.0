@@ -98,6 +98,8 @@ export default function Rescue() {
     }
   }
 
+  // The first step not done yet is the one shown open.
+  const next = (['block', 'call1930', 'portal', 'bank'] as const).find((s) => !dispute.steps[s]) ?? null;
   return (
     <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
       <MoneyCard>
@@ -131,21 +133,21 @@ export default function Rescue() {
       {open && (
         <>
           <Card>
-            <StepRow n={1} done={!!dispute.steps.block} title="Block the card or UPI" detail="Stop more money leaving. Your bank's app can usually block it too." onTick={() => tick('block')}>
+            <StepRow n={1} done={!!dispute.steps.block} current={next === 'block'} title="Block the card or UPI" detail="Stop more money leaving. Your bank's app can usually block it too." onTick={() => tick('block')}>
               <HelplineField accountId={account?.id ?? null} saved={data.helpline} onCall={call} />
             </StepRow>
-            <StepRow n={2} done={!!dispute.steps.call1930} title="Call 1930" detail="The national cyber fraud helpline. Calling within hours can freeze the money where it went." onTick={() => tick('call1930')}>
+            <StepRow n={2} done={!!dispute.steps.call1930} current={next === 'call1930'} title="Call 1930" detail="The national cyber fraud helpline. Calling within hours can freeze the money where it went." onTick={() => tick('call1930')}>
               <View style={styles.buttons}>
                 <Button title="Call 1930" onPress={() => call('1930')} />
               </View>
               <RefField label="Acknowledgement number" value={dispute.cyberRef} onSave={(v) => void setRefs(id, { cyberRef: v }).catch(fail)} />
             </StepRow>
-            <StepRow n={3} done={!!dispute.steps.portal} title="Report on cybercrime.gov.in" detail="The official complaint. Keep the acknowledgement number." onTick={() => tick('portal')}>
+            <StepRow n={3} done={!!dispute.steps.portal} current={next === 'portal'} title="Report on cybercrime.gov.in" detail="The official complaint. Keep the acknowledgement number." onTick={() => tick('portal')}>
               <View style={styles.buttons}>
                 <Button title="Open the portal" variant="secondary" onPress={() => void Linking.openURL(PORTAL).catch(() => {})} />
               </View>
             </StepRow>
-            <StepRow n={4} done={!!dispute.steps.bank} title="Complain to the bank in writing" detail="Send this by email or the bank's app, and ask for a complaint number." onTick={() => void bankTold().catch(fail)} last>
+            <StepRow n={4} done={!!dispute.steps.bank} current={next === 'bank'} title="Complain to the bank in writing" detail="Send this by email or the bank's app, and ask for a complaint number." onTick={() => void bankTold().catch(fail)} last>
               <View style={styles.complaint}>
                 <Text style={styles.complaintText} selectable>
                   {complaint}
@@ -204,28 +206,36 @@ export default function Rescue() {
   );
 }
 
-function StepRow(props: { n: number; done: boolean; title: string; detail: string; onTick: () => void; last?: boolean; children?: React.ReactNode }) {
+/**
+ * One step. Only the next step not done is open, so a worried user sees one
+ * thing to do at a time; any other opens with a tap on its title. The circle
+ * ticks it.
+ */
+function StepRow(props: { n: number; done: boolean; current: boolean; title: string; detail: string; onTick: () => void; last?: boolean; children?: React.ReactNode }) {
   const colors = useColors();
   const styles = useStyles();
+  const [expanded, setExpanded] = useState(false);
+  const open = props.current || expanded;
   return (
     <View style={[styles.step, !props.last && styles.stepDivided]}>
-      <Pressable
-        accessibilityRole="checkbox"
-        accessibilityState={{ checked: props.done }}
-        accessibilityLabel={`${props.title}. ${props.done ? 'Done' : 'Not done'}`}
-        onPress={props.onTick}
-        hitSlop={6}
-        style={styles.stepHead}
-      >
-        <View style={[styles.tick, props.done && { backgroundColor: colors.primary, borderColor: colors.primary }]}>
+      <View style={styles.stepHead}>
+        <Pressable
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: props.done }}
+          accessibilityLabel={`${props.title}. ${props.done ? 'Done' : 'Not done'}`}
+          onPress={props.onTick}
+          hitSlop={8}
+          style={[styles.tick, props.done && { backgroundColor: colors.primary, borderColor: colors.primary }]}
+        >
           {props.done ? <Feather name="check" size={16} color={colors.onInk} /> : <Text style={styles.tickNumber}>{props.n}</Text>}
-        </View>
-        <View style={styles.stepText}>
+        </Pressable>
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setExpanded(!expanded)} disabled={props.current} style={styles.stepText}>
           <Text style={[styles.stepTitle, props.done && styles.stepDone]}>{props.title}</Text>
-          <Text style={styles.small}>{props.detail}</Text>
-        </View>
-      </Pressable>
-      {props.children && <View style={styles.stepBody}>{props.children}</View>}
+          {open && <Text style={styles.small}>{props.detail}</Text>}
+        </Pressable>
+        {!props.current && <Feather name={open ? 'chevron-up' : 'chevron-down'} size={18} color={colors.muted} />}
+      </View>
+      {open && props.children && <View style={styles.stepBody}>{props.children}</View>}
     </View>
   );
 }

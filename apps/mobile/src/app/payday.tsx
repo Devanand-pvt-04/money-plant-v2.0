@@ -72,24 +72,6 @@ export default function Payday() {
       </MoneyCard>
 
       <View style={styles.section}>
-        <SectionTitle>Already booked</SectionTitle>
-        <Card style={styles.padded}>
-          {booked.length === 0 ? (
-            <Text style={styles.meta}>No bills or card dues before your next income.</Text>
-          ) : (
-            booked.map((b, i) => (
-              <View key={`${b.title}-${i}`} style={styles.row}>
-                <Text style={styles.rowTitle} numberOfLines={1}>
-                  {b.title}, {formatDay(`${b.date < safe.today ? safe.today : b.date}T12:00:00`)}
-                </Text>
-                <Text style={[styles.rowValue, figures]}>{money(b.amount)}</Text>
-              </View>
-            ))
-          )}
-        </Card>
-      </View>
-
-      <View style={styles.section}>
         <SectionTitle>Set aside</SectionTitle>
         {lines.length === 0 ? (
           <Card style={styles.padded}>
@@ -128,6 +110,24 @@ export default function Payday() {
       </View>
 
       {lines.length > 0 && <Button title="Save plan" loading={saving} onPress={() => void save()} />}
+      <View style={styles.section}>
+        <SectionTitle>Already booked</SectionTitle>
+        <Card style={styles.padded}>
+          {booked.length === 0 ? (
+            <Text style={styles.meta}>No bills or card dues before your next income.</Text>
+          ) : (
+            booked.map((b, i) => (
+              <View key={`${b.title}-${i}`} style={styles.row}>
+                <Text style={styles.rowTitle} numberOfLines={1}>
+                  {b.title}, {formatDay(`${b.date < safe.today ? safe.today : b.date}T12:00:00`)}
+                </Text>
+                <Text style={[styles.rowValue, figures]}>{money(b.amount)}</Text>
+              </View>
+            ))
+          )}
+        </Card>
+      </View>
+
       <Text style={styles.meta}>Set-asides are labels: Money Plant never moves money.</Text>
     </ScrollView>
   );
