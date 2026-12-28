@@ -20,8 +20,8 @@ ledger and the app helps get it back.
 | Complaint text | Amount, date and time, payee as the bank wrote it, reference number and account digits, from the entry's parsed fields, with a line asking to block and reverse it under RBI's customer liability rules. The user copies it; the app sends nothing | Raw SMS never leaves the phone, and nothing is sent for the user |
 | The clock's rules | A dated table in packages/core, chosen by the debit's date. Debits up to 31 December 2026: zero liability for a breach elsewhere if reported within 3 working days of the bank's alert, limited (₹5,000, ₹10,000 or ₹25,000 by account type) within 4 to 7 working days, then the bank's policy; provisional credit within 10 working days, a decision within 90 days (Commercial Banks Responsible Business Conduct Directions, 2025). Debits from 1 January 2027: zero liability within 5 calendar days of the debit; a decision within 45 days (60 for cross-border); card holders' provisional credit within 5 calendar days (Third Amendment Directions, 2026, dated 24 June 2026). Working days count Monday to Friday, so the date shown is never later than the real one | The law changes in four days; a debit's own date picks the rule |
 | Tracking | New synced table `disputes` (one per disputed entry): reported time, the steps done, the bank's complaint number, the 1930 or portal acknowledgement number, and a state (open, money back, closed). The entry shows "Disputed" with its state, and a reminder comes on the day the bank should have credited the money back | Ref numbers are what the bank asks for later |
-| Category | The entry moves to "Disputed payments" (other.disputed, a default category under Other), which safe to spend's usual spending and the check-up leave out. When money comes back, LED-5's refund matching links the credit and the state becomes "Money back" | The ledger stays true and the month isn't counted as spent |
-| Scam message warning | The parser marks a business SMS that asks for KYC, a PAN or card update, or says an account is blocked, and carries a link, as `scam`; the phone shows "This message looks like a scam. Banks don't ask for KYC by link." Only the mark is used, on the phone; nothing syncs | Prevention, inside the raw SMS rule |
+| Category | The entry keeps its category, so the month shows the money as gone while it is. When money comes back, LED-5's refund matching links the credit and nets it (decision 0063), and the dispute shows "Money back"; "Money came back" on the rescue screen does the same when the credit didn't say refund | The ledger stays true without a special category |
+| Scam message warning | Later, with the next native build: the parser would mark a business SMS that asks for KYC, a PAN or card update, or says an account is blocked, and carries a link, and the phone would warn "Banks don't ask for KYC by link." The SMS receiver passes only money messages to the app today, so this needs a native change and a new APK | Keeps the three features over-the-air |
 | AI part | The "Was this you?" entry and the rescue screen carry AI-3's "What is this?", which names a cryptic payee so the user can tell a forgotten subscription from fraud | Fewer false reports |
 | Without AI | Everything above; the payee shows as the bank wrote it, with the entry's sources (LED-2) | |
 
@@ -59,7 +59,7 @@ and its change.
 | Part | Choice | Why |
 | --- | --- | --- |
 | Score | The average of the checks that have data, rounded. With fewer than three, "Not enough data yet" | Friends who joined recently still see a fair result |
-| Spending | Spending categories, the user's share, refunds netted (decision 0063), leaving out Disputed payments and transfers | The same number as Budgets |
+| Spending | Spending categories, the user's share, refunds netted (decision 0063), leaving out transfers and entries with an open dispute (HOME-7) | The same number as Budgets, without a fraud skewing it |
 | Fix first | The lowest check, with its step | One clear action |
 | Thresholds | One table in packages/core, each with its reason shown on the page | No hidden maths |
 | Wording | "Money check-up", never a credit score | |
@@ -74,14 +74,12 @@ and its change.
   in the user's metadata like HOME-6's settings.
 - The AI parts use existing jobs only: explain (AI-3) and the month review
   write-up. No new job kind or cap.
-- "Disputed payments" joins the default categories for new and existing
-  users.
 
 ## Order of work
 
 | Build | What |
 | --- | --- |
-| 1. HOME-7 Fraud rescue | Rule table and clock in packages/core with tests, disputes table, rescue screen and ways in, then "Was this you?" and the scam warning |
+| 1. HOME-7 Fraud rescue | Rule table and clock in packages/core with tests, disputes table, rescue screen and ways in, then "Was this you?" |
 | 2. BUD-7 Payday plan | Goals and set-asides (tables, screens, safe to spend), then the plan and its notification |
 | 3. NW-8 Money check-up | Checks in packages/core with tests, the page, the month review line |
 
