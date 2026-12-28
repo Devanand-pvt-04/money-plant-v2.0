@@ -161,6 +161,18 @@ const NOT_SPENDING = new Set(['investments', 'cash']);
 
 const isSpending = (category: CategoryNode) => !NOT_SPENDING.has((category.key ?? '').split('.')[0]!);
 
+/**
+ * Decision 0063: the categories every screen counts, so "Spent" and "In"
+ * read the same on Home, Budgets, Activity and Ask: spending categories (not
+ * money moved to investments or cash) and income categories, by id.
+ */
+export function countedCategories(all: readonly CategoryNode[]): { spending: Set<string>; income: Set<string> } {
+  return {
+    spending: new Set(all.filter((c) => c.flow === 'expense' && isSpending(c)).map((c) => c.id)),
+    income: new Set(all.filter((c) => c.flow === 'income').map((c) => c.id)),
+  };
+}
+
 async function spendingTree() {
   const expense = (await listCategories()).filter((c) => c.flow === 'expense');
   const tree = expense.filter(isSpending);
