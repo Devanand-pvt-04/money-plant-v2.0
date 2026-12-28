@@ -43,8 +43,9 @@ never legal advice. The rule table is checked each year.
 
 ## NW-8 Money check-up
 
-Under Accounts, a score out of 100 from six checks, each with its number,
-its aim, why it matters and one next step. The month review shows the score
+On the Money tab, one line with the score and what to fix first opens a
+page: a score out of 100 from six checks, folded, each opening to its
+number, its aim, why it matters and one next step. The month review shows the score
 and its change.
 
 | Check | Number | Full marks | No marks |
@@ -52,13 +53,13 @@ and its change.
 | Emergency money | Bank, cash, wallets and deposits, divided by the average monthly spending of the last three full months | 6 months | 0 |
 | Savings rate | Income minus spending, divided by income, over the last three full months | 20% or more | 0 or less |
 | Card use | What cards owe divided by their limits (cards with a limit, LED-12) | 30% or less | 90% or more |
-| Debt payments | EMIs (loans.emi) and card charges, divided by income, over three months | 30% or less | 60% or more |
+| Debt payments | Money paid into loan accounts (EMIs and prepayments), divided by income, over three months. A card bill paid in full isn't debt, so cards count under Card use instead | 30% or less | 60% or more |
 | Insurance | Two questions, kept in the user's metadata under `checkup`: health cover, and term cover or no one depending on the income. Insurance payments in the last year pre-fill "yes, I think" | Both yes | Both no |
 | Budgets kept | Share of budgeted categories within budget last month | All | None |
 
 | Part | Choice | Why |
 | --- | --- | --- |
-| Score | The average of the checks that have data, rounded. With fewer than three, "Not enough data yet" | Friends who joined recently still see a fair result |
+| Score | The average of the checks that have data, rounded. The first score worked out for a month is kept in the user's metadata (`checkup.scores`, last 12) so the month review's change stays the same. With fewer than three, "Not enough data yet" | Friends who joined recently still see a fair result |
 | Spending | Spending categories, the user's share, refunds netted (decision 0063), leaving out transfers and entries with an open dispute (HOME-7) | The same number as Budgets, without a fraud skewing it |
 | Fix first | The lowest check, with its step | One clear action |
 | Thresholds | One table in packages/core, each with its reason shown on the page | No hidden maths |

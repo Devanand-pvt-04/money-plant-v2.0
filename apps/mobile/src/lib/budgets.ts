@@ -78,17 +78,17 @@ export function daysLeft(month: MonthKey): number | null {
  * subtracted. In the home currency, each entry at its own day's rate
  * (decision 0017); entries whose rate isn't known yet go in `missing`.
  */
-async function spendByCategory(month: MonthKey, spending: ReadonlySet<string>, missing?: Set<CurrencyCode>): Promise<Map<string, Paise>> {
+async function spendByCategory(month: MonthKey, spending: ReadonlySet<string>, missing?: Set<CurrencyCode>, leaveOut?: ReadonlySet<string>): Promise<Map<string, Paise>> {
   const db = await getDb();
   const { start, end } = monthBounds(month);
   const rows = db
-    .select({ accountId: postings.accountId, amount: postings.amountPaise, currency: postings.currency, occurredAt: transactions.occurredAt })
+    .select({ accountId: postings.accountId, amount: postings.amountPaise, currency: postings.currency, occurredAt: transactions.occurredAt, transactionId: postings.transactionId })
     .from(postings)
     .innerJoin(transactions, eq(transactions.id, postings.transactionId))
     // A UPI payment nobody knows went through isn't spent yet (decision 0063).
     .where(and(isNull(transactions.deletedAt), gte(transactions.occurredAt, start), lt(transactions.occurredAt, end), sql`coalesce(${transactions.reviewReason}, '') <> 'payment_unconfirmed'`))
     .all()
-    .filter((row) => spending.has(row.accountId));
+    .filter((row) => spending.has(row.accountId) && !leaveOut?.has(row.transactionId));
   const converter = await homeConverter(rows);
   const totals = new Map<string, number>();
   for (const row of rows) {
@@ -207,10 +207,13 @@ export async function incomeThisMonth(month: MonthKey): Promise<Paise> {
   return paise(-[...totals.values()].reduce((sum, amount) => sum + amount, 0));
 }
 
-/** HOME-6: everything spent in a month on spending categories, budgeted or not, in the home currency. */
-export async function spendingInMonth(month: MonthKey): Promise<Paise> {
+/**
+ * HOME-6: everything spent in a month on spending categories, budgeted or not,
+ * in the home currency. NW-8 leaves out entries with an open dispute (HOME-7).
+ */
+export async function spendingInMonth(month: MonthKey, leaveOut?: ReadonlySet<string>): Promise<Paise> {
   const { tree, ids, parents } = await spendingTree();
-  const spent = rollUp(await spendByCategory(month, ids), parents);
+  const spent = rollUp(await spendByCategory(month, ids, undefined, leaveOut), parents);
   return paise(tree.reduce((sum, root) => sum + (spent.get(root.id) ?? 0), 0));
 }
 

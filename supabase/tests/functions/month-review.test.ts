@@ -136,3 +136,11 @@ describe('goals in the write-up (BUD-7, decision 0064)', () => {
     expect(checkReview({ ...good, tryNext }, facts).tryNext).toEqual([tryNext[0]]);
   });
 });
+
+describe('money check-up in the write-up (NW-8, decision 0064)', () => {
+  it('lets an idea quote the check-up percents, and still drops made-up ones', () => {
+    const checkup = { score: 58, fixFirst: { title: 'Card use', aim: '30% of card limits or less', step: 'Pay part of the bill early.' }, emergencyMonths: 2.5, savingsPercent: 12, cardUsePercent: 64, debtPercent: 0, insurance: '1 of 2', budgetsKept: '3 of 4', aims: { emergencyMonths: 6, savingsPercent: 20, cardUsePercent: 30, debtPercent: 30 } };
+    const tryNext = ['Your cards are at 64% of their limits; paying part of the bill early brings that under 30%.', 'Your savings rate is 37%.'];
+    expect(checkReview({ ...good, tryNext }, { ...SAMPLE_FACTS, checkup }).tryNext).toEqual([tryNext[0]]);
+  });
+});

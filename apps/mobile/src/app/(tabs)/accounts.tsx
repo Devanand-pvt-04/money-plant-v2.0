@@ -16,6 +16,7 @@ import { recurringOverview, type UpcomingPayment } from '@/lib/recurring';
 import { usePullToRefresh } from '@/lib/use-sync';
 import { homeCurrency } from '@/lib/home-currency';
 import { useLedger } from '@/lib/use-ledger';
+import { CheckupTile } from '@/components/checkup-tile';
 
 /** Gain on what was put in, for funds and stocks, so each group's line can say how it's doing. */
 async function gains(balances: readonly AccountBalance[]) {
@@ -205,6 +206,7 @@ export default function Accounts() {
           </View>
         </Pressable>
       </View>
+      <CheckupTile />
 
       {groups.length === 0 && !showOwed ? (
         <Text style={styles.empty}>No accounts yet. Read your bank SMS, or add accounts, cards and cash by hand. Import your mutual funds from a CAS.</Text>

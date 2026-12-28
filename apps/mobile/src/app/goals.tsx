@@ -100,7 +100,7 @@ export default function Goals() {
   return (
     <ScrollView contentContainerStyle={styles.container}>
       <Text style={styles.intro}>
-        Save toward something, or for a bill that comes once a year. On payday Money Plant suggests what to set aside. Set-aside money stays in your account; safe to spend leaves it out.
+        Save for something, or for a bill that comes once a year. On payday you get a suggestion of what to set aside. Nothing moves out of your account.
       </Text>
       {views && views.length === 0 && (
         <Card style={styles.padded}>
