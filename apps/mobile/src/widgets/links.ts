@@ -22,6 +22,8 @@ const ALLOWED: readonly RegExp[] = [
   /^\/transaction\/[A-Za-z0-9-]+(\?pick=1)?$/,
   /^\/split\?from=[A-Za-z0-9-]+$/,
   /^\/item\/new\?from=[A-Za-z0-9-]+&kind=(loan|repayment)$/,
+  // HOME-7: the fraud rescue for an entry.
+  /^\/rescue\/[A-Za-z0-9-]+$/,
 ];
 
 export function isWidgetTarget(path: string): boolean {

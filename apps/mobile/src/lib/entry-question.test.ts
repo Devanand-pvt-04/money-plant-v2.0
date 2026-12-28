@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 
-import { entryQuestion, type EntryFacts } from './entry-question';
+import { entryQuestion, removedQuestion, wasThisYouQuestion, type EntryFacts } from './entry-question';
+import { isWidgetTarget, widgetUri } from '../widgets/links';
 
 const base: EntryFacts = {
   id: 'e1',
@@ -72,5 +73,25 @@ describe('entryQuestion', () => {
       const q = entryQuestion(f)!;
       for (const uri of [q.tapUri, ...q.actions.flatMap((a) => ('uri' in a ? [a.uri] : []))]) expect(widgetTargetOf(uri)).not.toBeNull();
     }
+  });
+});
+
+describe('HOME-7 questions (decision 0064)', () => {
+  const facts = { id: 'e9', amount: '₹4,999', payee: 'XYZ STORE' };
+
+  it('asks "Was this you?" with a remembered yes and a way to the rescue', () => {
+    const q = wasThisYouQuestion(facts, 'You don’t usually pay at this hour.');
+    expect(q.title).toBe('₹4,999 at XYZ STORE. Was this you?');
+    expect(q.actions).toEqual([
+      { label: 'Yes, me', answer: 'mine' },
+      { label: 'No, get help', uri: widgetUri('/rescue/e9') },
+    ]);
+    expect(isWidgetTarget('/rescue/e9')).toBe(true);
+  });
+
+  it('offers the rescue after a one-tap remove', () => {
+    const q = removedQuestion(facts);
+    expect(q.tapUri).toBe(widgetUri('/rescue/e9'));
+    expect(q.actions).toEqual([{ label: 'Get help', uri: widgetUri('/rescue/e9') }]);
   });
 });
