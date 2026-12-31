@@ -137,10 +137,10 @@ describe('goals in the write-up (BUD-7, decision 0064)', () => {
   });
 });
 
-describe('money check-up in the write-up (NW-8, decision 0064)', () => {
-  it('lets an idea quote the check-up percents, and still drops made-up ones', () => {
-    const checkup = { score: 58, fixFirst: { title: 'Card use', aim: '30% of card limits or less', step: 'Pay part of the bill early.' }, emergencyMonths: 2.5, savingsPercent: 12, cardUsePercent: 64, debtPercent: 0, insurance: '1 of 2', budgetsKept: '3 of 4', aims: { emergencyMonths: 6, savingsPercent: 20, cardUsePercent: 30, debtPercent: 30 } };
-    const tryNext = ['Your cards are at 64% of their limits; paying part of the bill early brings that under 30%.', 'Your savings rate is 37%.'];
+describe('money check-up in the write-up (NW-8, decision 0065)', () => {
+  it('lets an idea quote the ladder numbers, and still drops made-up ones', () => {
+    const checkup = { step: 'safety' as const, safetyNet: { target: 230_400, ready: 141_500, gap: 88_900, monthsOnEssentials: 3.7 }, keptPercent: 27, budgetsOverAgain: [], cards: [], loanPercent: null };
+    const tryNext = ['Your safety net is ₹88,900 short of ₹2,30,400; a little every payday closes it.', 'Put ₹12,345 into your safety net.'];
     expect(checkReview({ ...good, tryNext }, { ...SAMPLE_FACTS, checkup }).tryNext).toEqual([tryNext[0]]);
   });
 });

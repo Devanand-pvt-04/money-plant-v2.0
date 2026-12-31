@@ -2,19 +2,20 @@ import { Pressable, View } from 'react-native';
 import { Text } from '@/components/text';
 import { router } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
-import { scoreWord } from '@money-plant/core';
+import { STEP_ORDER } from '@money-plant/core';
 import { figures, makeStyles, radius, useColors } from '@/components/ui';
 import { loadCheckup, type CheckupView } from '@/lib/checkup';
+import { STEP_GOALS, stepGap } from '@/lib/checkup-words';
 import { useLedger } from '@/lib/use-ledger';
 
-/** NW-8 (decision 0064): one line on the Money tab with the score and what to fix first. */
+/** NW-8 (decision 0065): one line on the Money tab with the step the user is on and its gap. */
 export function CheckupTile() {
   const colors = useColors();
   const styles = useStyles();
   const { data } = useLedger<CheckupView | null>(() => loadCheckup(), null, 'checkup-tile');
   if (!data) return null;
-  const { score, fixFirst } = data.checkup;
-  const line = score === null ? 'See how your money is set up' : fixFirst ? `Fix first: ${fixFirst.title}` : 'Every aim met';
+  const step = data.checkup.now;
+  const line = step ? `${STEP_GOALS[step]}: ${stepGap(step, data.checkup)}` : 'Every step done';
   return (
     <Pressable accessibilityRole="button" accessibilityLabel="Money check-up" onPress={() => router.push('/checkup')} style={({ pressed }) => [styles.tile, pressed && styles.pressed]}>
       <View style={styles.icon}>
@@ -28,9 +29,10 @@ export function CheckupTile() {
           {line}
         </Text>
       </View>
-      {score !== null && (
+      {step && (
         <Text style={styles.score}>
-          {score} <Text style={styles.meta}>{scoreWord(score)}</Text>
+          {STEP_ORDER.indexOf(step) + 1}
+          <Text style={styles.meta}> of {STEP_ORDER.length}</Text>
         </Text>
       )}
       <Feather name="chevron-right" size={18} color={colors.muted} />
