@@ -217,6 +217,16 @@ export async function spendingInMonth(month: MonthKey, leaveOut?: ReadonlySet<st
   return paise(tree.reduce((sum, root) => sum + (spent.get(root.id) ?? 0), 0));
 }
 
+/**
+ * NW-8 (decision 0065): a month's own total per expense category (not rolled
+ * up to parents), money moved to investments and cash included, in the home
+ * currency, leaving out `leaveOut`'s entries.
+ */
+export async function expenseByCategory(month: MonthKey, leaveOut?: ReadonlySet<string>): Promise<Map<string, Paise>> {
+  const expense = flatten((await listCategories()).filter((c) => c.flow === 'expense'));
+  return spendByCategory(month, new Set(expense.map((c) => c.id)), undefined, leaveOut);
+}
+
 function budgetRows(db: Awaited<ReturnType<typeof getDb>>) {
   return db
     .select()
