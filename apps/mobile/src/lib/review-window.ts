@@ -1,59 +1,13 @@
-import { useSyncExternalStore } from 'react';
-import { REVIEW_EARLY_CHOICES, monthOf, reviewWindowOpen, type MonthKey, type ReviewEarly } from '@money-plant/core';
-import * as SecureStore from './secure-store';
+import { monthOf, reviewChanges, reviewWindowOpen, type MonthKey, type ReviewChanges, type ReviewSnapshot } from '@money-plant/core';
 import { notifyLedgerChange } from './events';
 import { kvGet, kvRemove, kvSet } from './kv';
 
 /**
- * BUD-4 (decision 0043): Settings → Month review. How many hours before a
- * month ends its review opens: 0 is "on the 1st", as before. Remembered on
- * this phone.
+ * BUD-4 (decision 0066): whether the current month's review is open before
+ * the month has ended: all of its last day. There is no setting any more.
  */
-const EARLY_KEY = 'review.opens_early';
-
-function read(): ReviewEarly {
-  try {
-    const value = Number(SecureStore.getItem(EARLY_KEY));
-    return (REVIEW_EARLY_CHOICES as readonly number[]).includes(value) ? (value as ReviewEarly) : 0;
-  } catch {
-    return 0;
-  }
-}
-
-let early = read();
-const listeners = new Set<() => void>();
-
-const subscribe = (listener: () => void) => {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-};
-
-export function reviewEarly(): ReviewEarly {
-  return early;
-}
-
-export function useReviewEarly(): ReviewEarly {
-  return useSyncExternalStore(subscribe, reviewEarly);
-}
-
-/** Changes the setting. The caller schedules the notification again (scheduleMonthReview). */
-export function setReviewEarly(next: ReviewEarly): void {
-  if (next === early) return;
-  early = next;
-  try {
-    SecureStore.setItem(EARLY_KEY, String(next));
-  } catch {
-    // Kept for this session only.
-  }
-  for (const listener of listeners) listener();
-  notifyLedgerChange();
-}
-
-/** Whether the current month's review is open before the month has ended. */
 export function reviewOpenEarly(month: MonthKey, now = new Date()): boolean {
-  return month === monthOf(now) && reviewWindowOpen(month, now, early);
+  return month === monthOf(now) && reviewWindowOpen(month, now);
 }
 
 const closedKey = (month: MonthKey) => `review.closed.${month}`;
@@ -100,4 +54,27 @@ export async function addChangeNotes(month: MonthKey, notes: Record<string, stri
 export async function dismissChangeNotes(month: MonthKey): Promise<void> {
   await kvRemove(notesKey(month));
   notifyLedgerChange();
+}
+
+const seenKey = (month: MonthKey) => `review.seen.${month}`;
+
+/**
+ * BUD-4 (decision 0066): what changed in `month`'s review since it was last
+ * opened, then saves what it shows now. Null the first time, and when
+ * nothing changed. Call once per visit; markSeen keeps the saved view up to
+ * date while the review stays open.
+ */
+export async function lookAtReview(month: MonthKey, now: ReviewSnapshot): Promise<ReviewChanges | null> {
+  let before: ReviewSnapshot | null = null;
+  try {
+    before = JSON.parse((await kvGet(seenKey(month))) ?? 'null') as ReviewSnapshot | null;
+  } catch {
+    // Saved by an older version, or damaged: start again.
+  }
+  await markSeen(month, now);
+  return before ? reviewChanges(before, now) : null;
+}
+
+export async function markSeen(month: MonthKey, now: ReviewSnapshot): Promise<void> {
+  await kvSet(seenKey(month), JSON.stringify(now));
 }

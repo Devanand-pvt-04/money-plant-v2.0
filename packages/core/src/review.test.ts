@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { paise } from './money';
-import { findOneOffs, overspends, reviewOpensAt, reviewSuggestions, reviewWindowOpen, spendingHabits, stillIgnored, wholeUnits, type ReviewLine } from './review';
+import { findOneOffs, overspends, reviewChanges, reviewOpensAt, reviewSuggestions, reviewWindowOpen, spendingHabits, stillIgnored, wholeUnits, type ReviewLine, type ReviewSnapshot } from './review';
 
 const r = (rupees: number) => paise(rupees * 100);
 const line = (over: Partial<ReviewLine> & { categoryId: string }): ReviewLine => ({
@@ -164,24 +164,68 @@ describe('wholeUnits', () => {
 });
 
 describe('reviewOpensAt', () => {
-  it('opens at midnight after the month, or hours before it', () => {
-    expect(reviewOpensAt('2026-11', 0)).toEqual(new Date(2026, 11, 1, 0, 0));
-    expect(reviewOpensAt('2026-11', 2)).toEqual(new Date(2026, 10, 30, 22, 0));
-    expect(reviewOpensAt('2026-12', 1)).toEqual(new Date(2026, 11, 31, 23, 0));
-    expect(reviewOpensAt('2026-11', 3)).toEqual(new Date(2026, 10, 30, 21, 0));
+  it('opens at 12 am on the last day of the month', () => {
+    expect(reviewOpensAt('2026-11')).toEqual(new Date(2026, 10, 30, 0, 0));
+    expect(reviewOpensAt('2026-12')).toEqual(new Date(2026, 11, 31, 0, 0));
+    expect(reviewOpensAt('2027-02')).toEqual(new Date(2027, 1, 28, 0, 0));
   });
 });
 
 describe('reviewWindowOpen', () => {
-  it('is open in the last hours only when the user chose to start early', () => {
-    const evening = new Date(2026, 10, 30, 22, 30);
-    expect(reviewWindowOpen('2026-11', evening, 3)).toBe(true);
-    expect(reviewWindowOpen('2026-11', evening, 2)).toBe(true);
-    expect(reviewWindowOpen('2026-11', evening, 1)).toBe(false);
-    expect(reviewWindowOpen('2026-11', evening, 0)).toBe(false);
+  it('is open all of the last day, not the day before', () => {
+    expect(reviewWindowOpen('2026-11', new Date(2026, 10, 30, 0, 5))).toBe(true);
+    expect(reviewWindowOpen('2026-11', new Date(2026, 10, 30, 18, 0))).toBe(true);
+    expect(reviewWindowOpen('2026-11', new Date(2026, 10, 29, 23, 59))).toBe(false);
   });
 
   it('is open for any month that has ended', () => {
-    expect(reviewWindowOpen('2026-10', new Date(2026, 10, 30, 12, 0), 0)).toBe(true);
+    expect(reviewWindowOpen('2026-10', new Date(2026, 10, 30, 12, 0))).toBe(true);
+  });
+});
+
+describe('reviewChanges', () => {
+  const base: ReviewSnapshot = {
+    at: '2026-12-31T17:10:00.000Z',
+    spent: 38_420_00,
+    income: 90_000_00,
+    categories: { food: 10_540_00, travel: 3_800_00 },
+    carries: { food: -540_00, travel: 1_200_00, shop: null },
+    entries: {
+      a: { amount: 899_00, categoryId: 'shopping', place: 'Amazon' },
+      b: { amount: 120_00, categoryId: 'food', place: 'Cafe' },
+      c: { amount: 50_00, categoryId: 'food', place: 'Tea' },
+    },
+  };
+
+  it('is null when nothing changed', () => {
+    expect(reviewChanges(base, { ...base, at: '2027-01-02T04:00:00.000Z' })).toBeNull();
+  });
+
+  it('lists new, changed, moved and removed entries, and moved totals and carries', () => {
+    const after: ReviewSnapshot = {
+      at: '2027-01-02T04:00:00.000Z',
+      spent: 38_970_00,
+      income: 90_000_00,
+      categories: { food: 10_880_00, travel: 3_800_00, household: 899_00 },
+      carries: { food: -880_00, travel: 1_200_00, shop: 300_00 },
+      entries: {
+        a: { amount: 899_00, categoryId: 'household', place: 'Amazon' },
+        b: { amount: 140_00, categoryId: 'food', place: 'Cafe' },
+        d: { amount: 340_00, categoryId: 'food', place: 'Swiggy' },
+      },
+    };
+    const changes = reviewChanges(base, after)!;
+    expect(changes.since).toBe(base.at);
+    expect(changes.spent).toEqual({ was: 38_420_00, now: 38_970_00 });
+    expect(changes.income).toBeNull();
+    expect(changes.categories).toEqual({ food: { was: 10_540_00, now: 10_880_00 }, household: { was: 0, now: 899_00 } });
+    // shop was answered by the user since, so it isn't pointed out.
+    expect(changes.carries).toEqual({ food: { was: -540_00, now: -880_00 } });
+    expect(changes.entries.map((e) => [e.kind, e.id])).toEqual([
+      ['new', 'd'],
+      ['amount', 'b'],
+      ['moved', 'a'],
+      ['removed', 'c'],
+    ]);
   });
 });

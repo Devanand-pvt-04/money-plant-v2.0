@@ -3,7 +3,6 @@ import {
   reviewChangeStartsFrom,
   findOneOffs,
   overspends,
-  reviewOpensAt,
   paise,
   REVIEW_STEP,
   reviewSuggestions,
@@ -17,6 +16,8 @@ import {
   type Overspend,
   type Paise,
   type ReviewLine,
+  type ReviewSnapshot,
+  type SeenEntry,
   type SpendItem,
 } from '@money-plant/core';
 import { formatMonth } from '@/components/format';
@@ -24,8 +25,8 @@ import { homeCurrency } from './home-currency';
 import { carryChoices, categoryBreakdown, currentMonth, incomeThisMonth, monthOverview, reviewItems, setBudget, type CarryChoice, type MonthOverview, type ReviewItem } from './budgets';
 import type { CategoryNode } from './categories';
 import { kvGet, kvRemove, kvSet } from './kv';
-import { notifyAt } from './notifications';
-import { reviewEarly } from './review-window';
+import { cancelScheduled, notifyAt } from './notifications';
+import { closedAt } from './review-window';
 
 /** Payees and entries shown under each overspend. */
 const CAUSES = 3;
@@ -68,6 +69,28 @@ export interface MonthReview {
   /** BUD-5: earlier overspends still to come off after this month; `waiting` when the category has no budget to take them from. */
   stillComingOff: { category: CategoryNode; from: MonthKey; left: Paise; clearsBy: MonthKey | null; waiting: boolean }[];
   moved: MonthOverview['moved'];
+  /** Decision 0066: what this review shows, to compare with the next visit. */
+  seen: Omit<ReviewSnapshot, 'at'>;
+  /** Category names by id, for saying what changed. */
+  names: Record<string, string>;
+}
+
+/** Decision 0066: one line per entry, its spending postings added up and filed under the largest. */
+function seenEntries(items: ReviewItem[]): Record<string, SeenEntry> {
+  const out: Record<string, SeenEntry & { biggest: number }> = {};
+  for (const item of items) {
+    const was = out[item.transactionId];
+    if (!was) {
+      out[item.transactionId] = { amount: item.amount, categoryId: item.categoryId, place: item.place, occurredAt: item.occurredAt, biggest: Math.abs(item.amount) };
+      continue;
+    }
+    was.amount += item.amount;
+    if (Math.abs(item.amount) > was.biggest) {
+      was.biggest = Math.abs(item.amount);
+      was.categoryId = item.categoryId;
+    }
+  }
+  return Object.fromEntries(Object.entries(out).map(([id, { biggest: _, ...entry }]) => [id, entry]));
 }
 
 /** BUD-5: a month's budget for one category, before and after carries. */
@@ -212,6 +235,14 @@ export async function monthReview(month: MonthKey): Promise<MonthReview> {
         .map((d) => ({ category: l.category!, from: d.from, left: d.left, clearsBy: d.clearsBy, waiting: l.limit === null })),
     ),
     moved: overview.moved,
+    seen: {
+      spent: overview.overall.spent + overview.outside,
+      income,
+      categories: Object.fromEntries(overview.lines.filter((l) => l.spent !== 0).map((l) => [l.category!.id, l.spent])),
+      carries: Object.fromEntries(carries.map((c) => [c.category.id, c.answer])),
+      entries: seenEntries(items[2]!),
+    },
+    names: Object.fromEntries(overview.lines.map((l) => [l.category!.id, l.category!.name])),
   };
 }
 
@@ -245,26 +276,39 @@ export function lastMonth(): MonthKey {
 
 export const REVIEW_HOUR = 9;
 
+/** Decision 0066: the nudge on a month's last evening, unless it has been closed. */
+export const REVIEW_NUDGE_HOUR = 20;
+
 /**
- * BUD-4: a notification at 9 am on the 1st that this month's review is
- * ready, or with an early start (decision 0043) when it opens on the last
- * evening. Scheduled again on every refresh, under one id, so it always
- * points at the month that is ending.
+ * BUD-4 (decision 0066): the review opens all of the month's last day. A
+ * nudge at 8 pm that evening and a reminder at 9 am on the 1st, both left
+ * out once the user has closed the month. Scheduled again on every refresh
+ * and after closing or reopening, under fixed ids, so they always point at
+ * the month that is ending.
  */
 export async function scheduleMonthReview(): Promise<void> {
   const month = currentMonth();
   const [year, index] = [Number(month.slice(0, 4)), Number(month.slice(5)) - 1];
   const name = formatMonth(month).split(' ')[0]!;
-  const early = reviewEarly();
+  const url = `/month-review?month=${month}`;
+  if (await closedAt(month)) {
+    await cancelScheduled('month-review');
+    return;
+  }
+  await notifyAt({
+    id: 'month-review-evening',
+    channel: 'budgets',
+    at: new Date(year, index + 1, 0, REVIEW_NUDGE_HOUR, 0, 0),
+    title: `Done with ${name}?`,
+    body: `Your ${name} review is open. Close the month whenever you're ready, or it closes by itself at midnight.`,
+    data: { url },
+  });
   await notifyAt({
     id: 'month-review',
     channel: 'budgets',
-    at: early === 0 ? new Date(year, index + 1, 1, REVIEW_HOUR, 0, 0) : reviewOpensAt(month, early),
-    title: early === 0 ? `Your ${name} review is ready` : `Your ${name} review is open`,
-    body:
-      early === 0
-        ? 'See what went over and why, carry leftovers into the new month, and budget changes.'
-        : `Choose what to carry now, or close ${name} once your entries are in to get the whole review tonight.`,
-    data: { url: `/month-review?month=${month}` },
+    at: new Date(year, index + 1, 1, REVIEW_HOUR, 0, 0),
+    title: `Your ${name} review is ready`,
+    body: 'See what went over and why, carry leftovers into the new month, and budget changes.',
+    data: { url },
   });
 }

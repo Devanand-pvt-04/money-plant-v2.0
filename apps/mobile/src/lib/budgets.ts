@@ -55,7 +55,7 @@ import { kvGet, kvSet } from './kv';
 import { listTransactions } from './ledger';
 import { listRecurring } from './recurring';
 import { notify } from './notifications';
-import { addChangeNotes, reviewEarly } from './review-window';
+import { addChangeNotes } from './review-window';
 
 /** An amount in the home currency, exact without ".00" noise. */
 const rupees = (amount: number) => formatAmount(amount, homeCurrency());
@@ -448,8 +448,8 @@ export interface CarryChoice {
  */
 export async function carryChoices(from: MonthKey, loaded: { from?: MonthOverview; into?: MonthOverview } = {}): Promise<CarryChoice[]> {
   const into = addMonths(from, 1);
-  // Decision 0043: also for this month in its last hours, when the user chose to start the review early.
-  if (into !== currentMonth() && !(from === currentMonth() && reviewWindowOpen(from, new Date(), reviewEarly()))) return [];
+  // Decisions 0043, 0066: also for this month on its last day.
+  if (into !== currentMonth() && !(from === currentMonth() && reviewWindowOpen(from, new Date()))) return [];
   const [before, after] = await Promise.all([loaded.from ?? monthOverview(from), loaded.into ?? monthOverview(into)]);
   const counted = (o: MonthOverview) => o.lines.filter((l) => l.limit !== null && !l.category!.system);
   const limits = new Map(counted(before).map((l) => [l.category!.id, l.limit!]));
@@ -1182,8 +1182,8 @@ let settling: Promise<void> | null = null;
 
 /**
  * BUD-5, BUD-6 (decision 0043): carries and review covers are rules, not
- * fixed amounts. While a month's questions are open (its last hours when the
- * review opens early, then the whole next month), each answered carry and
+ * fixed amounts. While a month's questions are open (its last day, decision
+ * 0066, then the whole next month), each answered carry and
  * each cover chosen in its review is worked out again from the month's
  * numbers, and what moved is noted for the Budgets tab. Runs after a sync,
  * so every phone settles on the same entries.
@@ -1193,7 +1193,7 @@ export function settleReviewChoices(): Promise<void> {
     try {
       const month = currentMonth();
       const months = [addMonths(month, -1)];
-      if (reviewWindowOpen(month, new Date(), reviewEarly())) months.push(month);
+      if (reviewWindowOpen(month, new Date())) months.push(month);
       let changed = false;
       for (const from of months) {
         const notes: Record<string, string> = {};
