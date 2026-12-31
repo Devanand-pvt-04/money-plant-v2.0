@@ -392,18 +392,99 @@ export function wholeUnits(amount: Paise, currency: CurrencyCode): number {
   return amount < 0 ? -whole : whole;
 }
 
-/** BUD-4 (decisions 0043, 0044): how many hours before the month ends its review can open: 0 is "on the 1st". */
-export const REVIEW_EARLY_CHOICES = [0, 1, 2, 3] as const;
-export type ReviewEarly = (typeof REVIEW_EARLY_CHOICES)[number];
-
-/** BUD-4: when a month's review opens, on the phone's clock: midnight at the month's end, less `hoursEarly`. */
-export function reviewOpensAt(month: MonthKey, hoursEarly: number): Date {
+/** BUD-4 (decision 0066): when a month's review opens, on the phone's clock: 12 am on its last day. */
+export function reviewOpensAt(month: MonthKey): Date {
   const [year, m] = addMonths(month, 1).split('-').map(Number) as [number, number];
-  const end = new Date(year, m - 1, 1);
-  return new Date(end.getTime() - hoursEarly * 3_600_000);
+  return new Date(year, m - 1, 0);
 }
 
-/** BUD-4: whether `month`'s review is open at `now`: after the month, or in its last `hoursEarly` hours. */
-export function reviewWindowOpen(month: MonthKey, now: Date, hoursEarly: number): boolean {
-  return now.getTime() >= reviewOpensAt(month, hoursEarly).getTime();
+/** BUD-4 (decision 0066): whether `month`'s review is open at `now`: all of its last day, and after. */
+export function reviewWindowOpen(month: MonthKey, now: Date): boolean {
+  return now.getTime() >= reviewOpensAt(month).getTime();
+}
+
+/** BUD-4 (decision 0066): one entry as a month review last showed it. */
+export interface SeenEntry {
+  amount: number;
+  categoryId: string;
+  place: string;
+  /** When it happened, for showing; not compared. */
+  occurredAt?: string;
+}
+
+/** BUD-4 (decision 0066): what a month review showed when it was last opened, to mark what changed since. */
+export interface ReviewSnapshot {
+  /** When it was opened, as an ISO time. */
+  at: string;
+  spent: number;
+  income: number;
+  /** Spending per category id. */
+  categories: Record<string, number>;
+  /** Each carry question's answer by category id: the amount carried (negative taken off), 0 left, null not answered. */
+  carries: Record<string, number | null>;
+  /** By transaction id. */
+  entries: Record<string, SeenEntry>;
+}
+
+export type EntryChange =
+  | { kind: 'new'; id: string; now: SeenEntry }
+  | { kind: 'removed'; id: string; was: SeenEntry }
+  | { kind: 'amount'; id: string; was: SeenEntry; now: SeenEntry }
+  | { kind: 'moved'; id: string; was: SeenEntry; now: SeenEntry };
+
+export interface Moved {
+  was: number;
+  now: number;
+}
+
+/** BUD-4 (decision 0066): what changed in a month review since it was last opened. */
+export interface ReviewChanges {
+  since: string;
+  spent: Moved | null;
+  income: Moved | null;
+  categories: Record<string, Moved>;
+  carries: Record<string, { was: number | null; now: number | null }>;
+  entries: EntryChange[];
+}
+
+const moved = (was: number, now: number): Moved | null => (was === now ? null : { was, now });
+
+/**
+ * BUD-4 (decision 0066): compares a review with what it showed last time.
+ * Null when nothing changed. Entries come newest first by kind: new, then
+ * changed amounts, recategorised, removed.
+ */
+export function reviewChanges(before: ReviewSnapshot, after: ReviewSnapshot): ReviewChanges | null {
+  const categories: Record<string, Moved> = {};
+  for (const id of new Set([...Object.keys(before.categories), ...Object.keys(after.categories)])) {
+    const m = moved(before.categories[id] ?? 0, after.categories[id] ?? 0);
+    if (m) categories[id] = m;
+  }
+  const carries: ReviewChanges['carries'] = {};
+  for (const id of new Set([...Object.keys(before.carries), ...Object.keys(after.carries)])) {
+    const was = before.carries[id] ?? null;
+    const now = after.carries[id] ?? null;
+    // A question answered or added since is the user's own doing, not a change to point out.
+    if (was !== null && now !== null && was !== now) carries[id] = { was, now };
+  }
+  const entries: EntryChange[] = [];
+  for (const [id, now] of Object.entries(after.entries)) {
+    const was = before.entries[id];
+    if (!was) entries.push({ kind: 'new', id, now });
+    else if (was.amount !== now.amount) entries.push({ kind: 'amount', id, was, now });
+    else if (was.categoryId !== now.categoryId) entries.push({ kind: 'moved', id, was, now });
+  }
+  for (const [id, was] of Object.entries(before.entries)) if (!after.entries[id]) entries.push({ kind: 'removed', id, was });
+  const order = { new: 0, amount: 1, moved: 2, removed: 3 } as const;
+  entries.sort((a, b) => order[a.kind] - order[b.kind]);
+  const result: ReviewChanges = {
+    since: before.at,
+    spent: moved(before.spent, after.spent),
+    income: moved(before.income, after.income),
+    categories,
+    carries,
+    entries,
+  };
+  const empty = !result.spent && !result.income && Object.keys(categories).length === 0 && Object.keys(carries).length === 0 && entries.length === 0;
+  return empty ? null : result;
 }

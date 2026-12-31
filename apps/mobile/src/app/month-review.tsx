@@ -1,14 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { Text } from '@/components/text';
 import { Stack, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import Feather from '@expo/vector-icons/Feather';
-import { addMonths, paise, type MonthKey, type Paise } from '@money-plant/core';
+import { addMonths, paise, type EntryChange, type MonthKey, type Paise, type ReviewChanges } from '@money-plant/core';
 import { BudgetSheet } from '@/components/budget-sheet';
 import { formatDate, formatMonth, formatHome as rupees } from '@/components/format';
 import { reviewRoundingText } from '@/components/budget-sheet';
 import { CategoryIcon } from '@/components/category-icon';
-import { ReviewTimingSheet } from '@/components/review-timing';
 import { LeakNote } from '@/components/leak-notes';
 import { loadLeaks, type LeakData } from '@/lib/leaks';
 import { monthLeaks } from '@money-plant/core';
@@ -19,10 +18,10 @@ import { STEP_GOALS, checkupMoney, moveText } from '@/lib/checkup-words';
 import { aiReviewFor, type AiReview } from '@/lib/ai-review';
 import { aiEnabled } from '@/lib/ai-settings';
 import { requestNotificationPermission } from '@/lib/notifications';
-import { acceptSuggestion, ignoreSuggestion, lastMonth, monthReview, suggestionStartsFrom, unignoreSuggestion, type BudgetMaking, type MonthReview, type ReviewOverspend, type ReviewSuggestion } from '@/lib/review';
+import { acceptSuggestion, ignoreSuggestion, lastMonth, monthReview, scheduleMonthReview, suggestionStartsFrom, unignoreSuggestion, type BudgetMaking, type MonthReview, type ReviewOverspend, type ReviewSuggestion } from '@/lib/review';
 import { answerCarries, coverFromReview, coverNames, currentMonth, previewOverspend, spreadText, type CarryChoice, type CoverOption } from '@/lib/budgets';
 import { CoverSheet } from '@/components/cover-sheet';
-import { closeMonth, closedAt, reopenMonth, reviewOpenEarly } from '@/lib/review-window';
+import { closeMonth, closedAt, lookAtReview, markSeen, reopenMonth, reviewOpenEarly } from '@/lib/review-window';
 import { useLedger } from '@/lib/use-ledger';
 
 const monthName = (month: MonthKey) => formatMonth(month).split(' ')[0]!;
@@ -49,8 +48,9 @@ export default function MonthReviewScreen() {
     reload();
   }, [month, reload]);
   const ai = useAiReview(data && data.month === month ? data : null);
+  const changes = useChangesSinceLastLook(data && data.month === month ? data : null);
 
-  // Decision 0043: this month's review can be opened in its last hours when the user starts early.
+  // Decisions 0043, 0066: this month's review can be opened on its last day.
   const latest = month >= (reviewOpenEarly(currentMonth()) ? currentMonth() : lastMonth());
   const early = reviewOpenEarly(month);
   return (
@@ -81,7 +81,8 @@ export default function MonthReviewScreen() {
             </Text>
           </View>
         )}
-        {data && data.month === month && <Body review={data} ai={ai} onEdit={setEditing} onIgnored={reload} />}
+        {data && data.month === month && changes && <SinceCard review={data} changes={changes} aiOn={loaded!.aiOn} />}
+        {data && data.month === month && <Body review={data} ai={ai} changes={changes} onEdit={setEditing} onIgnored={reload} />}
         {data && data.month === month && early && !loaded!.closed && <CloseButton month={month} />}
       </ScrollView>
       <BudgetSheet
@@ -100,6 +101,116 @@ export default function MonthReviewScreen() {
       />
     </>
   );
+}
+
+/**
+ * Decision 0066: what changed since the user last opened this month's
+ * review, worked out once per visit. Later reloads in the same visit only
+ * save what is shown, so the marks stay until the next visit.
+ */
+function useChangesSinceLastLook(review: MonthReview | null): ReviewChanges | null {
+  const [changes, setChanges] = useState<{ month: MonthKey; value: ReviewChanges | null } | null>(null);
+  const looked = useRef<{ month: MonthKey; done: Promise<unknown> } | null>(null);
+  useEffect(() => {
+    if (!review) return;
+    const now = { ...review.seen, at: new Date().toISOString() };
+    const month = review.month;
+    if (looked.current?.month !== month) {
+      const done = lookAtReview(month, now)
+        .then((value) => setChanges({ month, value }))
+        .catch(() => {});
+      looked.current = { month, done };
+    } else {
+      void looked.current.done.then(() => markSeen(month, now)).catch(() => {});
+    }
+  }, [review]);
+  return review && changes?.month === review.month ? changes.value : null;
+}
+
+/** How a carry answer reads: "₹1,200 carried", "₹540 taken off" or "left as it was". */
+function carryWords(amount: number | null): string {
+  if (amount === null || amount === 0) return 'left as it was';
+  return amount > 0 ? `${rupees(paise(amount))} carried` : `${rupees(paise(-amount))} taken off`;
+}
+
+function shortWhen(iso: string): string {
+  const d = new Date(iso);
+  return `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+}
+
+/** The most lines the card lists before "and N more". */
+const SINCE_LINES = 6;
+
+/** Decision 0066 (H1): what changed since the user last opened this review, at the top. */
+function SinceCard({ review, changes, aiOn }: { review: MonthReview; changes: ReviewChanges; aiOn: boolean }) {
+  const styles = useStyles();
+  const name = (id: string) => review.names[id] ?? 'another category';
+  const place = (e: { place: string }) => e.place || 'An entry';
+  const entryLine = (e: EntryChange): { text: string; right: string; id: string | null } => {
+    switch (e.kind) {
+      case 'new':
+        return { text: `New: ${place(e.now)}${e.now.occurredAt ? `, ${shortWhen(e.now.occurredAt)}` : ''}`, right: rupees(paise(e.now.amount)), id: e.id };
+      case 'amount':
+        return { text: `Changed: ${place(e.now)}`, right: `${rupees(paise(e.was.amount))} → ${rupees(paise(e.now.amount))}`, id: e.id };
+      case 'moved':
+        return { text: `Moved: ${place(e.now)}, ${name(e.was.categoryId)} → ${name(e.now.categoryId)}`, right: rupees(paise(e.now.amount)), id: e.id };
+      case 'removed':
+        return { text: `Removed: ${place(e.was)}`, right: rupees(paise(e.was.amount)), id: null };
+    }
+  };
+  const lines = [
+    ...changes.entries.map(entryLine),
+    ...Object.entries(changes.carries).map(([id, c]) => ({ text: `${name(id)}: ${carryWords(c.was)} → ${carryWords(c.now)}`, right: '', id: null })),
+  ];
+  if (lines.length === 0 && changes.spent) lines.push({ text: 'Spending', right: `${rupees(paise(changes.spent.was))} → ${rupees(paise(changes.spent.now))}`, id: null });
+  if (lines.length === 0 && changes.income) lines.push({ text: 'Money in', right: `${rupees(paise(changes.income.was))} → ${rupees(paise(changes.income.now))}`, id: null });
+  const shown = lines.slice(0, SINCE_LINES);
+  const more = lines.length - shown.length;
+  const aiLine = aiOn && review.month < currentMonth() && (changes.spent || changes.entries.length > 0);
+  return (
+    <View style={styles.since} accessibilityLabel="Changes since you last looked">
+      <Text style={styles.sinceTitle}>Since you last looked · {shortWhen(changes.since)}</Text>
+      {shown.map((line, i) => {
+        const body = (
+          <>
+            <Text style={[styles.sinceText, styles.grow]}>{line.text}</Text>
+            {line.right !== '' && <Text style={styles.sinceAmount}>{line.right}</Text>}
+          </>
+        );
+        return line.id ? (
+          <Pressable key={i} accessibilityRole="button" onPress={() => router.push(`/transaction/${line.id}`)} style={({ pressed }) => [styles.sinceRow, pressed && styles.pressed]}>
+            {body}
+          </Pressable>
+        ) : (
+          <View key={i} style={styles.sinceRow}>
+            {body}
+          </View>
+        );
+      })}
+      {more > 0 && <Text style={styles.sinceText}>and {more} more {more === 1 ? 'change' : 'changes'}</Text>}
+      {aiLine && <Text style={styles.sinceText}>The AI write-up below is written again with the new numbers.</Text>}
+    </View>
+  );
+}
+
+/** Decision 0066: the "Updated" tag and what it was, on a card that changed since the last visit. */
+function UpdatedLine({ text }: { text: string }) {
+  const styles = useStyles();
+  return (
+    <View style={styles.updatedRow}>
+      <Text style={styles.updatedTag}>Updated</Text>
+      <Text style={[styles.updatedText, styles.grow]}>{text}</Text>
+    </View>
+  );
+}
+
+/** Decision 0066: the line under a budget's card that changed: its carry first, else its spending. */
+function updatedFor(changes: ReviewChanges | null, categoryId: string): string | null {
+  if (!changes) return null;
+  const carry = changes.carries[categoryId];
+  if (carry) return `Was ${carryWords(carry.was)}`;
+  const spent = changes.categories[categoryId];
+  return spent ? `Spent was ${rupees(paise(spent.was))}` : null;
 }
 
 /** How often the screen looks again while the write-up is being written. */
@@ -132,7 +243,7 @@ function useAiReview(review: MonthReview | null): AiReview {
   return ai;
 }
 
-function Body({ review, ai, onEdit, onIgnored }: { review: MonthReview; ai: AiReview; onEdit: (s: ReviewSuggestion) => void; onIgnored: () => void }) {
+function Body({ review, ai, changes, onEdit, onIgnored }: { review: MonthReview; ai: AiReview; changes: ReviewChanges | null; onEdit: (s: ReviewSuggestion) => void; onIgnored: () => void }) {
   const colors = useColors();
   const styles = useStyles();
   const { month } = review;
@@ -143,17 +254,17 @@ function Body({ review, ai, onEdit, onIgnored }: { review: MonthReview; ai: AiRe
   const done = review.carries.filter((c) => c.answer !== null).length;
   return (
     <>
-      <Headline review={review} />
+      <Headline review={review} changes={changes} />
 
       {review.carries.length > 0 && (
-        <CarrySection review={review} done={done} cause={(name) => causeFor(ai, name)} onChanged={onIgnored} />
+        <CarrySection review={review} done={done} changes={changes} cause={(name) => causeFor(ai, name)} onChanged={onIgnored} />
       )}
 
       {loose.length > 0 && (
         <>
           <SectionTitle>What went over</SectionTitle>
           {loose.map((o) => (
-            <OverspendCard key={o.categoryId} overspend={o} month={month} making={review.limits[o.categoryId]} cause={causeFor(ai, o.category.name)} />
+            <OverspendCard key={o.categoryId} overspend={o} month={month} making={review.limits[o.categoryId]} cause={causeFor(ai, o.category.name)} updated={updatedFor(changes, o.categoryId)} />
           ))}
         </>
       )}
@@ -233,21 +344,16 @@ function Body({ review, ai, onEdit, onIgnored }: { review: MonthReview; ai: AiRe
   );
 }
 
-/** Decision 0043: says the month is still open, or when the user closed it, with Reopen. */
+/** Decisions 0043, 0066: says the month is still open on its last day, or when the user closed it, with Reopen. */
 function EarlyNote({ month, closed }: { month: MonthKey; closed: string | null }) {
   const styles = useStyles();
-  const [timing, setTiming] = useState(false);
   const name = monthName(month);
   if (!closed) {
     return (
-      <View style={[styles.note, styles.noteOpen, styles.row]}>
-        <Text style={[styles.noteOpenText, styles.grow]}>
-          <Text style={styles.bold}>Open early.</Text> Entries can still come in until midnight. What you choose below follows {name}'s numbers, so a late entry updates it.
+      <View style={[styles.note, styles.noteOpen]}>
+        <Text style={styles.noteOpenText}>
+          <Text style={styles.bold}>Last day of {name}.</Text> Close it whenever your month feels over. Anything that comes in later still updates this review, and you'll see what changed.
         </Text>
-        <Pressable accessibilityRole="button" hitSlop={8} onPress={() => setTiming(true)}>
-          <Text style={styles.link}>Timing</Text>
-        </Pressable>
-        <ReviewTimingSheet visible={timing} onClose={() => setTiming(false)} />
       </View>
     );
   }
@@ -255,9 +361,9 @@ function EarlyNote({ month, closed }: { month: MonthKey; closed: string | null }
   return (
     <View style={[styles.note, styles.noteClosed, styles.row]}>
       <Text style={[styles.noteClosedText, styles.grow]}>
-        <Text style={styles.bold}>You closed {name} at {time}.</Text> If anything else comes in for {name}, your carries and covers update by themselves.
+        <Text style={styles.bold}>You closed {name} at {time}.</Text> If anything else comes in for {name}, this review and your carries and covers update by themselves, and the changes are marked next time.
       </Text>
-      <Pressable accessibilityRole="button" hitSlop={8} onPress={() => void reopenMonth(month)}>
+      <Pressable accessibilityRole="button" hitSlop={8} onPress={() => void reopenMonth(month).then(scheduleMonthReview).catch(() => {})}>
         <Text style={styles.link}>Reopen</Text>
       </Pressable>
     </View>
@@ -276,13 +382,16 @@ function CloseButton({ month }: { month: MonthKey }) {
         disabled={busy}
         onPress={() => {
           setBusy(true);
-          void closeMonth(month).finally(() => setBusy(false));
+          void closeMonth(month)
+            .then(scheduleMonthReview)
+            .catch(() => {})
+            .finally(() => setBusy(false));
         }}
         style={({ pressed }) => [styles.closeButton, pressed && styles.pressed]}
       >
         <Text style={styles.closeText}>{busy ? 'Closing…' : `I'm done with ${name}`}</Text>
       </Pressable>
-      <Text style={[styles.meta, styles.centre]}>Closes {name} now, and its write-up is written now if AI is on. A late entry still updates your carries and covers.</Text>
+      <Text style={[styles.meta, styles.centre]}>Closes {name} now, and its write-up is written now if AI is on. Not ready? Leave it: {name} closes by itself at midnight.</Text>
     </View>
   );
 }
@@ -387,7 +496,7 @@ function AiWriteUp({ ai, next }: { ai: AiReview; next: string }) {
   );
 }
 
-function Headline({ review }: { review: MonthReview }) {
+function Headline({ review, changes }: { review: MonthReview; changes: ReviewChanges | null }) {
   const colors = useColors();
   const styles = useStyles();
   const kept = review.income - review.spent;
@@ -407,6 +516,11 @@ function Headline({ review }: { review: MonthReview }) {
             : `${rupees(review.budget - review.inBudgets)} under your total budget.`}
           {review.outside > 0 ? ` Another ${rupees(review.outside)} went outside your budgets.` : ''}
           {carryLine(review)}
+        </Text>
+      )}
+      {changes?.spent && (
+        <Text style={styles.heroNote}>
+          <Text style={styles.bold}>Updated.</Text> Spending was {rupees(paise(changes.spent.was))}, now {rupees(paise(changes.spent.now))}.
         </Text>
       )}
       <View style={styles.stats}>
@@ -442,7 +556,7 @@ function Stat({ label, amount, tone }: { label: string; amount: Paise; tone?: 'g
   );
 }
 
-function OverspendCard({ overspend: o, month, making, cause }: { overspend: ReviewOverspend; month: MonthKey; making: BudgetMaking | undefined; cause: string | null }) {
+function OverspendCard({ overspend: o, month, making, cause, updated }: { overspend: ReviewOverspend; month: MonthKey; making: BudgetMaking | undefined; cause: string | null; updated: string | null }) {
   const colors = useColors();
   const styles = useStyles();
   return (
@@ -460,6 +574,7 @@ function OverspendCard({ overspend: o, month, making, cause }: { overspend: Revi
         </View>
         <Text style={styles.over}>{rupees(o.over)} over</Text>
       </Pressable>
+      {updated && <UpdatedLine text={updated} />}
       <Making making={making} month={month} limit={o.limit} />
       {cause && (
         <View style={styles.cause}>
@@ -630,7 +745,7 @@ const BAR_HEIGHT = 56;
  * and what happens to its leftover or overspend next month. Asked per
  * category while the new month is open; "Carry all" answers every open one.
  */
-function CarrySection({ review, done, cause, onChanged }: { review: MonthReview; done: number; cause: (name: string) => string | null; onChanged: () => void }) {
+function CarrySection({ review, done, changes, cause, onChanged }: { review: MonthReview; done: number; changes: ReviewChanges | null; cause: (name: string) => string | null; onChanged: () => void }) {
   const styles = useStyles();
   const [busy, setBusy] = useState(false);
   const [covering, setCovering] = useState<CoverOption | null>(null);
@@ -669,6 +784,7 @@ function CarrySection({ review, done, cause, onChanged }: { review: MonthReview;
             making={review.limits[c.category.id]}
             over={over}
             cause={over ? cause(c.category.name) : null}
+            updated={updatedFor(changes, c.category.id)}
             busy={busy}
             onAnswer={(leave, spread) => run(answerCarries([c], leave, spread))}
             onCover={() => setCovering(c.cover)}
@@ -785,6 +901,7 @@ function CarryCard(props: {
   making: BudgetMaking | undefined;
   over: ReviewOverspend | null;
   cause: string | null;
+  updated: string | null;
   busy: boolean;
   onAnswer: (leave: boolean, spread: number | null) => void;
   onCover: () => void;
@@ -858,6 +975,7 @@ function CarryCard(props: {
           {rupees(size)} {left ? 'left' : 'over'}
         </Text>
       </Pressable>
+      {props.updated && <UpdatedLine text={props.updated} />}
       {limit !== null && <Making making={m} month={month} limit={limit} />}
       {props.cause && (
         <View style={styles.cause}>
@@ -968,6 +1086,14 @@ const useStyles = makeStyles((colors) => ({
   noteOpenText: { fontSize: 13, color: colors.warning, lineHeight: 19 },
   noteClosed: { backgroundColor: colors.primarySurface },
   noteClosedText: { fontSize: 13, color: colors.text, lineHeight: 19 },
+  since: { backgroundColor: colors.warningSurface, borderRadius: 12, paddingVertical: 12, paddingHorizontal: 14, gap: 8 },
+  sinceTitle: { fontSize: 14, fontWeight: '700', color: colors.warning },
+  sinceRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, minHeight: 24 },
+  sinceText: { fontSize: 13, color: colors.text, lineHeight: 19 },
+  sinceAmount: { fontSize: 13, fontWeight: '600', color: colors.text, lineHeight: 19, fontVariant: ['tabular-nums'] },
+  updatedRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  updatedTag: { fontSize: 11, fontWeight: '700', color: colors.warning, backgroundColor: colors.warningSurface, borderRadius: 8, paddingHorizontal: 7, paddingVertical: 2, overflow: 'hidden' },
+  updatedText: { fontSize: 13, color: colors.warning },
   close: { gap: 8, marginTop: 12 },
   closeButton: { minHeight: 50, borderRadius: 14, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
   closeText: { fontSize: 15, fontWeight: '700', color: colors.onInk },

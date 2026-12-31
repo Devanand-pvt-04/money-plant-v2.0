@@ -470,7 +470,7 @@ function ChangedRow({ month, lines, closed, first }: { month: MonthKey; lines: s
   );
 }
 
-/** Decision 0043: this month's review, open in its last hours. */
+/** Decisions 0043, 0066: this month's review, open all of its last day. */
 function OpenReviewRow({ month, closed, first }: { month: MonthKey; closed: boolean; first: boolean }) {
   const colors = useColors();
   const name = formatMonth(month).split(' ')[0];
@@ -478,7 +478,7 @@ function OpenReviewRow({ month, closed, first }: { month: MonthKey; closed: bool
     <GroupRow
       icon={<RoundIcon name="file-text" color={colors.primary} />}
       title={closed ? `You closed ${name}` : `${name} review is open`}
-      note={closed ? 'Your review is ready. A late entry still updates your carries and covers.' : `Choose what to carry, and close ${name} once your entries are in.`}
+      note={closed ? 'Your review is ready. Anything that comes in later updates it, and is marked when you next open it.' : `It's the last day. Open it and close ${name} whenever your month feels done.`}
       first={first}
       onPress={() => router.push(`/month-review?month=${month}`)}
     />

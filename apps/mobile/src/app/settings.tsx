@@ -8,8 +8,6 @@ import { Card, SectionTitle, makeStyles, useColors } from '@/components/ui';
 import { aiEnabled, setAiEnabled } from '@/lib/ai-settings';
 import { lockAvailable, lockEnabled, setLockEnabled, unlock } from '@/lib/lock';
 import { hideInRecents, setHideInRecents } from '@/lib/privacy';
-import { useReviewEarly } from '@/lib/review-window';
-import { ReviewTimingSheet, reviewTimingText } from '@/components/review-timing';
 import { setRoundSummaries, useRoundSummaries } from '@/lib/rounding';
 import { signOut } from '@/lib/session';
 import { fetchLatestUpdate, restartToUpdate, runningVersion, updatesOn, type UpdateCheck } from '@/lib/updates';
@@ -49,13 +47,11 @@ export default function Settings() {
   const styles = useStyles();
   const theme = useThemePreference();
   const rounded = useRoundSummaries();
-  const reviewEarly = useReviewEarly();
   const me = useMe();
   const lock = useLockSetting();
   const [hidden, setHidden] = useState<boolean | null>(null);
   const [widgetAmounts, setWidgetAmounts] = useState<boolean | null>(null);
   const [ai, setAi] = useState<boolean | null>(null);
-  const [timing, setTiming] = useState(false);
   useEffect(() => {
     hideInRecents().then(setHidden, () => setHidden(true));
     widgetAmountsShown().then(setWidgetAmounts, () => setWidgetAmounts(true));
@@ -111,19 +107,6 @@ export default function Settings() {
           </View>
           <Switch value={rounded} onValueChange={setRoundSummaries} accessibilityLabel="Round off totals" />
         </View>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Month review. ${reviewTimingText(reviewEarly)}`}
-          onPress={() => setTiming(true)}
-          style={({ pressed }) => [styles.row, styles.divided, pressed && styles.pressed]}
-        >
-          <Feather name="file-text" size={18} color={colors.muted} />
-          <View style={styles.grow}>
-            <Text style={styles.name}>Month review</Text>
-            <Text style={styles.meta}>{reviewTimingText(reviewEarly)}</Text>
-          </View>
-          <Feather name="chevron-right" size={18} color={colors.muted} />
-        </Pressable>
         {Platform.OS !== 'web' && (
           <>
             <View style={[styles.row, styles.divided]}>
@@ -231,7 +214,6 @@ export default function Settings() {
       <Pressable accessibilityRole="button" onPress={() => void signOut()} style={({ pressed }) => [styles.signOut, pressed && styles.pressed]}>
         <Text style={styles.signOutText}>Sign out</Text>
       </Pressable>
-      <ReviewTimingSheet visible={timing} onClose={() => setTiming(false)} />
     </ScrollView>
   );
 }
