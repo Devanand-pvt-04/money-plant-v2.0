@@ -94,13 +94,29 @@ function inAmount(amount: number, min: number | undefined, max: number | undefin
   return (min === undefined || amount >= min) && (max === undefined || amount <= max);
 }
 
-export function ruleMatches(match: RuleMatch, input: CategoriseInput): boolean {
+export interface RuleMatchOptions {
+  /**
+   * Also take a payee name that is a cut-off start of the rule's name, or
+   * the other way round (see cutNameMatches). Banks cut long names in SMS
+   * ("ABHINANDAN KADA" for "Abhinandan Kadak"). Callers try strict matches
+   * first and only take a cut match when it points to one category.
+   */
+  cut?: boolean;
+}
+
+export function ruleMatches(match: RuleMatch, input: CategoriseInput, options: RuleMatchOptions = {}): boolean {
   if (match.direction && match.direction !== input.direction) return false;
   if (!inAmount(input.amount, match.minAmount, match.maxAmount)) return false;
   if (!match.merchant && !match.vpa && !match.keyword) return false;
   const label = input.counterparty ? normaliseMerchant(input.counterparty) : null;
   if (match.vpa && input.vpa?.toLowerCase() !== match.vpa) return false;
-  if (match.merchant && !merchantMatches(match.merchant, label, match.payeeKind ?? input.payeeKind)) return false;
+  if (
+    match.merchant &&
+    !merchantMatches(match.merchant, label, match.payeeKind ?? input.payeeKind) &&
+    !(options.cut && cutNameMatches(match.merchant, label))
+  ) {
+    return false;
+  }
   if (match.keyword && !label?.includes(match.keyword)) return false;
   return true;
 }
@@ -117,6 +133,25 @@ function merchantMatches(merchant: string, label: string | null, payeeKind: Paye
   if (!label) return false;
   if (label === merchant || squash(label) === squash(merchant)) return true;
   return payeeKind === 'business' && label.startsWith(`${merchant} `);
+}
+
+/** The shorter name must keep at least this many letters and digits to count as a cut-off name. */
+export const MIN_CUT_NAME = 12;
+
+/**
+ * Whether one name is the other cut short, as banks do to long payee names in
+ * SMS ("abhinandan kada" and "abhinandan kadak"). Works for people and
+ * businesses alike, since a cut says nothing about who was paid. The shorter
+ * name must keep at least MIN_CUT_NAME letters, so "ravi" or "ravi kumar"
+ * never stand for a longer name. Spaces are ignored; spelling is never guessed.
+ */
+export function cutNameMatches(merchant: string, label: string | null): boolean {
+  if (!label) return false;
+  const a = squash(merchant);
+  const b = squash(label);
+  if (a === b) return false;
+  const [shorter, longer] = a.length < b.length ? [a, b] : [b, a];
+  return shorter.length >= MIN_CUT_NAME && longer.startsWith(shorter);
 }
 
 export function patternMatches(match: PatternMatch, input: CategoriseInput): boolean {

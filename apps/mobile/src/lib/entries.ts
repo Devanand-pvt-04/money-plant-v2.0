@@ -364,7 +364,7 @@ export async function setCategoryForEntries(ids: readonly string[], categoryId: 
   const match = ruleFromEntry({ counterparty: tx.counterparty, vpa: features.vpa, direction: features.direction, payeeKind: features.payeeKind });
   const input = toInput({ ...features, counterparty: tx.counterparty, occurredAt: tx.occurredAt });
   const covered = (await listRules()).some(
-    (rule) => rule.status === 'active' && rule.categoryId === categoryId && rule.match.kind === 'rule' && ruleMatches(rule.match, input),
+    (rule) => rule.status === 'active' && rule.categoryId === categoryId && rule.match.kind === 'rule' && ruleMatches(rule.match, input, { cut: true }),
   );
   return { offer: covered ? null : match, proposed };
 }

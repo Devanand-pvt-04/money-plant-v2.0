@@ -139,6 +139,32 @@ describe('categorise (CAT-2 order)', () => {
     expect(categorise({ ...base, counterparty: 'Lakshmi Stores', vpa: null, payeeKind: 'business' }, { categories, rules: [person] })?.reason).not.toBe('rule');
   });
 
+  it('matches a name the SMS cut short, for people and businesses alike', () => {
+    const kadak = rule({ match: { kind: 'rule', merchant: 'abhinandan kadak', direction: 'debit', payeeKind: 'person' }, categoryId: 'cat:food' });
+    const cut = { ...base, counterparty: 'ABHINANDAN KADA', vpa: null, payeeKind: 'person' as const };
+    expect(categorise(cut, { categories, rules: [kadak] })).toMatchObject({ categoryId: 'cat:food', reason: 'rule', ruleId: 'r1', autoConfirm: true });
+    // A rule made from the cut name also files the whole name.
+    const cutRule = rule({ match: { kind: 'rule', merchant: 'abhinandan kada', payeeKind: 'person' }, categoryId: 'cat:food' });
+    expect(categorise({ ...cut, counterparty: 'Abhinandan Kadak' }, { categories, rules: [cutRule] })).toMatchObject({ reason: 'rule' });
+    // Short names never stand for longer ones.
+    const ravi = rule({ match: { kind: 'rule', merchant: 'ravi kumar', payeeKind: 'person' }, categoryId: 'cat:food' });
+    expect(categorise({ ...cut, counterparty: 'Ravi Kumarasamy' }, { categories, rules: [ravi] })).toBeNull();
+    // A different name after the shared start is not a cut.
+    expect(categorise({ ...cut, counterparty: 'Abhinandan Kadam' }, { categories, rules: [kadak] })).toBeNull();
+  });
+
+  it('leaves a cut name to the user when rules for it disagree', () => {
+    const kadak = rule({ id: 'kadak', match: { kind: 'rule', merchant: 'abhinandan kadak' }, categoryId: 'cat:food' });
+    const kadam = rule({ id: 'kadam', match: { kind: 'rule', merchant: 'abhinandan kadam' }, categoryId: 'cat:transport' });
+    const cut = { ...base, counterparty: 'ABHINANDAN KADA', vpa: null, payeeKind: 'person' as const };
+    expect(categorise(cut, { categories, rules: [kadak, kadam] })).toBeNull();
+    // Same category: no doubt about where it goes.
+    expect(categorise(cut, { categories, rules: [kadak, { ...kadam, categoryId: 'cat:food' }] })).toMatchObject({ categoryId: 'cat:food' });
+    // A rule that matches the name whole still wins over a cut match.
+    const exact = rule({ id: 'exact', match: { kind: 'rule', merchant: 'abhinandan kada' }, categoryId: 'cat:transport' });
+    expect(categorise(cut, { categories, rules: [kadak, exact] })?.ruleId).toBe('exact');
+  });
+
   it('prefers the rule with the longer merchant name when both match', () => {
     const short = rule({ id: 'short', match: { kind: 'rule', merchant: 'irctc' }, categoryId: 'cat:transport' });
     const long = rule({ id: 'long', match: { kind: 'rule', merchant: 'irctc ticketing' }, categoryId: 'cat:food' });
