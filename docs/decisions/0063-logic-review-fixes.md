@@ -25,3 +25,7 @@ Asked by Deva on 2026-12-28, in the thread "Audit every app flow for discrepanci
 ## Not changed
 
 Balance anchors keep using the earliest bank-reported balance (decision 0002). Payments to people still match rules by the whole name.
+
+## Update 2026-12-31: names the SMS cut short
+
+Asked by Deva on 2026-12-31: a rule for "Abhinandan Kadak" missed an ICICI SMS that cut the name to "ABHINANDAN KADA", so the entry waited as a payment to a person. Banks cut long payee names in SMS, and that cut is no sign of a different person. A rule now also matches when one name is a cut-off start of the other and the shorter one keeps at least 12 letters (spaces ignored), for people and businesses alike. "Ravi Kumar" still never stands for "Ravi Kumarasamy", and spelling is still never guessed. A rule that matches the name whole wins; when two rules match only this way and file to different categories, the entry is left to the user. No AI is involved.

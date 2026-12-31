@@ -65,7 +65,8 @@ export function categorise(input: CategoriseInput, ctx: CategoriserContext): Cat
     .sort((a, b) => compareRules(a.match, b.match));
   const homeMoney = !ctx.homeCurrency || !ctx.currencyOf || (ctx.currencyOf(input.accountId) ?? ctx.homeCurrency) === ctx.homeCurrency;
   const hasBand = (m: RuleMatch) => m.minAmount !== undefined || m.maxAmount !== undefined;
-  const rule = rules.find((r) => (homeMoney || !hasBand(r.match)) && ruleMatches(r.match, input));
+  const usable = rules.filter((r) => homeMoney || !hasBand(r.match));
+  const rule = usable.find((r) => ruleMatches(r.match, input)) ?? cutNameRule(usable, input);
   if (rule) {
     return { categoryId: rule.categoryId, reason: 'rule', ruleId: rule.id, confidence: RULE_CONFIDENCE, autoConfirm: rule.autoConfirm, note: rule.note ?? null };
   }
@@ -101,6 +102,18 @@ export function categorise(input: CategoriseInput, ctx: CategoriserContext): Cat
     confidence: known.confidence,
     autoConfirm: known.confidence >= AI_CONFIDENT,
   };
+}
+
+/**
+ * A rule whose name matches only once the SMS's cut-off name is allowed for
+ * (cutNameMatches). Taken only when every such rule files to the same
+ * category; two rules that disagree ("abhinandan kadak" and "abhinandan
+ * kadam" for "abhinandan kada") leave the entry to the user.
+ */
+function cutNameRule<R extends Rule & { match: RuleMatch }>(rules: readonly R[], input: CategoriseInput): R | null {
+  const found = rules.filter((r) => r.match.merchant && ruleMatches(r.match, input, { cut: true }));
+  if (found.length === 0) return null;
+  return found.every((r) => r.categoryId === found[0]!.categoryId) ? found[0]! : null;
 }
 
 function dictionaryKey(input: CategoriseInput, ctx: CategoriserContext): KnownMerchant | null {
