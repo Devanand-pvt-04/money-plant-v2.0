@@ -355,18 +355,18 @@ export interface MonthReviewFacts {
    * gets it back on track. Missing from phones before it.
    */
   goals?: { name: string; target: number; saved: number; behind: number; monthly: number; due: string }[];
-  /** NW-8 (decision 0064): the money check-up's score and numbers, with the fixed first step. */
+  /**
+   * NW-8 (decision 0065): the money check-up ladder in whole units: the step
+   * the user is on, the safety net, money kept and what to fix. Phones before
+   * it sent decision 0064's score instead.
+   */
   checkup?: {
-    score: number;
-    fixFirst: { title: string; aim: string; step: string } | null;
-    emergencyMonths: number | null;
-    savingsPercent: number | null;
-    cardUsePercent: number | null;
-    debtPercent: number | null;
-    insurance: string | null;
-    budgetsKept: string | null;
-    /** The aims, so the write-up may quote them. */
-    aims: { emergencyMonths: number; savingsPercent: number; cardUsePercent: number; debtPercent: number };
+    step: 'bills' | 'safety' | 'debt' | 'spending' | 'growing' | null;
+    safetyNet: { target: number; ready: number; gap: number; monthsOnEssentials: number } | null;
+    keptPercent: number | null;
+    budgetsOverAgain: { category: string; months: number; usual: number; budget: number }[];
+    cards: { usePercent: number; payDown: number }[];
+    loanPercent: number | null;
   };
 }
 
